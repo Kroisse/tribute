@@ -35,10 +35,11 @@ pub fn lower(
     module: Module,
     type_converter: TypeConverter,
 ) -> Result<(), ConversionError> {
-    // Type conversion may widen the operands of a comparison before it is
-    // lowered, so signed comparisons of booleans become unsigned first.
+    // Type conversion may widen boolean operands before they are lowered,
+    // so operations that read a boolean as signed are rewritten first.
     PatternApplicator::new(TypeConverter::new())
         .add_pattern(BooleanSignedCmpPattern)
+        .add_pattern(BooleanSignedConversionPattern)
         .apply_partial(ctx, module);
     let applicator = PatternApplicator::new(type_converter)
         .with_auto_type_conversion(true)
@@ -106,6 +107,54 @@ impl OpRewritePattern for BooleanSignedCmpPattern {
             .predicate(unsigned)
             .build(ctx, loc);
         rewriter.replace_op(new_op.op_ref());
+        Some(())
+    }
+}
+
+/// `arith.extsi` or `arith.sitofp` of a `core.i1`, rewritten to negate its
+/// zero extension to `core.i64`: signed, the bit of a boolean is -1.
+struct BooleanSignedConversionPattern;
+
+impl RewritePattern for BooleanSignedConversionPattern {
+    fn roots(&self) -> Option<&[OpName]> {
+        Some(&[arith::Extsi::NAME, arith::Sitofp::NAME])
+    }
+
+    fn match_and_rewrite(
+        &self,
+        ctx: &mut IrContext,
+        op: OpRef,
+        rewriter: &mut PatternRewriter<'_>,
+    ) -> Option<()> {
+        let &operand = ctx.op_operands(op).first()?;
+        if !core::I1::matches(ctx, ctx.value_ty(operand)) {
+            return None;
+        }
+        let &result_ty = ctx.op_result_types(op).first()?;
+        let loc = ctx.op(op).location;
+        let i64_ty = core::I64::type_ref(ctx);
+        let extended = arith::Extui::operands(operand)
+            .results(i64_ty)
+            .build(ctx, loc);
+        let negated = arith::Negi::operands(extended.result(ctx)).build(ctx, loc);
+        let value = negated.result(ctx);
+        rewriter.insert_op(extended.op_ref());
+        let new_op = if arith::Sitofp::matches(ctx, op) {
+            arith::Sitofp::operands(value)
+                .results(result_ty)
+                .build(ctx, loc)
+                .op_ref()
+        } else if result_ty == i64_ty {
+            rewriter.replace_op(negated.op_ref());
+            return Some(());
+        } else {
+            arith::Trunci::operands(value)
+                .results(result_ty)
+                .build(ctx, loc)
+                .op_ref()
+        };
+        rewriter.insert_op(negated.op_ref());
+        rewriter.replace_op(new_op);
         Some(())
     }
 }
@@ -803,8 +852,10 @@ mod tests {
                     C::Ugt => a > b,
                     C::Uge => a >= b,
                 }))
-            } else if clif::Uextend::matches(ctx, op) {
+            } else if clif::Uextend::matches(ctx, op) || clif::Ireduce::matches(ctx, op) {
                 Some(operand(0))
+            } else if clif::FcvtFromSint::matches(ctx, op) {
+                Some(signed(0) as u64)
             } else if let Ok(iconst) = clif::Iconst::from_op(ctx, op) {
                 Some(iconst.value(ctx) as u64)
             } else if clif::Iadd::matches(ctx, op) {
@@ -832,6 +883,11 @@ mod tests {
             };
             if let Some(bits) = result {
                 let value = ctx.op_results(op)[0];
+                // A float holds the integer it was converted from.
+                if !IntegerLike::matches(ctx, ctx.value_ty(value)) {
+                    values.insert(value, bits);
+                    return ControlFlow::Continue(WalkAction::Advance);
+                }
                 let held = held(value);
                 let mask = if held == 64 {
                     u64::MAX
@@ -980,6 +1036,33 @@ mod tests {
     }
 
     #[test]
+    fn signed_boolean_conversions_read_the_bit_as_minus_one() {
+        for bit in [false, true] {
+            let literal = if bit { "-1" } else { "0" };
+            for (conversion, ty, expected) in [
+                ("extsi", "core.i64", u64::MAX),
+                ("extsi", "core.i32", u64::from(u32::MAX)),
+                ("extsi", "core.i8", u64::from(u8::MAX)),
+                ("sitofp", "core.f64", u64::MAX),
+            ] {
+                let ir = format!(
+                    "core.module @test {{\n  func.func @f() -> {ty} {{\n    \
+                     %a = arith.constant {literal} : core.i1\n    \
+                     %r = arith.{conversion} %a : core.i1 to {ty}\n    \
+                     func.return %r\n  }}\n}}"
+                );
+                for i1_to_i32 in [false, true] {
+                    assert_eq!(
+                        lower_and_evaluate(&ir, i1_to_i32),
+                        if bit { expected } else { 0 },
+                        "{conversion} of {bit} to {ty}, i1 as i32: {i1_to_i32}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn boolean_constants_and_left_shifts_stay_zero_extended() {
         let output = run_pass(
             r#"core.module @test {
@@ -1062,7 +1145,6 @@ mod tests {
     #[test]
     fn boolean_conversions_other_than_zero_extension_are_rejected() {
         for body in [
-            "%s = arith.extsi %b : core.i1 to core.i32",
             "%t = arith.trunci %n : core.i8 to core.i1",
             "%f = arith.uitofp %b : core.i1 to core.f64",
             "%u = arith.extui %b : core.i1 to core.i8",
