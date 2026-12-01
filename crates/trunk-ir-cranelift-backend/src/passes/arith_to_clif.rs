@@ -111,13 +111,18 @@ impl OpRewritePattern for BooleanSignedCmpPattern {
     }
 }
 
-/// `arith.extsi` or `arith.sitofp` of a `core.i1`, rewritten to negate its
-/// zero extension to `core.i64`: signed, the bit of a boolean is -1.
+/// `arith.extsi`, `arith.sitofp`, or `arith.index_cast` of a `core.i1`,
+/// rewritten to negate its zero extension to `core.i64`: signed, the bit
+/// of a boolean is -1.
 struct BooleanSignedConversionPattern;
 
 impl RewritePattern for BooleanSignedConversionPattern {
     fn roots(&self) -> Option<&[OpName]> {
-        Some(&[arith::Extsi::NAME, arith::Sitofp::NAME])
+        Some(&[
+            arith::Extsi::NAME,
+            arith::Sitofp::NAME,
+            arith::IndexCast::NAME,
+        ])
     }
 
     fn match_and_rewrite(
@@ -141,6 +146,11 @@ impl RewritePattern for BooleanSignedConversionPattern {
         rewriter.insert_op(extended.op_ref());
         let new_op = if arith::Sitofp::matches(ctx, op) {
             arith::Sitofp::operands(value)
+                .results(result_ty)
+                .build(ctx, loc)
+                .op_ref()
+        } else if arith::IndexCast::matches(ctx, op) {
+            arith::IndexCast::operands(value)
                 .results(result_ty)
                 .build(ctx, loc)
                 .op_ref()
@@ -935,13 +945,17 @@ mod tests {
         }
     }
 
-    /// Lower `ir`, with `core.i1` held in an `I8` or converted to `core.i32`
-    /// as the native pipeline does, and evaluate what `@f` returns.
+    /// Lower `ir`, with `core.index` converted to `core.i64` and `core.i1`
+    /// held in an `I8` or converted to `core.i32` as the native pipeline
+    /// does, and evaluate what `@f` returns.
     fn lower_and_evaluate(ir: &str, i1_to_i32: bool) -> u64 {
         use trunk_ir::dialect::core;
         let mut ctx = IrContext::new();
         let module = parse_test_module(&mut ctx, ir);
         let mut type_converter = TypeConverter::new();
+        let i64_ty = core::I64::type_ref(&mut ctx);
+        type_converter
+            .add_conversion(move |ctx, ty| core::Index::matches(ctx, ty).then_some(i64_ty));
         if i1_to_i32 {
             let i32_ty = core::I32::type_ref(&mut ctx);
             type_converter
@@ -1044,6 +1058,7 @@ mod tests {
                 ("extsi", "core.i32", u64::from(u32::MAX)),
                 ("extsi", "core.i8", u64::from(u8::MAX)),
                 ("sitofp", "core.f64", u64::MAX),
+                ("index_cast", "core.index", u64::MAX),
             ] {
                 let ir = format!(
                     "core.module @test {{\n  func.func @f() -> {ty} {{\n    \
