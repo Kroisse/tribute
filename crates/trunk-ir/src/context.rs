@@ -814,7 +814,21 @@ impl IrContext {
     /// The operations enclosing `op`, nearest first and `op` excluded, up to
     /// the root; symbol tables and isolated operations do not stop it.
     pub fn ancestors(&self, op: OpRef) -> impl Iterator<Item = OpRef> + '_ {
-        std::iter::successors(self.parent_op(op), |&parent| self.parent_op(parent))
+        self.ancestors_with_regions(op).map(|(_, parent)| parent)
+    }
+
+    /// [`Self::ancestors`] with the region of each that holds the previous
+    /// one: `(region, owner)` pairs, starting with the region that holds
+    /// `op`.
+    pub fn ancestors_with_regions(
+        &self,
+        op: OpRef,
+    ) -> impl Iterator<Item = (RegionRef, OpRef)> + '_ {
+        let enclosing = |op| {
+            let region = self.parent_region(op)?;
+            Some((region, self.regions[region].parent_op?))
+        };
+        std::iter::successors(enclosing(op), move |&(_, owner)| enclosing(owner))
     }
 
     /// The `index`-th region of an operation, if it has that many.

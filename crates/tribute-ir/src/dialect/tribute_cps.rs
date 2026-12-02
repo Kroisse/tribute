@@ -461,15 +461,9 @@ pub fn convention_at(
     let Some(conventions) = body_conventions(ctx, owner) else {
         return declared_convention(ctx, owner);
     };
-    let mut current = op;
-    let body = loop {
-        let region = ctx.parent_region(current)?;
-        let parent = ctx.region(region).parent_op?;
-        if parent == owner {
-            break region;
-        }
-        current = parent;
-    };
+    let (body, _) = ctx
+        .ancestors_with_regions(op)
+        .find(|&(_, parent)| parent == owner)?;
     let index = ctx.op_regions(owner).position(|region| region == body)?;
     conventions.get(index).copied()
 }
@@ -481,10 +475,7 @@ pub fn convention_at(
 /// of the `tribute_cps.lambda` body or `tribute_cps.func` that holds `op`.
 /// `None` when the nearest such callable has no convention yet.
 pub fn flow_convention(ctx: &IrContext, op: trunk_ir::refs::OpRef) -> Option<CallingConvention> {
-    let mut current = op;
-    loop {
-        let region = ctx.parent_region(current)?;
-        let parent = ctx.region(region).parent_op?;
+    for (region, parent) in ctx.ancestors_with_regions(op) {
         if let Ok(handle) = tribute_control::Handle::from_op(ctx, parent) {
             let fn_arm = handle.arm_bindings(ctx).any(|(binding, arm)| {
                 arm == region
@@ -503,8 +494,8 @@ pub fn flow_convention(ctx: &IrContext, op: trunk_ir::refs::OpRef) -> Option<Cal
         if SourceLambda::is_set(ctx, parent) {
             return None;
         }
-        current = parent;
     }
+    None
 }
 
 /// Whether the own flow of `body`, a lambda body, has an operation that
@@ -552,14 +543,7 @@ pub fn has_cps_entry(ctx: &IrContext, lambda: trunk_ir::refs::OpRef) -> bool {
 /// declares it, outside every handle and nested lambda in that body. Such an
 /// operation runs in two flows, the body's and the `Cps` entry's.
 pub fn in_cps_entry_flow(ctx: &IrContext, op: trunk_ir::refs::OpRef) -> bool {
-    let mut current = op;
-    loop {
-        let Some(region) = ctx.parent_region(current) else {
-            return false;
-        };
-        let Some(parent) = ctx.region(region).parent_op else {
-            return false;
-        };
+    for (region, parent) in ctx.ancestors_with_regions(op) {
         if Lambda::matches(ctx, parent) {
             return has_cps_entry(ctx, parent) && ctx.op_regions(parent).last() == Some(region);
         }
@@ -569,8 +553,8 @@ pub fn in_cps_entry_flow(ctx: &IrContext, op: trunk_ir::refs::OpRef) -> bool {
         {
             return false;
         }
-        current = parent;
     }
+    false
 }
 
 /// Whether `op` holds a transfer that can hand a received frame to a

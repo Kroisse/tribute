@@ -820,17 +820,11 @@ fn validate_branch_interface(ctx: &IrContext, op: OpRef, errors: &mut Vec<Valida
 }
 
 fn region_is_nested_under_op(ctx: &IrContext, region: RegionRef, owner: OpRef) -> bool {
-    let mut current = Some(region);
-    while let Some(region) = current {
-        let Some(parent_op) = ctx.region(region).parent_op else {
-            return false;
-        };
-        if parent_op == owner {
-            return true;
-        }
-        current = ctx.parent_region(parent_op);
-    }
-    false
+    ctx.region(region).parent_op.is_some_and(|parent| {
+        std::iter::once(parent)
+            .chain(ctx.ancestors(parent))
+            .any(|parent| parent == owner)
+    })
 }
 
 fn validate_region_transfer(
@@ -975,11 +969,7 @@ fn validate_region_branch_terminator_interface(
     }
 
     let point = RegionBranchPoint::Terminator(op);
-    let mut region = ctx.block(parent_block).parent_region;
-    while let Some(current_region) = region {
-        let Some(owner) = ctx.region(current_region).parent_op else {
-            break;
-        };
+    for owner in ctx.ancestors(op) {
         if let Some(interface) = DynRegionBranch::get(ctx, owner) {
             match interface.successors(ctx, point) {
                 Ok(successors) => {
@@ -1009,7 +999,6 @@ fn validate_region_branch_terminator_interface(
                 Err(_) => return,
             }
         }
-        region = ctx.parent_region(owner);
     }
     errors.push(operation_verifier_error(
         ctx,
