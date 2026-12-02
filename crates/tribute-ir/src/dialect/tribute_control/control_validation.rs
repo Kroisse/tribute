@@ -137,16 +137,8 @@ fn validate_declaration_use(
 }
 
 fn op_is_within_region(ctx: &IrContext, op: OpRef, target: RegionRef) -> bool {
-    let mut region = op.parent_region(ctx);
-    while let Some(current) = region {
-        if current == target {
-            return true;
-        }
-        region = current
-            .parent_op(ctx)
-            .and_then(|owner| owner.parent_region(ctx));
-    }
-    false
+    op.parent_region(ctx)
+        .is_some_and(|region| target.is_ancestor(ctx, region))
 }
 
 /// Whether `op`, a direct call or a source tail call, calls the source
@@ -274,8 +266,8 @@ fn validate_affine_lambda_carrier(
         .copied()
         .tuple_combinations()
         .any(|(left, right)| {
-            !op_encloses(ctx, left, right)
-                && !op_encloses(ctx, right, left)
+            !left.is_proper_ancestor(ctx, right)
+                && !right.is_proper_ancestor(ctx, left)
                 && !ops_are_mutually_exclusive(ctx, left, right)
         });
     if separate_paths {
@@ -300,7 +292,7 @@ fn validate_affine_lambda_carrier(
             if SourceCallIndirect::is_set(ctx, *terminal)
                 && !captures
                     .iter()
-                    .any(|capture| op_encloses(ctx, *capture, *terminal))
+                    .any(|capture| capture.is_proper_ancestor(ctx, *terminal))
             {
                 push_op_error(
                     ctx,
@@ -371,11 +363,6 @@ fn has_nonexclusive_pair(ctx: &IrContext, ops: &[OpRef]) -> bool {
         .copied()
         .tuple_combinations()
         .any(|(left, right)| !ops_are_mutually_exclusive(ctx, left, right))
-}
-
-/// Whether `inner` is nested in a region of `outer`.
-fn op_encloses(ctx: &IrContext, outer: OpRef, inner: OpRef) -> bool {
-    inner.ancestors(ctx).any(|op| op == outer)
 }
 
 /// Whether at most one of `left` and `right` runs: they are on different

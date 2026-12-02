@@ -45,14 +45,9 @@ fn is_defined_in(ctx: &IrContext, value: ValueRef, regions: &[RegionRef]) -> boo
 
 /// Whether `region` is one of `regions` or nested in one of them.
 pub fn region_is_within(ctx: &IrContext, region: RegionRef, regions: &[RegionRef]) -> bool {
-    let mut region = Some(region);
-    while let Some(current) = region {
-        if regions.contains(&current) {
-            return true;
-        }
-        region = current.parent_op(ctx).and_then(|op| op.parent_region(ctx));
-    }
-    false
+    regions
+        .iter()
+        .any(|ancestor| ancestor.is_ancestor(ctx, region))
 }
 
 #[cfg(test)]

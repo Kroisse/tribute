@@ -819,14 +819,6 @@ fn validate_branch_interface(ctx: &IrContext, op: OpRef, errors: &mut Vec<Valida
     }
 }
 
-fn region_is_nested_under_op(ctx: &IrContext, region: RegionRef, owner: OpRef) -> bool {
-    region.parent_op(ctx).is_some_and(|parent| {
-        std::iter::once(parent)
-            .chain(parent.ancestors(ctx))
-            .any(|parent| parent == owner)
-    })
-}
-
 fn validate_region_transfer(
     ctx: &IrContext,
     owner: OpRef,
@@ -835,7 +827,9 @@ fn validate_region_transfer(
     errors: &mut Vec<ValidationError>,
 ) {
     if let RegionSuccessor::Region(region) = successor
-        && !region_is_nested_under_op(ctx, region, owner)
+        && !region
+            .parent_op(ctx)
+            .is_some_and(|parent| owner.is_ancestor(ctx, parent))
     {
         errors.push(operation_verifier_error(
             ctx,

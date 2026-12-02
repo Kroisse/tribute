@@ -940,7 +940,10 @@ name on each kind of entity. The parent queries take this form:
 `getParentOp` are. `op.ancestors(ctx)` iterates the enclosing operations,
 nearest first, and `op.ancestors_with_regions(ctx)` pairs each with the
 region that holds the previous one, for a walk that asks which region of an
-owner it came from. Write a new query in this form; the context's `op_*`,
+owner it came from. `a.is_ancestor(ctx, b)` asks whether `b` is `a` or
+nested in it, and `is_proper_ancestor` excludes `a` itself, as MLIR's
+`isAncestor` and `isProperAncestor` do; regions have `is_ancestor`. Write a
+new query in this form; the context's `op_*`,
 `block_*`, and `value_*` accessors predate it.
 
 An operation's regions and successors are read through the context, not

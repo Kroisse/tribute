@@ -1461,6 +1461,18 @@ impl OpRef {
         };
         std::iter::successors(enclosing(self), move |&(_, owner)| enclosing(owner))
     }
+
+    /// Whether `other` is this operation or nested in one of its regions, as
+    /// MLIR's `Operation::isAncestor`.
+    pub fn is_ancestor(self, ctx: &IrContext, other: OpRef) -> bool {
+        self == other || self.is_proper_ancestor(ctx, other)
+    }
+
+    /// Whether `other` is nested in one of this operation's regions, as
+    /// MLIR's `Operation::isProperAncestor`.
+    pub fn is_proper_ancestor(self, ctx: &IrContext, other: OpRef) -> bool {
+        other.ancestors(ctx).any(|ancestor| ancestor == self)
+    }
 }
 
 impl BlockRef {
@@ -1486,6 +1498,15 @@ impl RegionRef {
     #[inline]
     pub fn parent_op(self, ctx: &IrContext) -> Option<OpRef> {
         ctx.regions[self].parent_op
+    }
+
+    /// Whether `other` is this region or nested in an operation of it, as
+    /// MLIR's `Region::isAncestor`.
+    pub fn is_ancestor(self, ctx: &IrContext, other: RegionRef) -> bool {
+        std::iter::successors(Some(other), |region| {
+            region.parent_op(ctx)?.parent_region(ctx)
+        })
+        .any(|region| region == self)
     }
 }
 
@@ -2355,6 +2376,15 @@ mod tests {
         );
         assert_eq!(module_op.parent_op(&ctx), None);
         assert_eq!(module_op.ancestors(&ctx).count(), 0);
+
+        assert!(module_op.is_ancestor(&ctx, constant));
+        assert!(module_op.is_proper_ancestor(&ctx, constant));
+        assert!(func.is_ancestor(&ctx, func));
+        assert!(!func.is_proper_ancestor(&ctx, func));
+        assert!(!constant.is_ancestor(&ctx, func));
+        assert!(module_region.is_ancestor(&ctx, func_region));
+        assert!(func_region.is_ancestor(&ctx, func_region));
+        assert!(!func_region.is_ancestor(&ctx, module_region));
     }
 
     fn assert_clone_is_independent(clone_context: fn(&IrContext) -> IrContext) {

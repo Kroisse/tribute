@@ -128,9 +128,7 @@ fn is_defined_within(ctx: &IrContext, value: ValueRef, owner: OpRef) -> bool {
         ValueDef::OpResult(op, _) => op.parent_op(ctx),
         ValueDef::BlockArg(block, _) => block.parent_op(ctx),
     };
-    enclosing.is_some_and(|enclosing| {
-        enclosing == owner || enclosing.ancestors(ctx).any(|ancestor| ancestor == owner)
-    })
+    enclosing.is_some_and(|enclosing| owner.is_ancestor(ctx, enclosing))
 }
 
 /// Operations that must be the last operation of their block, as MLIR's
