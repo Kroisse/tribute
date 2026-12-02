@@ -619,8 +619,7 @@ impl<'a> FunctionTranslator<'a> {
 }
 
 /// How a `clif` operation with one result and no attributes or regions emits
-/// its instruction: the operands are looked up, the instruction is built, and
-/// the value is bound to the result.
+/// its instruction from the looked-up operands, returning the result's value.
 enum SimpleOp {
     Unary(fn(&mut FunctionBuilder<'_>, cl_ir::Value) -> cl_ir::Value),
     Binary(fn(&mut FunctionBuilder<'_>, cl_ir::Value, cl_ir::Value) -> cl_ir::Value),
