@@ -3,12 +3,20 @@
 
 use trunk_ir::context::IrContext;
 use trunk_ir::ops::DialectOp;
-use trunk_ir::refs::ValueRef;
+use trunk_ir::refs::TypeRef;
 
 use super::{
-    ArrayConst, ArrayGet, ArrayLen, ArrayNew, ArrayOf, ArraySet, ArraySplice, StructGet, StructNew,
-    StructUpdate, VariantGet, VariantIs, VariantNew, VariantTag,
+    Array, ArrayConst, ArrayGet, ArrayLen, ArrayNew, ArrayOf, ArraySet, ArraySplice, Enum, Struct,
+    StructGet, StructNew, StructUpdate, VariantGet, VariantIs, VariantNew, VariantTag,
 };
+use trunk_ir::ops::DialectType;
+
+/// Whether `ty` is the type of an aggregate value: an `adt.struct`,
+/// `adt.enum`, or `adt.array`, which representation selection puts in a
+/// box.
+pub fn is_aggregate(ctx: &IrContext, ty: TypeRef) -> bool {
+    Struct::matches(ctx, ty) || Enum::matches(ctx, ty) || Array::matches(ctx, ty)
+}
 
 /// The aggregate values an operation reads and builds as values: the `adt`
 /// operations, and the operations of other dialects that read or build an
@@ -18,9 +26,9 @@ use super::{
 /// the storage representation of its field.
 #[trunk_ir::op_interface]
 pub trait ValueAccess: DialectOp {
-    /// The operand holding the aggregate the operation reads or updates, if
-    /// any.
-    fn accessed(&self, ctx: &IrContext) -> Option<ValueRef>;
+    /// The position of the operand holding the aggregate the operation
+    /// reads or updates, if any.
+    fn accessed_operand(&self, ctx: &IrContext) -> Option<u32>;
 
     /// Whether the result is a new aggregate value, rather than a value read
     /// out of one.
@@ -30,7 +38,7 @@ pub trait ValueAccess: DialectOp {
 macro_rules! builds {
     ($($op:ty),* $(,)?) => {$(
         impl ValueAccess for $op {
-            fn accessed(&self, _ctx: &IrContext) -> Option<ValueRef> {
+            fn accessed_operand(&self, _ctx: &IrContext) -> Option<u32> {
                 None
             }
 
@@ -41,36 +49,22 @@ macro_rules! builds {
     )*};
 }
 
-macro_rules! updates {
-    ($($op:ty => $source:ident),* $(,)?) => {$(
+/// Operations whose first operand is the aggregate they read (`ref`) or
+/// update (`source`), and whether they build a new one.
+macro_rules! accesses_first {
+    ($builds:literal: $($op:ty),* $(,)?) => {$(
         impl ValueAccess for $op {
-            fn accessed(&self, ctx: &IrContext) -> Option<ValueRef> {
-                Some(self.$source(ctx))
+            fn accessed_operand(&self, _ctx: &IrContext) -> Option<u32> {
+                Some(0)
             }
 
             fn builds(&self, _ctx: &IrContext) -> bool {
-                true
-            }
-        }
-    )*};
-}
-
-macro_rules! reads {
-    ($($op:ty),* $(,)?) => {$(
-        impl ValueAccess for $op {
-            fn accessed(&self, ctx: &IrContext) -> Option<ValueRef> {
-                Some(self.r#ref(ctx))
-            }
-
-            fn builds(&self, _ctx: &IrContext) -> bool {
-                false
+                $builds
             }
         }
     )*};
 }
 
 builds!(StructNew, VariantNew, ArrayNew, ArrayOf, ArrayConst);
-updates!(StructUpdate => source, ArraySet => source, ArraySplice => source);
-reads!(
-    StructGet, VariantIs, VariantTag, VariantGet, ArrayGet, ArrayLen
-);
+accesses_first!(true: StructUpdate, ArraySet, ArraySplice);
+accesses_first!(false: StructGet, VariantIs, VariantTag, VariantGet, ArrayGet, ArrayLen);

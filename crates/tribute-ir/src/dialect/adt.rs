@@ -7,7 +7,7 @@ use crate::dialect::tribute_control::{
 use crate::dialect::tribute_rtti::{
     DescriptorFieldsError, DescriptorLayoutType, ManagedRefType, OperandOwnership,
 };
-pub use access::{DynValueAccess, ValueAccess};
+pub use access::{DynValueAccess, ValueAccess, is_aggregate};
 use syntax::{ElementSubscript, FieldSubscript};
 use trunk_ir::asm_format::TypeAliasHint;
 use trunk_ir::dialect::core::{I8, Index};

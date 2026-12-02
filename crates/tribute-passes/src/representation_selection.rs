@@ -21,14 +21,14 @@ use std::ops::ControlFlow;
 
 use derive_more::{Display, Error};
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
-use tribute_ir::dialect::adt::{self, DynValueAccess};
+use tribute_ir::dialect::adt::{self, DynValueAccess, is_aggregate};
 use tribute_ir::dialect::{heap, tribute_control};
 use trunk_ir::analysis::AnalysisCache;
 use trunk_ir::context::IrContext;
 use trunk_ir::dialect::core;
 use trunk_ir::ops::{DialectOp, DialectType, Verify};
 use trunk_ir::pass::{Pass, PassRunResult};
-use trunk_ir::refs::{OpRef, TypeRef, ValueRef};
+use trunk_ir::refs::{OpRef, TypeRef, ValueDef, ValueRef};
 use trunk_ir::rewrite::Module;
 use trunk_ir::types::Attribute;
 use trunk_ir::walk::{WalkAction, walk_op};
@@ -63,12 +63,6 @@ pub struct SelectionError {
     ty: String,
     #[error(not(source))]
     reason: String,
-}
-
-/// Whether `ty` is the type of an aggregate value, which a value position
-/// holds in a box.
-fn is_aggregate(ctx: &IrContext, ty: TypeRef) -> bool {
-    adt::Struct::matches(ctx, ty) || adt::Enum::matches(ctx, ty) || adt::Array::matches(ctx, ty)
 }
 
 /// The box of the layout `layout`.
@@ -328,17 +322,23 @@ fn place_box_access(ctx: &mut IrContext, op: OpRef) -> Result<(), SelectionError
         .parent_block
         .expect("an operation that accesses a value belongs to a block");
     let location = ctx.op(op).location;
-    if let Some(accessed) = access.accessed(ctx)
-        && heap::Box::matches(ctx, ctx.value_ty(accessed))
-    {
-        let index = ctx
-            .op_operands(op)
-            .iter()
-            .position(|&operand| operand == accessed)
-            .expect("the accessed value is an operand");
-        let unboxed = heap::UnboxValue::operands(accessed).build(ctx, location);
-        ctx.insert_op_before(block, op, unboxed.op_ref());
-        ctx.set_op_operand(op, index as u32, unboxed.result(ctx));
+    if let Some(index) = access.accessed_operand(ctx) {
+        let accessed = ctx.op_operands(op)[index as usize];
+        // A box this pass just put a value into gives that value back, so
+        // later struct read forwarding still sees the construction.
+        let just_boxed = match ctx.value_def(accessed) {
+            ValueDef::OpResult(producer, _) => heap::BoxValue::from_op(ctx, producer)
+                .ok()
+                .map(|boxed| boxed.value(ctx)),
+            ValueDef::BlockArg(..) => None,
+        };
+        if let Some(value) = just_boxed {
+            ctx.set_op_operand(op, index, value);
+        } else if heap::Box::matches(ctx, ctx.value_ty(accessed)) {
+            let unboxed = heap::UnboxValue::operands(accessed).build(ctx, location);
+            ctx.insert_op_before(block, op, unboxed.op_ref());
+            ctx.set_op_operand(op, index, unboxed.result(ctx));
+        }
     }
     if access.builds(ctx) {
         let value: ValueRef = ctx.op_result(op, 0);
@@ -513,6 +513,22 @@ mod tests {
 }
 "#
         );
+    }
+
+    #[test]
+    fn a_value_just_built_is_read_without_its_box() {
+        let output = selected(
+            r#"core.module @test {
+  !Point = adt.struct<"Point", (core.i32, core.i32)>
+  func.func @first(%x: core.i32) -> core.i32 {
+    %p = adt.struct_new(%x, %x) : (core.i32, core.i32) -> !Point
+    %y = adt.struct_get %p {type = !Point, field = 0} : core.i32
+    func.return %y
+  }
+}"#,
+        );
+        assert!(output.contains("adt.struct_get %1"), "{output}");
+        assert!(!output.contains("heap.unbox_value"), "{output}");
     }
 
     #[test]

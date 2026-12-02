@@ -6,7 +6,6 @@
 use crate::dialect::adt::{Array, ValueAccess};
 use trunk_ir::context::IrContext;
 use trunk_ir::dialect::core::{I1, I8, Index};
-use trunk_ir::refs::ValueRef;
 
 #[trunk_ir::dialect]
 mod tribute_io {
@@ -37,8 +36,9 @@ mod tribute_io {
 }
 
 impl ValueAccess for Write {
-    fn accessed(&self, ctx: &IrContext) -> Option<ValueRef> {
-        Some(self.data(ctx))
+    /// `data`, the first operand.
+    fn accessed_operand(&self, _ctx: &IrContext) -> Option<u32> {
+        Some(0)
     }
 
     fn builds(&self, _ctx: &IrContext) -> bool {

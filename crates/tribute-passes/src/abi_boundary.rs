@@ -117,6 +117,10 @@ pub enum ViolationKind {
     /// pass that created it must have boxed or unboxed.
     #[display("unrealized cast between a scalar and tribute_rt.anyref")]
     RepresentationCast,
+    /// An unrealized cast between two boxes, which only `heap.cast` relates
+    /// (`design/tribute-dialects.md` § "`heap`").
+    #[display("unrealized cast between two boxes")]
+    BoxCast,
     /// A `func.constant` whose type is not its target's exact signature.
     #[display("function reference differs from its target signature")]
     ReferenceSignatureMismatch,
@@ -376,6 +380,8 @@ impl<'a> Verifier<'a> {
                 self.report(ViolationKind::IdentityCast, Some(op), op_name.clone());
             } else if tribute_ir::dialect::tribute_rt::changes_representation(ctx, from, to) {
                 self.report(ViolationKind::RepresentationCast, Some(op), op_name.clone());
+            } else if heap::Box::matches(ctx, from) && heap::Box::matches(ctx, to) {
+                self.report(ViolationKind::BoxCast, Some(op), op_name.clone());
             }
         }
         if let Ok(constant) = func::Constant::from_op(ctx, op) {
@@ -424,10 +430,7 @@ impl<'a> Verifier<'a> {
     fn check_box_access(&mut self, value: ValueRef, op: Option<OpRef>, context: &str) {
         let ctx = self.ctx;
         let ty = ctx.value_ty(value);
-        if !(adt::Struct::matches(ctx, ty)
-            || adt::Enum::matches(ctx, ty)
-            || adt::Array::matches(ctx, ty))
-        {
+        if !adt::is_aggregate(ctx, ty) {
             return;
         }
         let produced = match ctx.value_def(value) {
@@ -440,7 +443,7 @@ impl<'a> Verifier<'a> {
         let used = ctx.uses(value).iter().all(|used| {
             heap::BoxValue::matches(ctx, used.user)
                 || DynValueAccess::get(ctx, used.user)
-                    .is_some_and(|access| access.accessed(ctx) == Some(value))
+                    .is_some_and(|access| access.accessed_operand(ctx) == Some(used.operand_index))
         });
         if !(produced && used) {
             self.report(
@@ -1011,6 +1014,23 @@ mod tests {
 }"#
             ),
             [outside.clone(), outside.clone(), outside]
+        );
+    }
+
+    #[test]
+    fn boxes_cast_only_through_heap_cast() {
+        assert_eq!(
+            kinds(
+                r#"core.module @test {
+  !A = adt.struct<"A", (core.i32)>
+  !B = adt.struct<"B", (core.i32)>
+  func.func @f(%a: heap.box<!A>) -> heap.box<!B> {
+    %b = core.unrealized_conversion_cast %a : heap.box<!A> to heap.box<!B>
+    func.return %b
+  }
+}"#
+            ),
+            [ViolationKind::BoxCast]
         );
     }
 
