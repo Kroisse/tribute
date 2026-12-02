@@ -252,7 +252,7 @@ pub(super) fn validate_row_scopes(
 /// that declares the binders it names.
 fn enclosing_row_tail(ctx: &IrContext, op: OpRef) -> Option<(Option<u32>, OpRef)> {
     let mut tail = None;
-    for owner in ctx.ancestors(op) {
+    for owner in op.ancestors(ctx) {
         let signature_tail = || {
             let ty = DynSourceCallable::get(ctx, owner)?.callable_signature(ctx)?;
             Some(FuncSig::from_type_ref(ctx, ty)?.row(ctx).tail)

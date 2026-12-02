@@ -441,7 +441,7 @@ pub fn func_ref_table(ctx: &IrContext, op: trunk_ir::refs::OpRef) -> Option<trun
         .as_simple()?
         .clone();
     let module = trunk_ir::rewrite::Module::from(
-        ctx.ancestors(op)
+        op.ancestors(ctx)
             .find_map(|parent| trunk_ir::dialect::core::Module::from_op(ctx, parent).ok())?,
     );
     module.ops(ctx).iter().copied().find(|&table| {
@@ -461,8 +461,8 @@ pub fn convention_at(
     let Some(conventions) = body_conventions(ctx, owner) else {
         return declared_convention(ctx, owner);
     };
-    let (body, _) = ctx
-        .ancestors_with_regions(op)
+    let (body, _) = op
+        .ancestors_with_regions(ctx)
         .find(|&(_, parent)| parent == owner)?;
     let index = ctx.op_regions(owner).position(|region| region == body)?;
     conventions.get(index).copied()
@@ -475,7 +475,7 @@ pub fn convention_at(
 /// of the `tribute_cps.lambda` body or `tribute_cps.func` that holds `op`.
 /// `None` when the nearest such callable has no convention yet.
 pub fn flow_convention(ctx: &IrContext, op: trunk_ir::refs::OpRef) -> Option<CallingConvention> {
-    for (region, parent) in ctx.ancestors_with_regions(op) {
+    for (region, parent) in op.ancestors_with_regions(ctx) {
         if let Ok(handle) = tribute_control::Handle::from_op(ctx, parent) {
             let fn_arm = handle.arm_bindings(ctx).any(|(binding, arm)| {
                 arm == region
@@ -543,7 +543,7 @@ pub fn has_cps_entry(ctx: &IrContext, lambda: trunk_ir::refs::OpRef) -> bool {
 /// declares it, outside every handle and nested lambda in that body. Such an
 /// operation runs in two flows, the body's and the `Cps` entry's.
 pub fn in_cps_entry_flow(ctx: &IrContext, op: trunk_ir::refs::OpRef) -> bool {
-    for (region, parent) in ctx.ancestors_with_regions(op) {
+    for (region, parent) in op.ancestors_with_regions(ctx) {
         if Lambda::matches(ctx, parent) {
             return has_cps_entry(ctx, parent) && ctx.op_regions(parent).last() == Some(region);
         }
@@ -649,7 +649,7 @@ pub fn replace_control_op(
     };
     let data = builder.build(ctx);
     let replacement = ctx.create_op(data);
-    if let Some(block) = ctx.op(op).parent_block {
+    if let Some(block) = op.parent_block(ctx) {
         ctx.insert_op_before(block, op, replacement);
         ctx.remove_op_from_block(block, op);
     }

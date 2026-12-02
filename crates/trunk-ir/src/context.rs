@@ -790,47 +790,6 @@ impl IrContext {
         }
     }
 
-    /// The region that contains `op`, as MLIR's `getParentRegion`. `None` for
-    /// a detached operation or one in a detached block.
-    #[inline]
-    pub fn parent_region(&self, op: OpRef) -> Option<RegionRef> {
-        self.blocks[self.ops[op].parent_block?].parent_region
-    }
-
-    /// The operation whose region contains `op`, as MLIR's `getParentOp`.
-    #[inline]
-    pub fn parent_op(&self, op: OpRef) -> Option<OpRef> {
-        self.block_parent_op(self.ops[op].parent_block?)
-    }
-
-    /// The operation whose region contains `block`, as MLIR's
-    /// `Block::getParentOp`. `None` for a detached block or one in a detached
-    /// region.
-    #[inline]
-    pub fn block_parent_op(&self, block: BlockRef) -> Option<OpRef> {
-        self.regions[self.blocks[block].parent_region?].parent_op
-    }
-
-    /// The operations enclosing `op`, nearest first and `op` excluded, up to
-    /// the root; symbol tables and isolated operations do not stop it.
-    pub fn ancestors(&self, op: OpRef) -> impl Iterator<Item = OpRef> + '_ {
-        self.ancestors_with_regions(op).map(|(_, parent)| parent)
-    }
-
-    /// [`Self::ancestors`] with the region of each that holds the previous
-    /// one: `(region, owner)` pairs, starting with the region that holds
-    /// `op`.
-    pub fn ancestors_with_regions(
-        &self,
-        op: OpRef,
-    ) -> impl Iterator<Item = (RegionRef, OpRef)> + '_ {
-        let enclosing = |op| {
-            let region = self.parent_region(op)?;
-            Some((region, self.regions[region].parent_op?))
-        };
-        std::iter::successors(enclosing(op), move |&(_, owner)| enclosing(owner))
-    }
-
     /// The `index`-th region of an operation, if it has that many.
     pub fn op_region(&self, op: OpRef, index: usize) -> Option<RegionRef> {
         self.op_regions(op).nth(index)
@@ -1456,6 +1415,81 @@ impl Default for IrContext {
 }
 
 // ============================================================================
+// Parent queries
+// ============================================================================
+
+impl OpRef {
+    /// The block that contains this operation, as MLIR's `getBlock`. `None`
+    /// for a detached operation.
+    #[inline]
+    pub fn parent_block(self, ctx: &IrContext) -> Option<BlockRef> {
+        ctx.ops[self].parent_block
+    }
+
+    /// The region that contains this operation, as MLIR's
+    /// `getParentRegion`. `None` for a detached operation or one in a
+    /// detached block.
+    #[inline]
+    pub fn parent_region(self, ctx: &IrContext) -> Option<RegionRef> {
+        self.parent_block(ctx)?.parent_region(ctx)
+    }
+
+    /// The operation whose region contains this one, as MLIR's
+    /// `getParentOp`.
+    #[inline]
+    pub fn parent_op(self, ctx: &IrContext) -> Option<OpRef> {
+        self.parent_block(ctx)?.parent_op(ctx)
+    }
+
+    /// The operations enclosing this one, nearest first and `self`
+    /// excluded, up to the root; symbol tables and isolated operations do
+    /// not stop it.
+    pub fn ancestors(self, ctx: &IrContext) -> impl Iterator<Item = OpRef> + '_ {
+        self.ancestors_with_regions(ctx).map(|(_, parent)| parent)
+    }
+
+    /// [`Self::ancestors`] with the region of each that holds the previous
+    /// one: `(region, owner)` pairs, starting with the region that holds
+    /// this operation.
+    pub fn ancestors_with_regions(
+        self,
+        ctx: &IrContext,
+    ) -> impl Iterator<Item = (RegionRef, OpRef)> + '_ {
+        let enclosing = |op: OpRef| {
+            let region = op.parent_region(ctx)?;
+            Some((region, region.parent_op(ctx)?))
+        };
+        std::iter::successors(enclosing(self), move |&(_, owner)| enclosing(owner))
+    }
+}
+
+impl BlockRef {
+    /// The region that contains this block, as MLIR's `Block::getParent`.
+    /// `None` for a detached block.
+    #[inline]
+    pub fn parent_region(self, ctx: &IrContext) -> Option<RegionRef> {
+        ctx.blocks[self].parent_region
+    }
+
+    /// The operation whose region contains this block, as MLIR's
+    /// `Block::getParentOp`. `None` for a detached block or one in a
+    /// detached region.
+    #[inline]
+    pub fn parent_op(self, ctx: &IrContext) -> Option<OpRef> {
+        self.parent_region(ctx)?.parent_op(ctx)
+    }
+}
+
+impl RegionRef {
+    /// The operation that owns this region, as MLIR's `Region::getParentOp`.
+    /// `None` for a detached region.
+    #[inline]
+    pub fn parent_op(self, ctx: &IrContext) -> Option<OpRef> {
+        ctx.regions[self].parent_op
+    }
+}
+
+// ============================================================================
 // Region and successor iterators
 // ============================================================================
 
@@ -1672,11 +1706,7 @@ mod tests {
         assert_eq!(region_ids(&ctx, op), smallvec_inline![a, b, c]);
         assert_eq!(ctx.op_region_count(op), 3);
         assert_eq!(ctx.op_region(op, 2), Some(c));
-        assert!(
-            [a, b, c]
-                .iter()
-                .all(|&r| ctx.region(r).parent_op == Some(op))
-        );
+        assert!([a, b, c].iter().all(|&r| r.parent_op(&ctx) == Some(op)));
 
         // Detaching from the middle, the head, and the tail keeps the rest linked.
         ctx.detach_region(b);
@@ -1686,7 +1716,7 @@ mod tests {
         ctx.push_op_region(op, b);
         ctx.detach_region(b);
         assert_eq!(region_ids(&ctx, op), smallvec_inline![c]);
-        assert_eq!(ctx.region(b).parent_op, None);
+        assert_eq!(b.parent_op(&ctx), None);
 
         // A detached region can be attached elsewhere.
         let name = ctx.intern_op_name("test.op");
@@ -1697,7 +1727,7 @@ mod tests {
 
         ctx.clear_op_regions(op);
         assert!(region_ids(&ctx, op).is_empty());
-        assert_eq!(ctx.region(c).parent_op, None);
+        assert_eq!(c.parent_op(&ctx), None);
         assert_eq!(region_ids(&ctx, other), smallvec_inline![a, b]);
     }
 
@@ -1717,11 +1747,7 @@ mod tests {
         let cloned = region_ids(&ctx, clone);
         assert_eq!(cloned.len(), 3);
         assert!(cloned.iter().all(|r| !regions.contains(r)));
-        assert!(
-            cloned
-                .iter()
-                .all(|&r| ctx.region(r).parent_op == Some(clone))
-        );
+        assert!(cloned.iter().all(|&r| r.parent_op(&ctx) == Some(clone)));
     }
 
     #[test]
@@ -1897,11 +1923,11 @@ mod tests {
         let op = ctx.create_op(data);
 
         // Not in a block yet
-        assert_eq!(ctx.op(op).parent_block, None);
+        assert_eq!(op.parent_block(&ctx), None);
 
         // Push into block
         ctx.push_op(block, op);
-        assert_eq!(ctx.op(op).parent_block, Some(block));
+        assert_eq!(op.parent_block(&ctx), Some(block));
         assert_eq!(ctx.block(block).ops.as_slice(), &[op]);
 
         // Create a region containing the block
@@ -1910,7 +1936,7 @@ mod tests {
             blocks: smallvec![block],
             parent_op: None,
         });
-        assert_eq!(ctx.block(block).parent_region, Some(region));
+        assert_eq!(block.parent_region(&ctx), Some(region));
     }
 
     #[test]
@@ -1943,7 +1969,7 @@ mod tests {
         ctx.insert_op_before(block, op_c, op_b);
 
         assert_eq!(ctx.block(block).ops.as_slice(), &[op_a, op_b, op_c]);
-        assert_eq!(ctx.op(op_b).parent_block, Some(block));
+        assert_eq!(op_b.parent_block(&ctx), Some(block));
     }
 
     #[test]
@@ -1968,7 +1994,7 @@ mod tests {
         assert_eq!(ctx.block(block).ops.len(), 1);
         ctx.remove_op_from_block(block, op);
         assert!(ctx.block(block).ops.is_empty());
-        assert_eq!(ctx.op(op).parent_block, None);
+        assert_eq!(op.parent_block(&ctx), None);
     }
 
     #[test]
@@ -2188,7 +2214,7 @@ mod tests {
         });
 
         // Region has no parent yet
-        assert_eq!(ctx.region(region).parent_op, None);
+        assert_eq!(region.parent_op(&ctx), None);
 
         // Create an op that owns the region
         let data = OperationDataBuilder::new(loc, "func.func")
@@ -2198,7 +2224,7 @@ mod tests {
         let op = ctx.create_op(data);
 
         // Now the region should be back-linked to the op
-        assert_eq!(ctx.region(region).parent_op, Some(op));
+        assert_eq!(region.parent_op(&ctx), Some(op));
     }
 
     #[test]
@@ -2321,14 +2347,14 @@ mod tests {
         let func_region = ctx.op_region(func, 0).unwrap();
         let constant = ctx.block(ctx.region(func_region).blocks[0]).ops[0];
 
-        assert_eq!(ctx.parent_region(constant), Some(func_region));
-        assert_eq!(ctx.parent_op(constant), Some(func));
+        assert_eq!(constant.parent_region(&ctx), Some(func_region));
+        assert_eq!(constant.parent_op(&ctx), Some(func));
         assert_eq!(
-            ctx.ancestors(constant).collect::<Vec<_>>(),
+            constant.ancestors(&ctx).collect::<Vec<_>>(),
             [func, module_op]
         );
-        assert_eq!(ctx.parent_op(module_op), None);
-        assert_eq!(ctx.ancestors(module_op).count(), 0);
+        assert_eq!(module_op.parent_op(&ctx), None);
+        assert_eq!(module_op.ancestors(&ctx).count(), 0);
     }
 
     fn assert_clone_is_independent(clone_context: fn(&IrContext) -> IrContext) {

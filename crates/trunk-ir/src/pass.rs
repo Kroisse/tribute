@@ -267,7 +267,7 @@ fn target_still_alive<T: DialectOp>(ctx: &IrContext, op: OpRef, pre_attached: bo
     if !T::matches(ctx, op) {
         return false;
     }
-    !pre_attached || ctx.op(op).parent_block.is_some()
+    !pre_attached || op.parent_block(ctx).is_some()
 }
 
 fn collect_targets<T: DialectOp>(ctx: &IrContext, root: OpRef) -> Vec<T> {
@@ -327,7 +327,7 @@ fn verify_ir_invariants(
 /// The innermost `core.module` enclosing `op`, including `op` itself.
 fn enclosing_module(ctx: &IrContext, op: OpRef) -> Option<Module> {
     std::iter::once(op)
-        .chain(ctx.ancestors(op))
+        .chain(op.ancestors(ctx))
         .find_map(|op| Module::new(ctx, op))
 }
 
@@ -807,7 +807,7 @@ mod tests {
                 target: func::Func,
                 analyses: &mut AnalysisCache,
             ) -> PassRunResult {
-                let module = ctx.parent_op(target.op_ref());
+                let module = target.op_ref().parent_op(ctx);
                 let cached = analyses.get_cached::<SymbolTable>(ctx, module.expect("module"));
                 assert!(cached.is_some(), "unchanged IR keeps the earlier analysis");
                 self.observed.set(self.observed.get() + 1);

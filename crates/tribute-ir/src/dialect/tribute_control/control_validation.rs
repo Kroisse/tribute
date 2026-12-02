@@ -42,8 +42,8 @@ pub(super) fn validate_return_contracts(
         if !Return::matches(ctx, op) {
             return;
         }
-        let Some(callable) = ctx
-            .ancestors(op)
+        let Some(callable) = op
+            .ancestors(ctx)
             .find_map(|owner| DynSourceCallable::get(ctx, owner))
             .map(|callable| callable.callable_signature(ctx))
         else {
@@ -137,15 +137,14 @@ fn validate_declaration_use(
 }
 
 fn op_is_within_region(ctx: &IrContext, op: OpRef, target: RegionRef) -> bool {
-    let mut region = ctx.parent_region(op);
+    let mut region = op.parent_region(ctx);
     while let Some(current) = region {
         if current == target {
             return true;
         }
-        region = ctx
-            .region(current)
-            .parent_op
-            .and_then(|owner| ctx.parent_region(owner));
+        region = current
+            .parent_op(ctx)
+            .and_then(|owner| owner.parent_region(ctx));
     }
     false
 }
@@ -164,16 +163,16 @@ pub(super) fn direct_call_reenters_enclosing_func(ctx: &IrContext, op: OpRef) ->
     else {
         return false;
     };
-    let Some(current) = ctx
-        .ancestors(op)
+    let Some(current) = op
+        .ancestors(ctx)
         .find(|&owner| SourceFunc::is_set(ctx, owner))
     else {
         return false;
     };
     // The call is looked up in the module enclosing the function,
     // where the function is a symbol under its own name.
-    let Some(module) = ctx
-        .parent_op(current)
+    let Some(module) = current
+        .parent_op(ctx)
         .filter(|&module| trunk_ir::dialect::core::Module::matches(ctx, module))
     else {
         return false;
@@ -219,8 +218,8 @@ fn validate_affine_lambda_carrier(
     // The lambdas that close over the carrier: each one between a use and
     // the region that defines it.
     let defined_in = match ctx.value_def(carrier) {
-        ValueDef::OpResult(producer, _) => ctx.parent_region(producer),
-        ValueDef::BlockArg(block, _) => ctx.block(block).parent_region,
+        ValueDef::OpResult(producer, _) => producer.parent_region(ctx),
+        ValueDef::BlockArg(block, _) => block.parent_region(ctx),
     };
     let mut captures = Vec::new();
     let mut terminals = Vec::new();
@@ -238,9 +237,9 @@ fn validate_affine_lambda_carrier(
             continue;
         }
         let mut current = use_.user;
-        while let Some(region) = ctx.parent_region(current)
+        while let Some(region) = current.parent_region(ctx)
             && Some(region) != defined_in
-            && let Some(owner) = ctx.region(region).parent_op
+            && let Some(owner) = region.parent_op(ctx)
         {
             if SourceLambda::is_set(ctx, owner) && !captures.contains(&owner) {
                 captures.push(owner);
@@ -376,7 +375,7 @@ fn has_nonexclusive_pair(ctx: &IrContext, ops: &[OpRef]) -> bool {
 
 /// Whether `inner` is nested in a region of `outer`.
 fn op_encloses(ctx: &IrContext, outer: OpRef, inner: OpRef) -> bool {
-    ctx.ancestors(inner).any(|op| op == outer)
+    inner.ancestors(ctx).any(|op| op == outer)
 }
 
 /// Whether at most one of `left` and `right` runs: they are on different
@@ -384,9 +383,9 @@ fn op_encloses(ctx: &IrContext, outer: OpRef, inner: OpRef) -> bool {
 /// lambda, whose call runs one body. A lambda on a resumption's path is
 /// called at most once.
 pub(super) fn ops_are_mutually_exclusive(ctx: &IrContext, left: OpRef, right: OpRef) -> bool {
-    let mut region = ctx.parent_region(left);
+    let mut region = left.parent_region(ctx);
     while let Some(current) = region {
-        let owner = ctx.region(current).parent_op;
+        let owner = current.parent_op(ctx);
         if let Some(owner) = owner
             && SourceLambda::is_set(ctx, owner)
         {
@@ -419,7 +418,7 @@ pub(super) fn ops_are_mutually_exclusive(ctx: &IrContext, left: OpRef, right: Op
                 return true;
             }
         }
-        region = owner.and_then(|owner| ctx.parent_region(owner));
+        region = owner.and_then(|owner| owner.parent_region(ctx));
     }
     false
 }

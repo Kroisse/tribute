@@ -208,7 +208,7 @@ fn value_is_borrowed(
     }
     ctx.uses(value).iter().all(|use_| {
         let op = use_.user;
-        if ctx.parent_region(op) != Some(body) {
+        if op.parent_region(ctx) != Some(body) {
             return false;
         }
         let index = use_.operand_index as usize;

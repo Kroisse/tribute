@@ -604,9 +604,8 @@ fn compose_value_delimiters(ctx: &mut IrContext, module: Module) -> Result<(), T
     for initial in initials {
         let op = initial.op_ref();
         let location = ctx.op(op).location;
-        let block = ctx
-            .op(op)
-            .parent_block
+        let block = op
+            .parent_block(ctx)
             .ok_or_else(|| TargetAbiError::new("initial evidence: operation is detached"))?;
         let scratch = ctx.create_block(BlockData {
             location,
@@ -678,9 +677,8 @@ fn compose_value_delimiters(ctx: &mut IrContext, module: Module) -> Result<(), T
                 "value delimiter: answer differs from the answer of its body's frame",
             ));
         }
-        let block = ctx
-            .op(op)
-            .parent_block
+        let block = op
+            .parent_block(ctx)
             .ok_or_else(|| TargetAbiError::new("value delimiter: operation is detached"))?;
         let built = terminal.build_frame(ctx, location, &mut tables, module_block);
         for &new in &built.ops {
@@ -1585,7 +1583,7 @@ fn is_valid_tail_transfer(
 
 fn enclosing_function(ctx: &IrContext, op: OpRef) -> Result<func::Func, TargetAbiError> {
     std::iter::once(op)
-        .chain(ctx.ancestors(op))
+        .chain(op.ancestors(ctx))
         .find_map(|candidate| func::Func::from_op(ctx, candidate).ok())
         .ok_or_else(|| TargetAbiError::new("target ABI: tail transfer has no enclosing function"))
 }
@@ -2123,7 +2121,7 @@ mod tests {
                         ty.params[0] = func::func_sig(&mut ctx, inputs, results).as_type_ref();
                     }
                     let ty = ctx.intern_type(ty);
-                    let entry = ctx.op(dispatch).parent_block.unwrap();
+                    let entry = dispatch.parent_block(&ctx).unwrap();
                     ctx.set_block_arg_type(entry, index as u32, ty);
                 }
                 7 | 8 => {
@@ -2132,7 +2130,7 @@ mod tests {
                     } else {
                         core::Ptr::params().intern(&mut ctx).as_type_ref()
                     };
-                    let entry = ctx.op(dispatch).parent_block.unwrap();
+                    let entry = dispatch.parent_block(&ctx).unwrap();
                     ctx.set_block_arg_type(entry, 3, ty);
                 }
                 _ => unreachable!(),

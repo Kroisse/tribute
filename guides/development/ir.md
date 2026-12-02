@@ -931,6 +931,18 @@ with `name.is(ctx, "dialect.name")` only for a name no wrapper declares.
 Compare a dialect with the constant `#[dialect]` generates for it,
 `name.dialect(ctx) == wasm::DIALECT_NAME`, rather than a string literal.
 
+A query about one entity is a method of its reference that takes the
+context, as a typed wrapper's accessor is, so the same question has one
+name on each kind of entity. The parent queries take this form:
+`op.parent_block(ctx)`, `op.parent_region(ctx)`, and `op.parent_op(ctx)`,
+`block.parent_region(ctx)` and `block.parent_op(ctx)`, and
+`region.parent_op(ctx)`, as MLIR's `getBlock`, `getParentRegion`, and
+`getParentOp` are. `op.ancestors(ctx)` iterates the enclosing operations,
+nearest first, and `op.ancestors_with_regions(ctx)` pairs each with the
+region that holds the previous one, for a walk that asks which region of an
+owner it came from. Write a new query in this form; the context's `op_*`,
+`block_*`, and `value_*` accessors predate it.
+
 An operation's regions and successors are read through the context, not
 through `OperationData`: `ctx.op_regions(op)` and `ctx.op_successors(op)`
 iterate `RegionRef`/`BlockRef`, `ctx.op_region(op, i)` and

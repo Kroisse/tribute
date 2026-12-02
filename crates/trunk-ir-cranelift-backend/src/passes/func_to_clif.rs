@@ -404,8 +404,8 @@ fn enclosing_results(
     converter: &TypeConverter,
 ) -> Option<Vec<TypeRef>> {
     // The enclosing function may already be rewritten.
-    let owner = ctx
-        .ancestors(op)
+    let owner = op
+        .ancestors(ctx)
         .find(|&owner| func::Func::matches(ctx, owner) || clif::Func::matches(ctx, owner))?;
     let signature = match func::Func::from_op(ctx, owner) {
         Ok(function) => {

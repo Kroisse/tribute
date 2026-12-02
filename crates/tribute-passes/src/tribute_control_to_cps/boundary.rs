@@ -301,7 +301,7 @@ fn verify_final_handle_dispatch_types(ctx: &IrContext, module: Module) -> Vec<Bo
 /// The result of the `func.func` whose body directly holds `op`, if a
 /// structured operation is all that lies between them.
 fn enclosing_func_result(ctx: &IrContext, op: OpRef) -> Option<TypeRef> {
-    for owner in ctx.ancestors(op) {
+    for owner in op.ancestors(ctx) {
         if let Ok(function) = func::Func::from_op(ctx, owner) {
             let ty = function.r#type(ctx);
             return func::FuncSig::from_type_ref(ctx, ty)?.single_result(ctx);

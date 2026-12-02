@@ -728,9 +728,9 @@ fn validate_plan(ctx: &IrContext, plan: &NativeOwnershipPlan) -> Result<(), Owne
                 return Err(OwnershipPlanError::new("into_raw transfer action is stale"));
             }
             let valid_anchor = match action.anchor {
-                ActionAnchor::BlockStart(block) => ctx.block(block).parent_region == Some(body),
+                ActionAnchor::BlockStart(block) => block.parent_region(ctx) == Some(body),
                 ActionAnchor::Before(op) | ActionAnchor::After(op) => {
-                    ctx.parent_region(op) == Some(body)
+                    op.parent_region(ctx) == Some(body)
                 }
             };
             if !valid_anchor {
@@ -868,8 +868,8 @@ fn validate_into_raw_transfer_groups(
 
 fn value_region(ctx: &IrContext, value: ValueRef) -> Option<RegionRef> {
     match ctx.value_def(value) {
-        ValueDef::OpResult(op, _) => ctx.parent_region(op),
-        ValueDef::BlockArg(block, _) => ctx.block(block).parent_region,
+        ValueDef::OpResult(op, _) => op.parent_region(ctx),
+        ValueDef::BlockArg(block, _) => block.parent_region(ctx),
     }
 }
 

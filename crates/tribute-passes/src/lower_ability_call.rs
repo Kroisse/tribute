@@ -146,8 +146,8 @@ impl OpRewritePattern for LowerCallPattern {
 /// A convention that carries evidence places it first, ahead of any
 /// environment.
 fn enclosing_callable_evidence(ctx: &IrContext, op: OpRef) -> Option<ValueRef> {
-    let parent = ctx
-        .ancestors(op)
+    let parent = op
+        .ancestors(ctx)
         .find(|&parent| func::Func::matches(ctx, parent))?;
     if !DynConventionBearing::of(ctx, parent)?.needs_evidence() {
         return None;

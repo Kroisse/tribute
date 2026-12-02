@@ -281,7 +281,7 @@ fn compute_function_facts(
 /// nested function never observes a narrower managed-layout contract.
 fn owning_module_op(ctx: &IrContext, op: OpRef) -> Option<OpRef> {
     std::iter::once(op)
-        .chain(ctx.ancestors(op))
+        .chain(op.ancestors(ctx))
         .filter(|&op| Module::new(ctx, op).is_some())
         .last()
 }

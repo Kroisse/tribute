@@ -870,9 +870,9 @@ fn collect_loop_exits(ctx: &IrContext, body: RegionRef) -> Option<Vec<LoopExit>>
 fn lower_loop_exits(ctx: &mut IrContext, exits: &[LoopExit]) {
     for exit in exits {
         let loc = ctx.op(exit.op).location;
-        let block = ctx
-            .op(exit.op)
-            .parent_block
+        let block = exit
+            .op
+            .parent_block(ctx)
             .expect("collected loop exits are in a block");
         let target = if scf::Break::matches(ctx, exit.op) {
             exit.labels + 1

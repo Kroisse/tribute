@@ -170,7 +170,7 @@ impl InfallibleAnalysis for SymbolTable {}
 /// module, and the nearest module enclosing it otherwise.
 pub fn nearest_table(ctx: &IrContext, op: OpRef) -> Option<OpRef> {
     std::iter::once(op)
-        .chain(ctx.ancestors(op))
+        .chain(op.ancestors(ctx))
         .find(|&op| core::Module::matches(ctx, op))
 }
 
@@ -180,8 +180,8 @@ pub fn nearest_table(ctx: &IrContext, op: OpRef) -> Option<OpRef> {
 /// its operation.
 pub fn qualified_name(ctx: &IrContext, op: OpRef) -> Option<SymbolPath> {
     let name = ctx.op_attrs(op).get_str(SYM_NAME)?;
-    let module = ctx
-        .parent_op(op)
+    let module = op
+        .parent_op(ctx)
         .map_or_else(SymbolPath::root, |parent| module_path(ctx, parent));
     Some(module.child(name))
 }
@@ -203,8 +203,8 @@ pub fn link_name(ctx: &IrContext, op: OpRef) -> Option<Symbol> {
 fn module_path(ctx: &IrContext, op: OpRef) -> SymbolPath {
     // The root module has no parent and contributes nothing.
     let path: Vec<_> = std::iter::once(op)
-        .chain(ctx.ancestors(op))
-        .filter(|&op| core::Module::matches(ctx, op) && ctx.parent_op(op).is_some())
+        .chain(op.ancestors(ctx))
+        .filter(|&op| core::Module::matches(ctx, op) && op.parent_op(ctx).is_some())
         .filter_map(|op| ctx.op_attrs(op).get_str(SYM_NAME).map(Symbol::new))
         .collect();
     SymbolPath::new(path.into_iter().rev())

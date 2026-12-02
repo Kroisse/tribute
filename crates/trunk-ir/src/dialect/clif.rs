@@ -748,7 +748,7 @@ impl crate::ops::Verify for Data {
 impl crate::ops::Verify for FuncReloc {
     /// A relocation belongs to the region of a `data` object.
     fn verify(&self, ctx: &crate::IrContext) -> Result<(), crate::ops::VerificationError> {
-        match ctx.parent_op(self.op_ref()) {
+        match self.op_ref().parent_op(ctx) {
             Some(owner) if Data::matches(ctx, owner) => Ok(()),
             _ => Err("clif.func_reloc must be inside a clif.data relocation region".into()),
         }

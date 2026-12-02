@@ -115,7 +115,7 @@ use crate::op_interface::{
 
 impl Loop {
     fn enclosing(ctx: &IrContext, op: OpRef) -> Option<Self> {
-        ctx.ancestors(op)
+        op.ancestors(ctx)
             .find_map(|owner| Self::from_op(ctx, owner).ok())
     }
 }
@@ -146,7 +146,7 @@ impl RegionBranch for If {
             ])),
             RegionBranchPoint::Terminator(terminator)
                 if Yield::matches(ctx, terminator)
-                    && ctx.parent_op(terminator) == Some(self.op_ref()) =>
+                    && terminator.parent_op(ctx) == Some(self.op_ref()) =>
             {
                 Ok(RegionSuccessors::new([RegionSuccessor::Parent]))
             }
@@ -339,8 +339,8 @@ impl RegionBranch for IndexSwitch {
             )),
             RegionBranchPoint::Terminator(terminator)
                 if Yield::matches(ctx, terminator)
-                    && ctx
-                        .parent_region(terminator)
+                    && terminator
+                        .parent_region(ctx)
                         .is_some_and(|region| regions.contains(&region)) =>
             {
                 Ok(RegionSuccessors::new([RegionSuccessor::Parent]))
@@ -621,7 +621,7 @@ impl Fold for IndexSwitch {
                 results,
             });
         }
-        let parent = ctx.op(op).parent_block?;
+        let parent = op.parent_block(ctx)?;
         if !ctx.op_results(op).is_empty() || ctx.block(parent).ops.last() != Some(&op) {
             return None;
         }

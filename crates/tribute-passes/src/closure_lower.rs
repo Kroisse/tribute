@@ -373,8 +373,8 @@ fn exact_tail_results(
 ) -> Option<Vec<TypeRef>> {
     let exact = DynIndirectCallLike::get(ctx, op).and_then(|call| call.exact_signature(ctx))?;
     let results = func::FuncSig::from_type_ref(ctx, exact)?.results(ctx);
-    let (owner, function) = ctx
-        .ancestors(op)
+    let (owner, function) = op
+        .ancestors(ctx)
         .find_map(|owner| Some((owner, func::Func::from_op(ctx, owner).ok()?)))?;
     let caller = func::FuncSig::from_type_ref(ctx, function.r#type(ctx))?;
     let caller_is_cps = DynConventionBearing::of(ctx, owner) == Some(CallingConvention::Cps);

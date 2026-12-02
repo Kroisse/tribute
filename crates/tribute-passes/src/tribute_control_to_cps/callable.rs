@@ -237,7 +237,7 @@ impl Converter<'_> {
     /// The name of the source function `op` is written in.
     fn enclosing_func_name(&self, op: OpRef) -> String {
         std::iter::once(op)
-            .chain(self.ctx.ancestors(op))
+            .chain(op.ancestors(self.ctx))
             .find_map(|current| tribute_cps::Func::from_op(self.ctx, current).ok())
             .map_or_else(
                 || "<anon>".to_owned(),

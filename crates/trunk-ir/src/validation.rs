@@ -245,7 +245,7 @@ pub fn validate_use_chains(ctx: &IrContext, module: Module) -> ValidationResult 
             checked_values.insert(result);
         }
         for region in ctx.op_regions(op) {
-            let parent = ctx.region(region).parent_op;
+            let parent = region.parent_op(ctx);
             if parent != Some(op) {
                 errors.push(ValidationError::RegionLink {
                     message: format!(
@@ -497,8 +497,8 @@ fn enclosing_func_signature(
     mut op: OpRef,
 ) -> Option<crate::dialect::func::FuncSig> {
     loop {
-        let region = ctx.parent_region(op)?;
-        op = ctx.region(region).parent_op?;
+        let region = op.parent_region(ctx)?;
+        op = region.parent_op(ctx)?;
         if let Some(owner) = DynCallableOwner::get(ctx, op) {
             return owner.callable_signature(ctx, region);
         }
@@ -750,7 +750,7 @@ fn validate_branch_interface(ctx: &IrContext, op: OpRef, errors: &mut Vec<Valida
             "Branch operation must be resultless",
         ));
     }
-    let parent_block = ctx.op(op).parent_block;
+    let parent_block = op.parent_block(ctx);
     if parent_block.is_none_or(|block| ctx.block(block).ops.last().copied() != Some(op)) {
         errors.push(operation_verifier_error(
             ctx,
@@ -782,7 +782,7 @@ fn validate_branch_interface(ctx: &IrContext, op: OpRef, errors: &mut Vec<Valida
         ));
         return;
     }
-    let source_region = ctx.parent_region(op);
+    let source_region = op.parent_region(ctx);
     for (index, (edge, raw_successor)) in
         successors.as_slice().iter().zip(raw_successors).enumerate()
     {
@@ -794,7 +794,7 @@ fn validate_branch_interface(ctx: &IrContext, op: OpRef, errors: &mut Vec<Valida
             ));
             continue;
         }
-        if source_region.is_none() || ctx.block(edge.block).parent_region != source_region {
+        if source_region.is_none() || edge.block.parent_region(ctx) != source_region {
             errors.push(operation_verifier_error(
                 ctx,
                 op,
@@ -820,9 +820,9 @@ fn validate_branch_interface(ctx: &IrContext, op: OpRef, errors: &mut Vec<Valida
 }
 
 fn region_is_nested_under_op(ctx: &IrContext, region: RegionRef, owner: OpRef) -> bool {
-    ctx.region(region).parent_op.is_some_and(|parent| {
+    region.parent_op(ctx).is_some_and(|parent| {
         std::iter::once(parent)
-            .chain(ctx.ancestors(parent))
+            .chain(parent.ancestors(ctx))
             .any(|parent| parent == owner)
     })
 }
@@ -952,7 +952,7 @@ fn validate_region_branch_terminator_interface(
             "RegionBranchTerminator must not store raw block successors",
         ));
     }
-    let Some(parent_block) = ctx.op(op).parent_block else {
+    let Some(parent_block) = op.parent_block(ctx) else {
         errors.push(operation_verifier_error(
             ctx,
             op,
@@ -969,7 +969,7 @@ fn validate_region_branch_terminator_interface(
     }
 
     let point = RegionBranchPoint::Terminator(op);
-    for owner in ctx.ancestors(op) {
+    for owner in op.ancestors(ctx) {
         if let Some(interface) = DynRegionBranch::get(ctx, owner) {
             match interface.successors(ctx, point) {
                 Ok(successors) => {
@@ -1030,7 +1030,7 @@ pub fn is_proper_tail_terminator(ctx: &IrContext, op: OpRef) -> bool {
 
 /// The nearest symbol definition enclosing `op`, for a diagnostic.
 fn enclosing_definition_name(ctx: &IrContext, op: OpRef) -> Option<SymbolPath> {
-    ctx.ancestors(op).find_map(|op| qualified_name(ctx, op))
+    op.ancestors(ctx).find_map(|op| qualified_name(ctx, op))
 }
 
 /// Validate that all `func.call` and `func.tail_call` operations have the
@@ -3033,11 +3033,11 @@ mod tests {
         let yields = operations_named(&ctx, module, crate::dialect::scf::Yield::NAME);
         let if_yield = *yields
             .iter()
-            .find(|&&op| ctx.parent_op(op) == Some(if_op))
+            .find(|&&op| op.parent_op(&ctx) == Some(if_op))
             .unwrap();
         let case_yield = *yields
             .iter()
-            .find(|&&op| ctx.parent_op(op) == Some(switch))
+            .find(|&&op| op.parent_op(&ctx) == Some(switch))
             .unwrap();
 
         let if_interface = DynRegionBranch::get(&ctx, if_op).unwrap();
@@ -3100,12 +3100,12 @@ mod tests {
         let continues = operations_named(&ctx, module, crate::dialect::scf::Continue::NAME);
         let continue_op = *continues
             .iter()
-            .find(|&&op| ctx.parent_op(op) == Some(result_loop))
+            .find(|&&op| op.parent_op(&ctx) == Some(result_loop))
             .unwrap();
         let stray_continue = *continues
             .iter()
             .find(|&&op| {
-                ctx.parent_op(op)
+                op.parent_op(&ctx)
                     .is_some_and(|owner| ctx.op(owner).name.dialect(&ctx) == func::DIALECT_NAME)
             })
             .unwrap();
@@ -3140,7 +3140,7 @@ mod tests {
         let breaks = operations_named(&ctx, module, crate::dialect::scf::Break::NAME);
         let result_break = *breaks
             .iter()
-            .find(|&&op| ctx.parent_op(op) == Some(result_loop))
+            .find(|&&op| op.parent_op(&ctx) == Some(result_loop))
             .unwrap();
         assert!(
             DynRegionBranchTerminator::get(&ctx, result_break)
@@ -3151,7 +3151,7 @@ mod tests {
         let resultless_break = *breaks
             .iter()
             .find(|&&op| {
-                ctx.parent_op(op).is_some_and(|owner| {
+                op.parent_op(&ctx).is_some_and(|owner| {
                     ctx.op(owner).name.is(&ctx, "scf.loop") && ctx.op_results(owner).is_empty()
                 })
             })
@@ -3166,7 +3166,7 @@ mod tests {
         let stray_break = *breaks
             .iter()
             .find(|&&op| {
-                ctx.parent_op(op)
+                op.parent_op(&ctx)
                     .is_some_and(|owner| ctx.op(owner).name.dialect(&ctx) == func::DIALECT_NAME)
             })
             .unwrap();

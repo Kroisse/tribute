@@ -184,8 +184,8 @@ impl CallableQuery<'_> {
                 ValueDef::OpResult(producer, _) => DynCallableResultOrigin::get(ctx, producer)
                     .is_some_and(|origin| origin.result_is_callable_origin(ctx, value, self)),
                 ValueDef::BlockArg(block, index) => {
-                    let region = ctx.block(block).parent_region;
-                    let owner = region.and_then(|region| ctx.region(region).parent_op);
+                    let region = block.parent_region(ctx);
+                    let owner = region.and_then(|region| region.parent_op(ctx));
                     match (
                         region,
                         owner.and_then(|owner| DynCallableArgumentOrigin::get(ctx, owner)),

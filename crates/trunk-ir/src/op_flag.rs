@@ -125,11 +125,11 @@ impl VerifyFlag for IsolatedFromAbove {
 /// Whether `value` is defined in a region nested under `owner`.
 fn is_defined_within(ctx: &IrContext, value: ValueRef, owner: OpRef) -> bool {
     let enclosing = match ctx.value_def(value) {
-        ValueDef::OpResult(op, _) => ctx.parent_op(op),
-        ValueDef::BlockArg(block, _) => ctx.block_parent_op(block),
+        ValueDef::OpResult(op, _) => op.parent_op(ctx),
+        ValueDef::BlockArg(block, _) => block.parent_op(ctx),
     };
     enclosing.is_some_and(|enclosing| {
-        enclosing == owner || ctx.ancestors(enclosing).any(|ancestor| ancestor == owner)
+        enclosing == owner || enclosing.ancestors(ctx).any(|ancestor| ancestor == owner)
     })
 }
 
@@ -145,9 +145,8 @@ pub struct Terminator;
 
 impl VerifyFlag for Terminator {
     fn verify(ctx: &IrContext, op: OpRef) -> Result<(), VerificationError> {
-        let last = ctx
-            .op(op)
-            .parent_block
+        let last = op
+            .parent_block(ctx)
             .and_then(|block| ctx.block(block).ops.last().copied());
         if last == Some(op) {
             Ok(())

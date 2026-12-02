@@ -7,9 +7,9 @@ use super::*;
 /// handle.
 fn is_handle_body_yield(ctx: &IrContext, op: OpRef) -> bool {
     tribute_control::Yield::matches(ctx, op)
-        && ctx.parent_op(op).is_some_and(|parent| {
+        && op.parent_op(ctx).is_some_and(|parent| {
             tribute_control::Handle::from_op(ctx, parent)
-                .is_ok_and(|handle| ctx.parent_region(op) == Some(handle.body(ctx)))
+                .is_ok_and(|handle| op.parent_region(ctx) == Some(handle.body(ctx)))
         })
 }
 
@@ -52,7 +52,7 @@ impl Converter<'_> {
         }
         let join = join?;
         if !scf::Yield::matches(self.ctx, terminator)
-            || self.ctx.parent_op(terminator) != Some(join.structured)
+            || terminator.parent_op(self.ctx) != Some(join.structured)
         {
             return None;
         }

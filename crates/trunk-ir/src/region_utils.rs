@@ -35,11 +35,11 @@ pub fn values_defined_above(ctx: &IrContext, regions: &[RegionRef]) -> Vec<Value
 /// one of them.
 fn is_defined_in(ctx: &IrContext, value: ValueRef, regions: &[RegionRef]) -> bool {
     let block = match ctx.value_def(value) {
-        ValueDef::OpResult(op, _) => ctx.op(op).parent_block,
+        ValueDef::OpResult(op, _) => op.parent_block(ctx),
         ValueDef::BlockArg(block, _) => Some(block),
     };
     block
-        .and_then(|block| ctx.block(block).parent_region)
+        .and_then(|block| block.parent_region(ctx))
         .is_some_and(|region| region_is_within(ctx, region, regions))
 }
 
@@ -50,10 +50,7 @@ pub fn region_is_within(ctx: &IrContext, region: RegionRef, regions: &[RegionRef
         if regions.contains(&current) {
             return true;
         }
-        region = ctx
-            .region(current)
-            .parent_op
-            .and_then(|op| ctx.parent_region(op));
+        region = current.parent_op(ctx).and_then(|op| op.parent_region(ctx));
     }
     false
 }
