@@ -193,14 +193,6 @@ impl<'a> PatternRewriter<'a> {
         let raw_ty = ctx.value_ty(value);
         self.type_converter.convert_type_or_identity(ctx, raw_ty)
     }
-
-    // === Convenience helpers ===
-
-    /// Replace the current op and also insert prefix ops in one call.
-    pub fn replace_with_prefix(&mut self, prefix: Vec<OpRef>, replacement: OpRef) {
-        self.prefix_ops.extend(prefix);
-        self.replace_op(replacement);
-    }
 }
 
 /// Apply mutations to the IR context.

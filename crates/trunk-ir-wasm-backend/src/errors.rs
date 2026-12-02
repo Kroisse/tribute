@@ -22,7 +22,6 @@ where
     }
 }
 
-#[allow(dead_code)]
 impl CompilationError {
     pub fn unsupported_feature(feature: &'static str) -> Self {
         CompilationErrorKind::UnsupportedFeature(feature.to_string()).into()
@@ -48,21 +47,12 @@ impl CompilationError {
         CompilationErrorKind::MissingAttribute(attr).into()
     }
 
-    pub fn invalid_operation(op: &'static str) -> Self {
-        CompilationErrorKind::InvalidOperation(op).into()
-    }
-
     pub fn invalid_attribute(msg: impl std::fmt::Display) -> Self {
         CompilationErrorKind::InvalidAttribute(msg.to_string()).into()
     }
 
     pub fn ir_validation(msg: impl std::fmt::Display) -> Self {
         CompilationErrorKind::IrValidation(msg.to_string()).into()
-    }
-
-    /// Returns true if this error indicates a missing attribute (vs. an invalid one).
-    pub fn is_missing_attribute(&self) -> bool {
-        matches!(&*self.kind, CompilationErrorKind::MissingAttribute(_))
     }
 }
 
@@ -85,9 +75,6 @@ pub enum CompilationErrorKind {
 
     #[display("Function not found: {_0}")]
     FunctionNotFound(String),
-
-    #[display("Invalid operation: {_0}")]
-    InvalidOperation(&'static str),
 
     #[display("IR validation failed: {_0}")]
     IrValidation(String),
