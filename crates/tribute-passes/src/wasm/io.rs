@@ -36,22 +36,11 @@ const SCRATCH_OFFSET: i32 = NWRITTEN_OFFSET + 4;
 fn has_write(ctx: &IrContext, module: Module) -> bool {
     module.body(ctx).is_some_and(|body| {
         let mut found = false;
-        walk_ops(ctx, body, &mut |ctx, op| {
+        trunk_ir::walk::for_each_op(ctx, body, &mut |op| {
             found |= tribute_io::Write::from_op(ctx, op).is_ok();
         });
         found
     })
-}
-
-fn walk_ops(ctx: &IrContext, region: RegionRef, callback: &mut impl FnMut(&IrContext, OpRef)) {
-    for &block in &ctx.region(region).blocks {
-        for &op in &ctx.block(block).ops {
-            callback(ctx, op);
-            for nested in ctx.op_regions(op) {
-                walk_ops(ctx, nested, callback);
-            }
-        }
-    }
 }
 
 pub(crate) fn lower(ctx: &mut IrContext, module: Module) -> Result<(), ConversionError> {

@@ -124,24 +124,16 @@ impl VerifyFlag for IsolatedFromAbove {
 
 /// Whether `value` is defined in a region nested under `owner`.
 fn is_defined_within(ctx: &IrContext, value: ValueRef, owner: OpRef) -> bool {
-    let block = match ctx.value_def(value) {
-        ValueDef::OpResult(op, _) => ctx.op(op).parent_block,
-        ValueDef::BlockArg(block, _) => Some(block),
+    let enclosing = match ctx.value_def(value) {
+        ValueDef::OpResult(op, _) => ctx.parent_op(op),
+        ValueDef::BlockArg(block, _) => ctx
+            .block(block)
+            .parent_region
+            .and_then(|region| ctx.region(region).parent_op),
     };
-    let mut region = block.and_then(|block| ctx.block(block).parent_region);
-    while let Some(current) = region {
-        let Some(parent) = ctx.region(current).parent_op else {
-            return false;
-        };
-        if parent == owner {
-            return true;
-        }
-        region = ctx
-            .op(parent)
-            .parent_block
-            .and_then(|block| ctx.block(block).parent_region);
-    }
-    false
+    enclosing.is_some_and(|enclosing| {
+        enclosing == owner || ctx.ancestors(enclosing).any(|ancestor| ancestor == owner)
+    })
 }
 
 /// Operations that must be the last operation of their block, as MLIR's

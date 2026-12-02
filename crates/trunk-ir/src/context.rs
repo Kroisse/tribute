@@ -790,6 +790,22 @@ impl IrContext {
         }
     }
 
+    /// The region that contains `op`, as MLIR's `getParentRegion`. `None` for
+    /// a detached operation or one in a detached block.
+    pub fn parent_region(&self, op: OpRef) -> Option<RegionRef> {
+        self.blocks[self.ops[op].parent_block?].parent_region
+    }
+
+    /// The operation whose region contains `op`, as MLIR's `getParentOp`.
+    pub fn parent_op(&self, op: OpRef) -> Option<OpRef> {
+        self.regions[self.parent_region(op)?].parent_op
+    }
+
+    /// The operations enclosing `op`, nearest first and `op` excluded.
+    pub fn ancestors(&self, op: OpRef) -> impl Iterator<Item = OpRef> + '_ {
+        std::iter::successors(self.parent_op(op), |&parent| self.parent_op(parent))
+    }
+
     /// The `index`-th region of an operation, if it has that many.
     pub fn op_region(&self, op: OpRef, index: usize) -> Option<RegionRef> {
         self.op_regions(op).nth(index)
@@ -2258,6 +2274,36 @@ mod tests {
     #[test]
     fn context_cloned_with_headroom_is_independent() {
         assert_clone_is_independent(IrContext::clone_with_headroom);
+    }
+
+    #[test]
+    fn parent_accessors_and_ancestors() {
+        use crate::parser::parse_test_module;
+
+        let mut ctx = IrContext::new();
+        let module = parse_test_module(
+            &mut ctx,
+            r#"core.module @test {
+  func.func @f() -> core.i32 {
+    %0 = arith.constant 1 : core.i32
+    func.return %0
+  }
+}"#,
+        );
+        let module_op = module.op();
+        let module_region = ctx.op_region(module_op, 0).unwrap();
+        let func = ctx.block(ctx.region(module_region).blocks[0]).ops[0];
+        let func_region = ctx.op_region(func, 0).unwrap();
+        let constant = ctx.block(ctx.region(func_region).blocks[0]).ops[0];
+
+        assert_eq!(ctx.parent_region(constant), Some(func_region));
+        assert_eq!(ctx.parent_op(constant), Some(func));
+        assert_eq!(
+            ctx.ancestors(constant).collect::<Vec<_>>(),
+            [func, module_op]
+        );
+        assert_eq!(ctx.parent_op(module_op), None);
+        assert_eq!(ctx.ancestors(module_op).count(), 0);
     }
 
     fn assert_clone_is_independent(clone_context: fn(&IrContext) -> IrContext) {

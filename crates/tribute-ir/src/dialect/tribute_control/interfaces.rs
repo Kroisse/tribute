@@ -168,7 +168,7 @@ impl DynResumptionRegions {
     pub fn enclosing(ctx: &IrContext, op: OpRef) -> Option<Resumption> {
         let mut current = op;
         loop {
-            let region = parent_region(ctx, current)?;
+            let region = ctx.parent_region(current)?;
             let owner = ctx.region(region).parent_op?;
             if let Some(regions) = Self::get(ctx, owner) {
                 match regions.resumption_scope(ctx, region) {
@@ -199,7 +199,7 @@ impl DynResumptionRegions {
         let enclosing = Self::enclosing(ctx, lambda)?;
         let mut consumed = false;
         for body in ctx.op_regions(lambda) {
-            walk_region_ops(ctx, body, &mut |op| {
+            for_each_op(ctx, body, &mut |op| {
                 consumed |= Resume::matches(ctx, op)
                     && Self::enclosing(ctx, op).is_some_and(|r| r.arm == enclosing.arm);
             });
@@ -315,7 +315,7 @@ impl CallableExit for Trap {}
 impl LocalValidation for Trap {
     fn validate(&self, ctx: &IrContext, errors: &mut Vec<ValidationError>) {
         let op = self.op_ref();
-        let valid_owner = parent_op(ctx, op).is_some_and(|owner| {
+        let valid_owner = ctx.parent_op(op).is_some_and(|owner| {
             DynSourceCallable::is_implemented(ctx, owner)
                 || DynRegionBranch::selects_one_region(ctx, owner)
         });

@@ -7,7 +7,6 @@
 use rustc_hash::FxHashMap as HashMap;
 use std::error::Error;
 use std::fmt;
-use std::ops::ControlFlow;
 use tribute_ir::continuation_frame;
 
 use tribute_ir::calling_convention::{
@@ -26,7 +25,7 @@ use trunk_ir::rewrite::Module;
 use trunk_ir::smallvec::smallvec;
 use trunk_ir::symbol_table::qualified_name;
 use trunk_ir::types::{Attribute, AttributeMap, Location, TypeData};
-use trunk_ir::walk::{WalkAction, walk_op};
+use trunk_ir::walk::collect_ops;
 use trunk_ir::{Symbol, SymbolPath};
 
 use crate::convention_table::{ConventionTables, EntryLayout};
@@ -1585,36 +1584,21 @@ fn is_valid_tail_transfer(
 }
 
 fn enclosing_function(ctx: &IrContext, op: OpRef) -> Result<func::Func, TargetAbiError> {
-    let mut current = Some(op);
-    while let Some(candidate) = current {
-        if let Ok(function) = func::Func::from_op(ctx, candidate) {
-            return Ok(function);
-        }
-        current = parent_op(ctx, candidate);
-    }
-    Err(TargetAbiError::new(
-        "target ABI: tail transfer has no enclosing function",
-    ))
+    std::iter::once(op)
+        .chain(ctx.ancestors(op))
+        .find_map(|candidate| func::Func::from_op(ctx, candidate).ok())
+        .ok_or_else(|| TargetAbiError::new("target ABI: tail transfer has no enclosing function"))
 }
 
 fn is_cps_never_caller(ctx: &IrContext, op: OpRef, never: TypeRef) -> Result<bool, TargetAbiError> {
-    let mut current = Some(op);
-    while let Some(candidate) = current {
-        if let Ok(function) = func::Func::from_op(ctx, candidate) {
-            let callable =
-                func::FuncSig::from_type_ref(ctx, function.r#type(ctx)).ok_or_else(|| {
-                    TargetAbiError::new("target ABI: enclosing function is not func.func_sig")
-                })?;
-            return Ok(
-                exact_convention(ctx, candidate)? == Some(CallingConvention::Cps)
-                    && callable.single_result(ctx) == Some(never),
-            );
-        }
-        current = parent_op(ctx, candidate);
-    }
-    Err(TargetAbiError::new(
-        "target ABI: tail transfer has no enclosing function",
-    ))
+    let function = enclosing_function(ctx, op)?;
+    let callable = func::FuncSig::from_type_ref(ctx, function.r#type(ctx)).ok_or_else(|| {
+        TargetAbiError::new("target ABI: enclosing function is not func.func_sig")
+    })?;
+    Ok(
+        exact_convention(ctx, function.op_ref())? == Some(CallingConvention::Cps)
+            && callable.single_result(ctx) == Some(never),
+    )
 }
 
 /// The tagged function named by a root-qualified reference.
@@ -1730,14 +1714,6 @@ fn validate_environment_slot(
         ));
     }
     Ok(())
-}
-
-fn parent_op(ctx: &IrContext, op: OpRef) -> Option<OpRef> {
-    ctx.op(op).parent_block.and_then(|block| {
-        ctx.block(block)
-            .parent_region
-            .and_then(|region| ctx.region(region).parent_op)
-    })
 }
 
 struct PhysicalTypeConverter<'a> {
@@ -2006,15 +1982,6 @@ impl tribute_ir::dialect::adt::convert::LayoutBlindConversion for PhysicalTypeCo
         self.embedded.clear();
         self.callable.clear();
     }
-}
-
-fn collect_ops(ctx: &IrContext, root: OpRef) -> Vec<OpRef> {
-    let mut operations = Vec::new();
-    let _ = walk_op::<()>(ctx, root, &mut |op| {
-        operations.push(op);
-        ControlFlow::Continue(WalkAction::Advance)
-    });
-    operations
 }
 
 #[cfg(test)]

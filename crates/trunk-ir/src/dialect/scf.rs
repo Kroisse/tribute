@@ -113,28 +113,11 @@ use crate::op_interface::{
     RegionBranchTerminator, RegionSuccessor, RegionSuccessors,
 };
 
-fn op_parent_region(ctx: &IrContext, op: OpRef) -> Option<crate::refs::RegionRef> {
-    ctx.op(op)
-        .parent_block
-        .and_then(|block| ctx.block(block).parent_region)
-}
-
 impl Loop {
     fn enclosing(ctx: &IrContext, op: OpRef) -> Option<Self> {
-        let mut region = op_parent_region(ctx, op);
-        while let Some(current) = region {
-            let owner = ctx.region(current).parent_op?;
-            if let Ok(loop_op) = Self::from_op(ctx, owner) {
-                return Some(loop_op);
-            }
-            region = op_parent_region(ctx, owner);
-        }
-        None
+        ctx.ancestors(op)
+            .find_map(|owner| Self::from_op(ctx, owner).ok())
     }
-}
-
-fn immediate_region_owner(ctx: &IrContext, op: OpRef) -> Option<OpRef> {
-    op_parent_region(ctx, op).and_then(|region| ctx.region(region).parent_op)
 }
 
 impl If {
@@ -163,7 +146,7 @@ impl RegionBranch for If {
             ])),
             RegionBranchPoint::Terminator(terminator)
                 if Yield::matches(ctx, terminator)
-                    && immediate_region_owner(ctx, terminator) == Some(self.op_ref()) =>
+                    && ctx.parent_op(terminator) == Some(self.op_ref()) =>
             {
                 Ok(RegionSuccessors::new([RegionSuccessor::Parent]))
             }
@@ -356,7 +339,8 @@ impl RegionBranch for IndexSwitch {
             )),
             RegionBranchPoint::Terminator(terminator)
                 if Yield::matches(ctx, terminator)
-                    && op_parent_region(ctx, terminator)
+                    && ctx
+                        .parent_region(terminator)
                         .is_some_and(|region| regions.contains(&region)) =>
             {
                 Ok(RegionSuccessors::new([RegionSuccessor::Parent]))

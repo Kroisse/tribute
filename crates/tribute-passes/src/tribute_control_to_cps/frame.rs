@@ -3,23 +3,13 @@
 
 use super::*;
 
-/// The parent operation of `op`.
-fn parent_op(ctx: &IrContext, op: OpRef) -> Option<OpRef> {
-    let block = ctx.op(op).parent_block?;
-    ctx.region(ctx.block(block).parent_region?).parent_op
-}
-
 /// Whether `op` is the `tribute_control.yield` that ends the body of a
 /// handle.
 fn is_handle_body_yield(ctx: &IrContext, op: OpRef) -> bool {
     tribute_control::Yield::matches(ctx, op)
-        && parent_op(ctx, op).is_some_and(|parent| {
-            tribute_control::Handle::from_op(ctx, parent).is_ok_and(|handle| {
-                ctx.op(op)
-                    .parent_block
-                    .and_then(|block| ctx.block(block).parent_region)
-                    == Some(handle.body(ctx))
-            })
+        && ctx.parent_op(op).is_some_and(|parent| {
+            tribute_control::Handle::from_op(ctx, parent)
+                .is_ok_and(|handle| ctx.parent_region(op) == Some(handle.body(ctx)))
         })
 }
 
@@ -62,7 +52,7 @@ impl Converter<'_> {
         }
         let join = join?;
         if !scf::Yield::matches(self.ctx, terminator)
-            || parent_op(self.ctx, terminator) != Some(join.structured)
+            || self.ctx.parent_op(terminator) != Some(join.structured)
         {
             return None;
         }

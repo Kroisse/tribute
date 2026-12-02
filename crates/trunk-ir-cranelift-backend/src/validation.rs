@@ -91,27 +91,22 @@ fn collect_clif_function_signatures(
     functions: &mut HashMap<SymbolPath, clif::FuncSig>,
     errors: &mut Vec<String>,
 ) {
-    for &block in &ctx.region(region).blocks {
-        for &op in &ctx.block(block).ops {
-            // Malformed functions are reported by their schema.
-            if clif::Func::matches(ctx, op) && clif::Func::DEF.verify(ctx, op).is_empty() {
-                let function = clif::Func::from_op(ctx, op).expect("schema-verified clif.func");
-                // References resolve by root-qualified path.
-                let name = qualified_name(ctx, op)
-                    .unwrap_or_else(|| SymbolPath::new([function.sym_name(ctx)]));
-                let signature = clif::FuncSig::from_type_ref(ctx, function.r#type(ctx))
-                    .expect("schema-verified clif.func_sig");
-                if functions.insert(name.clone(), signature).is_some() {
-                    errors.push(format!(
-                        "clif.func @{name} has a duplicate symbol definition"
-                    ));
-                }
-            }
-            for nested in ctx.op_regions(op) {
-                collect_clif_function_signatures(ctx, nested, functions, errors);
+    trunk_ir::walk::for_each_op(ctx, region, &mut |op| {
+        // Malformed functions are reported by their schema.
+        if clif::Func::matches(ctx, op) && clif::Func::DEF.verify(ctx, op).is_empty() {
+            let function = clif::Func::from_op(ctx, op).expect("schema-verified clif.func");
+            // References resolve by root-qualified path.
+            let name = qualified_name(ctx, op)
+                .unwrap_or_else(|| SymbolPath::new([function.sym_name(ctx)]));
+            let signature = clif::FuncSig::from_type_ref(ctx, function.r#type(ctx))
+                .expect("schema-verified clif.func_sig");
+            if functions.insert(name.clone(), signature).is_some() {
+                errors.push(format!(
+                    "clif.func @{name} has a duplicate symbol definition"
+                ));
             }
         }
-    }
+    });
 }
 
 fn runtime_types(ctx: &IrContext, types: &[TypeRef]) -> Vec<TypeRef> {

@@ -29,7 +29,7 @@ use trunk_ir::refs::{BlockRef, OpRef, RegionRef, TypeRef, ValueDef, ValueRef};
 use trunk_ir::rewrite::Module;
 use trunk_ir::symbol_table::{SymbolTable, qualified_name};
 use trunk_ir::types::{Attribute, AttributeMap, Location, StringRef, TypeDataBuilder};
-use trunk_ir::walk::{WalkAction, walk_op};
+use trunk_ir::walk::{WalkAction, for_each_op, walk_op};
 use trunk_ir::{IrContext, Symbol, SymbolPath};
 
 mod asm;

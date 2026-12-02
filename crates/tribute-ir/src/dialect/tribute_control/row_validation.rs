@@ -80,7 +80,7 @@ pub(super) fn validate_local_quantification(
             continue;
         };
         let mut owners = HashSet::default();
-        walk_region_ops(ctx, body, &mut |op| {
+        for_each_op(ctx, body, &mut |op| {
             if SourceLambda::is_set(ctx, op) {
                 let quantified = match quantified_rows(ctx, op) {
                     Ok(quantified) => quantified,
@@ -218,7 +218,7 @@ pub(super) fn validate_row_scopes(
         }
         let mut rows = Vec::new();
         if let Some(body) = ctx.op_region(op, 0) {
-            walk_region_ops(ctx, body, &mut |inner| {
+            for_each_op(ctx, body, &mut |inner| {
                 types.extend(ctx.op_result_types(inner).iter().copied());
                 for attr in ctx.op(inner).attributes.values() {
                     attr.visit_types(&mut |ty| {
@@ -254,7 +254,7 @@ fn enclosing_row_tail(ctx: &IrContext, op: OpRef) -> Option<(Option<u32>, OpRef)
     let mut current = op;
     let mut tail = None;
     loop {
-        let owner = parent_op(ctx, current)?;
+        let owner = ctx.parent_op(current)?;
         let signature_tail = || {
             let ty = DynSourceCallable::get(ctx, owner)?.callable_signature(ctx)?;
             Some(FuncSig::from_type_ref(ctx, ty)?.row(ctx).tail)
@@ -315,7 +315,7 @@ pub(super) fn validate_evidence_tails(
     symbols: &SymbolTable,
     errors: &mut Vec<ValidationError>,
 ) {
-    walk_region_ops(ctx, body, &mut |op| {
+    for_each_op(ctx, body, &mut |op| {
         let Some(Attribute::List(items)) = ctx.op_attrs(op).get(EVIDENCE_PLAN_ATTR) else {
             return;
         };

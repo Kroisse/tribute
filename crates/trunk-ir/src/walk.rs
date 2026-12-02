@@ -61,6 +61,25 @@ pub fn walk_op<B>(
     ControlFlow::Continue(())
 }
 
+/// Call `f` on every operation in `region` and in the regions nested in
+/// them, each before its nested operations.
+pub fn for_each_op(ctx: &IrContext, region: RegionRef, f: &mut impl FnMut(OpRef)) {
+    let _ = walk_region::<std::convert::Infallible>(ctx, region, &mut |op| {
+        f(op);
+        ControlFlow::Continue(WalkAction::Advance)
+    });
+}
+
+/// `op` and the operations nested in it, each before its nested operations.
+pub fn collect_ops(ctx: &IrContext, op: OpRef) -> Vec<OpRef> {
+    let mut ops = Vec::new();
+    let _ = walk_op::<std::convert::Infallible>(ctx, op, &mut |op| {
+        ops.push(op);
+        ControlFlow::Continue(WalkAction::Advance)
+    });
+    ops
+}
+
 /// Walk operations of a specific dialect type in a region.
 pub fn walk_typed<T, B>(
     ctx: &IrContext,

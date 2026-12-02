@@ -236,22 +236,13 @@ impl Converter<'_> {
 
     /// The name of the source function `op` is written in.
     fn enclosing_func_name(&self, op: OpRef) -> String {
-        let mut current = op;
-        loop {
-            if let Ok(function) = tribute_cps::Func::from_op(self.ctx, current) {
-                return function.sym_name(self.ctx).to_owned();
-            }
-            let owner = self
-                .ctx
-                .op(current)
-                .parent_block
-                .and_then(|block| self.ctx.block(block).parent_region)
-                .and_then(|region| self.ctx.region(region).parent_op);
-            match owner {
-                Some(owner) => current = owner,
-                None => return "<anon>".to_owned(),
-            }
-        }
+        std::iter::once(op)
+            .chain(self.ctx.ancestors(op))
+            .find_map(|current| tribute_cps::Func::from_op(self.ctx, current).ok())
+            .map_or_else(
+                || "<anon>".to_owned(),
+                |function| function.sym_name(self.ctx).to_owned(),
+            )
     }
 
     /// The name of the next lambda entry function written in `parent`, which
