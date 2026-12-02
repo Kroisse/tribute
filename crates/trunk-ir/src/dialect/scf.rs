@@ -21,9 +21,9 @@ mod scf {
     ///   `else_region` when it is 0. Each region ends in `scf.yield`, whose
     ///   values become the results in order, or in its own terminator.
     /// - **Verification:** each region is one block ending in `scf.yield`.
-    ///   An arm of an operation with results may instead end in a callable
-    ///   exit, and an arm of an operation whose one result is `core.never`
-    ///   in a proper tail terminator.
+    ///   An arm of an operation with results, including one whose one result
+    ///   is `core.never`, may instead end in an operation proven to be a
+    ///   `CallableExit`.
     #[verify]
     #[asm_format(cond ("->" "(" types(results)^ ")")? attr_dict region(then_region) "else" region(else_region))]
     #[implements(RegionBranch, Fold)]
@@ -292,10 +292,7 @@ impl IndexSwitch {
 impl crate::ops::Verify for If {
     /// Each region is one block ending in `scf.yield` or a permitted exit.
     fn verify(&self, ctx: &IrContext) -> Result<(), crate::ops::VerificationError> {
-        use crate::ops::DialectType;
         let results = ctx.op_result_types(self.op_ref());
-        let never_result =
-            matches!(results, [ty] if crate::dialect::core::Never::matches(ctx, *ty));
         let mut failures = Vec::new();
         for (name, region) in [
             ("then_region", self.then_region(ctx)),
@@ -309,7 +306,6 @@ impl crate::ops::Verify for If {
             let last = ctx.block(*block).ops.last().copied();
             let ends_well = last.is_some_and(|last| {
                 Yield::matches(ctx, last)
-                    || (never_result && crate::validation::is_proper_tail_terminator(ctx, last))
                     // An arm may leave the callable instead of yielding; the
                     // result then comes from the arms that yield.
                     || (!results.is_empty()
