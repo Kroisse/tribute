@@ -587,6 +587,11 @@ logical signature는 mutation 전에 검증한다. Unknown directive나 signatur
 mismatch는 lowering input error이며, 지원하지 않는 모든 directive는 각 선언의
 source span에서 진단한다. Intrinsic lowering은 identity의 마지막 독자다. 직접
 호출을 모두 낮춘 뒤 identity를 소비하고, 참조가 남지 않은 선언은 지운다.
+Intrinsic lowering은 callee가 symbol spelling이 아니라 identity를 가진 선언으로
+해석될 때만 호출을 낮춘다. 그 intrinsic의 모양을 가진 직접 호출이 아닌 참조, 곧
+함수 값이나 다른 모양의 호출이 남은 선언은 IR을 바꾸기 전에 거부한다. 선언에 본문을
+주거나 선언을 남겨 그 참조를 유효하게 두는 intrinsic만 예외다. 산술 intrinsic이
+그렇게 일급 함수 값으로 쓰인다.
 
 Generic specialization은 base identity를 concrete declaration으로
 transport할 수 있다. Mangled name을 parse하여 identity를 복구하지 않는다.

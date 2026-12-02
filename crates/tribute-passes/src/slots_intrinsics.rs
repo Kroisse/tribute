@@ -15,35 +15,20 @@
 //! other than as the callee of a call of its shape, such as a function
 //! value, is rejected before anything is rewritten.
 
-use rustc_hash::FxHashMap as HashMap;
-use std::ops::ControlFlow;
-
 use tribute_ir::dialect::adt;
-use tribute_ir::dialect::tribute_control::COMPILER_INTRINSIC_ATTR;
 use trunk_ir::analysis::AnalysisCache;
 use trunk_ir::context::IrContext;
 use trunk_ir::dialect::{arith, core, func};
-use trunk_ir::ops::DialectOp;
 use trunk_ir::pass::{Pass, PassRunResult};
 use trunk_ir::refs::{OpRef, TypeRef, ValueRef};
-use trunk_ir::rewrite::{
-    Module, OpRewritePattern, PatternApplicator, PatternRewriter, TypeConverter,
-};
+use trunk_ir::rewrite::PatternRewriter;
 use trunk_ir::types::{Attribute, Location};
-use trunk_ir::walk::{WalkAction, walk_op};
-use trunk_ir::{Symbol, SymbolPath};
 
-/// A `Slots` intrinsic used other than as the callee of a call of its shape.
-#[derive(Debug, derive_more::Display, derive_more::Error)]
-#[display("the Slots intrinsic `{intrinsic}` is used by {user}, which is not a call of its shape")]
-pub struct SlotsIntrinsicError {
-    pub intrinsic: String,
-    pub user: String,
-}
+use crate::intrinsic_lowering::{IntrinsicLowering, lower_intrinsics};
 
 /// One `Slots` operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SlotsOp {
+pub(crate) enum SlotsOp {
     Empty,
     Len,
     Get,
@@ -105,88 +90,40 @@ impl Pass for LowerSlotsIntrinsics {
         target: core::Module,
         _analyses: &mut AnalysisCache,
     ) -> PassRunResult {
-        let module = Module::from(target);
-        let declarations: HashMap<SymbolPath, SlotsOp> = module
-            .ops(ctx)
-            .iter()
-            .filter(|&&op| func::Func::matches(ctx, op))
-            .filter_map(|&op| {
-                let identity = ctx.op_attrs(op).get_str(COMPILER_INTRINSIC_ATTR)?;
-                let slots_op = SlotsOp::from_identity(identity)?;
-                let name = ctx.op_attrs(op).get_str("sym_name")?;
-                Some((SymbolPath::new([Symbol::new(name)]), slots_op))
-            })
-            .collect();
-        if declarations.is_empty() {
-            return Ok(());
-        }
-        reject_other_references(ctx, module, &declarations)?;
-        PatternApplicator::new(TypeConverter::new())
-            .add_pattern(SlotsCallPattern {
-                declarations: &declarations,
-            })
-            .add_pattern(SlotsDeclarationPattern {
-                declarations: &declarations,
-            })
-            .apply_partial(ctx, module);
+        lower_intrinsics(self, ctx, target.into())?;
         Ok(())
     }
 }
 
-/// Fail if an operation other than a call of the intrinsic's shape refers
-/// to a declaration, which erasing it would leave dangling.
-fn reject_other_references(
-    ctx: &IrContext,
-    module: Module,
-    declarations: &HashMap<SymbolPath, SlotsOp>,
-) -> Result<(), SlotsIntrinsicError> {
-    let mut found = None;
-    let _ = walk_op::<()>(ctx, module.op(), &mut |op| {
-        let lowered_callee = func::Call::from_op(ctx, op).ok().and_then(|call| {
-            let callee = call.callee(ctx);
-            let slots_op = declarations.get(callee)?;
-            (ctx.op_operands(op).len() == slots_op.arity() && ctx.op_results(op).len() == 1)
-                .then(|| callee.clone())
-        });
-        ctx.op(op).attributes.visit_symbol_refs(&mut |path| {
-            if found.is_none()
-                && declarations.contains_key(path)
-                && lowered_callee.as_ref() != Some(path)
-            {
-                found = Some(SlotsIntrinsicError {
-                    intrinsic: path.to_string(),
-                    user: ctx.op(op).name.display(ctx).to_string(),
-                });
-            }
-        });
-        ControlFlow::Continue(WalkAction::Advance)
-    });
-    found.map_or(Ok(()), Err)
-}
+impl IntrinsicLowering for LowerSlotsIntrinsics {
+    type Intrinsic = SlotsOp;
 
-struct SlotsCallPattern<'a> {
-    declarations: &'a HashMap<SymbolPath, SlotsOp>,
-}
+    const FAMILY: &'static str = "Slots";
 
-impl OpRewritePattern for SlotsCallPattern<'_> {
-    type Op = func::Call;
+    fn classify(&self, _ctx: &IrContext, _function: func::Func, identity: &str) -> Option<SlotsOp> {
+        SlotsOp::from_identity(identity)
+    }
 
-    fn match_and_rewrite(
+    fn accepts_call(&self, ctx: &IrContext, call: func::Call, slots_op: SlotsOp) -> bool {
+        let op = call.op_ref();
+        ctx.op_operands(op).len() == slots_op.arity() && ctx.op_results(op).len() == 1
+    }
+
+    fn lower_call(
         &self,
         ctx: &mut IrContext,
-        call: Self::Op,
+        call: func::Call,
+        slots_op: SlotsOp,
         rewriter: &mut PatternRewriter<'_>,
-    ) -> Option<()> {
+    ) {
         let op = call.op_ref();
-        let &slots_op = self.declarations.get(call.callee(ctx))?;
-        // `reject_other_references` checked the call's shape.
         let args = ctx.op_operands(op).to_vec();
         let result_ty = ctx.op_result_types(op)[0];
         let location = ctx.op(op).location;
         if slots_op == SlotsOp::Representation {
             // A primitive value and its representation share one IR type.
             rewriter.erase_op(vec![args[0]]);
-            return Some(());
+            return;
         }
         let mut lower = Lowering {
             ctx,
@@ -239,7 +176,6 @@ impl OpRewritePattern for SlotsCallPattern<'_> {
             }
         };
         rewriter.replace_op(lowered);
-        Some(())
     }
 }
 
@@ -297,31 +233,10 @@ impl Lowering<'_, '_> {
     }
 }
 
-struct SlotsDeclarationPattern<'a> {
-    declarations: &'a HashMap<SymbolPath, SlotsOp>,
-}
-
-impl OpRewritePattern for SlotsDeclarationPattern<'_> {
-    type Op = func::Func;
-
-    fn match_and_rewrite(
-        &self,
-        ctx: &mut IrContext,
-        function: Self::Op,
-        rewriter: &mut PatternRewriter<'_>,
-    ) -> Option<()> {
-        let name = SymbolPath::new([Symbol::new(function.sym_name(ctx))]);
-        if !self.declarations.contains_key(&name) {
-            return None;
-        }
-        rewriter.erase_op(vec![]);
-        Some(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use trunk_ir::ops::DialectOp;
     use trunk_ir::parser::parse_test_module;
 
     fn lower(input: &str) -> String {
@@ -356,19 +271,26 @@ mod tests {
   }
 }"#,
         );
-        assert!(!output.contains("Slots"), "{output}");
-        assert!(!output.contains("func.call"), "{output}");
-        for op in [
-            "adt.array_of",
-            "adt.array_splice",
-            "adt.array_set",
-            "adt.array_get",
-            "adt.array_len",
-        ] {
-            assert!(output.contains(op), "{op}: {output}");
+        insta::assert_snapshot!(output, @"
+        core.module @test {
+          func.func @run(%0: core.i32, %1: core.i32) -> core.i32 {
+              %2 = adt.array_of {type = adt.array<core.i32>} : adt.array<core.i32>
+              %3 = arith.index_castui %0 : core.i32 to core.index
+              %4 = adt.array_splice %2 [%3, %3] (%1) attributes {type = adt.array<core.i32>} : adt.array<core.i32>
+              %5 = arith.index_castui %0 : core.i32 to core.index
+              %6 = adt.array_set %4[%5] = %1 : adt.array<core.i32>
+              %7 = arith.index_castui %0 : core.i32 to core.index
+              %8 = arith.constant 1 : core.index
+              %9 = arith.addi %7, %8 : core.index
+              %10 = adt.array_splice %6 [%7, %9] () attributes {type = adt.array<core.i32>} : adt.array<core.i32>
+              %11 = arith.index_castui %0 : core.i32 to core.index
+              %12 = adt.array_get %4, %11 : core.i32
+              %13 = adt.array_len %10 : core.index
+              %14 = arith.index_castui %13 : core.index to core.i32
+              func.return %14
+          }
         }
-        assert_eq!(output.matches("adt.array_splice").count(), 2, "{output}");
-        assert_eq!(output.matches("arith.addi").count(), 1, "{output}");
+        ");
     }
 
     #[test]
@@ -384,13 +306,18 @@ mod tests {
   }
 }"#,
         );
-        assert!(!output.contains("ByteArray"), "{output}");
-        assert!(output.contains("adt.array_len"), "{output}");
-        assert!(output.contains("adt.array_get"), "{output}");
-        assert!(
-            output.contains("arith.extui") && output.contains(": core.i8 to core.i32"),
-            "{output}"
-        );
+        insta::assert_snapshot!(output, @"
+        core.module @test {
+          func.func @run(%0: adt.array<core.i8>, %1: core.i32) -> core.i32 {
+              %2 = adt.array_len %0 : core.index
+              %3 = arith.index_castui %2 : core.index to core.i32
+              %4 = arith.index_castui %1 : core.i32 to core.index
+              %5 = adt.array_get %0, %4 : core.i8
+              %6 = arith.extui %5 : core.i8 to core.i32
+              func.return %6
+          }
+        }
+        ");
     }
 
     #[test]
@@ -455,8 +382,7 @@ mod tests {
 
     #[test]
     fn leaves_a_same_spelled_function_without_the_identity() {
-        let output = lower(
-            r#"core.module @test {
+        let input = r#"core.module @test {
   func.func @"std::runtime::Slots::len"(%n: core.i32) -> core.i32 {
     func.return %n
   }
@@ -464,9 +390,12 @@ mod tests {
     %0 = func.call @"std::runtime::Slots::len"(%n) : (core.i32) -> core.i32
     func.return %0
   }
-}"#,
-        );
-        assert!(output.contains("func.call"), "{output}");
-        assert!(!output.contains("adt.array_len"), "{output}");
+}"#;
+        let mut ctx = IrContext::new();
+        let before = parse_test_module(&mut ctx, input)
+            .op()
+            .display(&ctx)
+            .to_string();
+        assert_eq!(lower(input), before);
     }
 }
