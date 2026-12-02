@@ -949,6 +949,34 @@ mod tests {
     }
 
     #[test]
+    fn a_box_is_the_new_key_of_a_changed_layout() {
+        let mut ctx = IrContext::new();
+        let module = trunk_ir::parser::parse_test_module(
+            &mut ctx,
+            r#"core.module @test {
+  !Node = adt.struct<"Node", (tribute_rt.int, heap.box<adt.struct<"Node">>)>
+  func.func @f(%node: heap.box<!Node>) -> heap.box<!Node> {
+    func.return %node
+  }
+}"#,
+        );
+
+        convert_builtin_layouts(&mut ctx, module);
+
+        // The layout changes with its fields, and the box, including the one
+        // the layout holds, becomes its new key.
+        let printed = module.op().display(&ctx).to_string();
+        assert!(!printed.contains("heap."), "{printed}");
+        assert!(!printed.contains("\"Node\""), "{printed}");
+        let function = trunk_ir::dialect::func::Func::from_op(&ctx, module.ops(&ctx)[0]).unwrap();
+        let node = ctx.block(ctx.region(function.body(&ctx)).blocks[0]).args[0].ty;
+        assert_eq!(
+            adt::Struct::from_type_ref(&ctx, node).unwrap().fields(&ctx)[1],
+            node
+        );
+    }
+
+    #[test]
     fn a_cell_holds_the_new_key_of_a_changed_layout() {
         let mut ctx = IrContext::new();
         let module = trunk_ir::parser::parse_test_module(

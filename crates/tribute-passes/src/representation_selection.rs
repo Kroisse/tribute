@@ -401,3 +401,133 @@ fn record_boxed_structs(ctx: &mut IrContext, module: Module) {
     }
     tribute_ir::metadata::record_boxed_types(ctx, module.op(), boxed);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trunk_ir::parser::parse_test_module;
+
+    /// Select the representation of `text` and print the module.
+    fn selected(text: &str) -> String {
+        let mut ctx = IrContext::new();
+        let module = parse_test_module(&mut ctx, text);
+        select(&mut ctx, module).expect("selection");
+        let validation = trunk_ir::validation::validate_all(&ctx, module, &mut Default::default());
+        let output = module.op().display(&ctx).to_string();
+        assert!(validation.is_ok(), "{:?}\n{output}", validation.errors);
+        output
+    }
+
+    #[test]
+    fn a_struct_value_lives_in_its_box_between_operations() {
+        let output = selected(
+            r#"core.module @test {
+  !Point = adt.struct<"Point", (core.i32, core.i32)>
+  func.func @flip(%p: !Point) -> !Point {
+    %x = adt.struct_get %p {type = !Point, field = 0} : core.i32
+    %y = adt.struct_get %p {type = !Point, field = 1} : core.i32
+    %q = adt.struct_new(%y, %x) : (core.i32, core.i32) -> !Point
+    func.return %q
+  }
+}"#,
+        );
+        assert_eq!(
+            output,
+            r#"core.module @test {tribute.boxed_types = [adt.struct<"Point", (core.i32, core.i32)>]} {
+  !Point = adt.struct<"Point", (core.i32, core.i32)>
+  !Point_box = heap.box<!Point>
+
+  func.func @flip(%0: !Point_box) -> !Point_box {
+      %1 = heap.unbox_value %0 : !Point
+      %2 = adt.struct_get %1 {field = 0, type = !Point} : core.i32
+      %3 = heap.unbox_value %0 : !Point
+      %4 = adt.struct_get %3 {field = 1, type = !Point} : core.i32
+      %5 = adt.struct_new(%4, %2) : (core.i32, core.i32) -> !Point
+      %6 = heap.box_value %5 : !Point_box
+      func.return %6
+  }
+}
+"#
+        );
+    }
+
+    #[test]
+    fn a_recursive_struct_holds_the_box_of_its_new_key() {
+        // The update reads its source out of the box and stores the same
+        // value, as a field, in its box.
+        let output = selected(
+            r#"core.module @test {
+  !Node = adt.struct<"Node", (core.i32, adt.struct<"Node">)>
+  func.func @relink(%n: !Node) -> !Node {
+    %m = adt.struct_update %n[1] = %n : !Node
+    func.return %m
+  }
+}"#,
+        );
+        assert_eq!(
+            output,
+            r#"core.module @test {tribute.boxed_types = [adt.struct<"Node$box", (core.i32, heap.box<adt.struct<"Node$box">>)>]} {
+  !Node = adt.struct<"Node$box", (core.i32, heap.box<adt.struct<"Node$box">>)>
+  !"Node$box_box" = heap.box<!Node>
+
+  func.func @relink(%0: !"Node$box_box") -> !"Node$box_box" {
+      %1 = heap.unbox_value %0 : !Node
+      %2 = adt.struct_update %1[1] = %0 : !Node
+      %3 = heap.box_value %2 : !"Node$box_box"
+      func.return %3
+  }
+}
+"#
+        );
+    }
+
+    #[test]
+    fn fields_elements_and_cell_contents_are_boxes() {
+        // A variant field read is the stored box, which crosses an erasure
+        // cast as a box. Only structs are recorded.
+        let output = selected(
+            r#"core.module @test {
+  !Point = adt.struct<"Point", (core.i32, core.i32)>
+  !Shape = adt.enum<"Shape", [(), (!Point)]>
+  !Points = adt.array<!Point>
+  func.func @f(%s: !Shape, %ps: !Points, %c: heap.cell<!Point>) -> tribute_rt.anyref {
+    %p = adt.variant_get %s {type = !Shape, tag = 1, field = 0} : !Point
+    %a = core.unrealized_conversion_cast %p : !Point to tribute_rt.anyref
+    func.return %a
+  }
+}"#,
+        );
+        assert_eq!(
+            output,
+            r#"core.module @test {tribute.boxed_types = [adt.struct<"Point", (core.i32, core.i32)>]} {
+  !Point = adt.struct<"Point", (core.i32, core.i32)>
+  !Points = adt.array<heap.box<!Point>>
+  !Shape = adt.enum<"Shape$box", [(), (heap.box<adt.struct<"Point">>)]>
+
+  func.func @f(%0: heap.box<!Shape>, %1: heap.box<!Points>, %2: heap.cell<heap.box<!Point>>) -> tribute_rt.anyref {
+      %3 = heap.unbox_value %0 : !Shape
+      %4 = adt.variant_get %3 {field = 0, tag = 1, type = !Shape} : heap.box<!Point>
+      %5 = core.unrealized_conversion_cast %4 : heap.box<!Point> to tribute_rt.anyref
+      func.return %5
+  }
+}
+"#
+        );
+    }
+
+    #[test]
+    fn a_capture_box_casts_to_its_base_box() {
+        let output = selected(
+            r#"core.module @test {
+  !Base = adt.struct<(core.ptr), {layout = "closure"}>
+  !Captures = adt.struct<(core.ptr, core.i32), {layout = "closure_captures", closure_base = !Base}>
+  func.func @erase(%c: !Captures) -> !Base {
+    %b = core.unrealized_conversion_cast %c : !Captures to !Base
+    func.return %b
+  }
+}"#,
+        );
+        assert!(output.contains("heap.cast %0"), "{output}");
+        assert!(!output.contains("unrealized_conversion_cast"), "{output}");
+    }
+}
