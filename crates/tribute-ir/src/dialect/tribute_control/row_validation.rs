@@ -251,10 +251,8 @@ pub(super) fn validate_row_scopes(
 /// The row tail of the callable whose body holds `op`, and the function
 /// that declares the binders it names.
 fn enclosing_row_tail(ctx: &IrContext, op: OpRef) -> Option<(Option<u32>, OpRef)> {
-    let mut current = op;
     let mut tail = None;
-    loop {
-        let owner = ctx.parent_op(current)?;
+    for owner in ctx.ancestors(op) {
         let signature_tail = || {
             let ty = DynSourceCallable::get(ctx, owner)?.callable_signature(ctx)?;
             Some(FuncSig::from_type_ref(ctx, ty)?.row(ctx).tail)
@@ -269,8 +267,8 @@ fn enclosing_row_tail(ctx: &IrContext, op: OpRef) -> Option<(Option<u32>, OpRef)
             };
             return Some((tail, owner));
         }
-        current = owner;
     }
+    None
 }
 
 /// The sources of the union `func` declares for `tail`.

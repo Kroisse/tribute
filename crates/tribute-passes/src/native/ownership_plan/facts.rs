@@ -279,18 +279,11 @@ fn compute_function_facts(
 /// facts cover every nested module subtree. Resolving the outermost module here
 /// keys function facts to exactly the module facts the planner consumes, so a
 /// nested function never observes a narrower managed-layout contract.
-fn owning_module_op(ctx: &IrContext, mut op: OpRef) -> Option<OpRef> {
-    let mut outermost = None;
-    loop {
-        if Module::new(ctx, op).is_some() {
-            outermost = Some(op);
-        }
-        let Some(parent) = ctx.parent_op(op) else {
-            break;
-        };
-        op = parent;
-    }
-    outermost
+fn owning_module_op(ctx: &IrContext, op: OpRef) -> Option<OpRef> {
+    std::iter::once(op)
+        .chain(ctx.ancestors(op))
+        .filter(|&op| Module::new(ctx, op).is_some())
+        .last()
 }
 
 fn collect_managed_values(

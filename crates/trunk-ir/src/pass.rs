@@ -325,13 +325,10 @@ fn verify_ir_invariants(
 }
 
 /// The innermost `core.module` enclosing `op`, including `op` itself.
-fn enclosing_module(ctx: &IrContext, mut op: OpRef) -> Option<Module> {
-    loop {
-        if let Some(module) = Module::new(ctx, op) {
-            return Some(module);
-        }
-        op = ctx.parent_op(op)?;
-    }
+fn enclosing_module(ctx: &IrContext, op: OpRef) -> Option<Module> {
+    std::iter::once(op)
+        .chain(ctx.ancestors(op))
+        .find_map(|op| Module::new(ctx, op))
 }
 
 /// One registered step of a [`PassManager`]: a pass on the root, or a nested

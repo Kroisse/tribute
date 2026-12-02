@@ -201,16 +201,12 @@ pub fn link_name(ctx: &IrContext, op: OpRef) -> Option<Symbol> {
 /// The root-qualified path of the modules enclosing `op`, including `op`
 /// itself if it is a module.
 fn module_path(ctx: &IrContext, op: OpRef) -> SymbolPath {
-    let mut path = Vec::new();
-    let mut current = Some(op);
-    while let Some(op) = current {
-        let parent = ctx.parent_op(op);
-        // The root module has no parent and contributes nothing.
-        if core::Module::matches(ctx, op) && parent.is_some() {
-            path.extend(ctx.op_attrs(op).get_str(SYM_NAME).map(Symbol::new));
-        }
-        current = parent;
-    }
+    // The root module has no parent and contributes nothing.
+    let path: Vec<_> = std::iter::once(op)
+        .chain(ctx.ancestors(op))
+        .filter(|&op| core::Module::matches(ctx, op) && ctx.parent_op(op).is_some())
+        .filter_map(|op| ctx.op_attrs(op).get_str(SYM_NAME).map(Symbol::new))
+        .collect();
     SymbolPath::new(path.into_iter().rev())
 }
 

@@ -1040,13 +1040,8 @@ pub fn is_proper_tail_terminator(ctx: &IrContext, op: OpRef) -> bool {
 // ============================================================================
 
 /// The nearest symbol definition enclosing `op`, for a diagnostic.
-fn enclosing_definition_name(ctx: &IrContext, mut op: OpRef) -> Option<SymbolPath> {
-    loop {
-        op = ctx.parent_op(op)?;
-        if let Some(name) = qualified_name(ctx, op) {
-            return Some(name);
-        }
-    }
+fn enclosing_definition_name(ctx: &IrContext, op: OpRef) -> Option<SymbolPath> {
+    ctx.ancestors(op).find_map(|op| qualified_name(ctx, op))
 }
 
 /// Validate that all `func.call` and `func.tail_call` operations have the

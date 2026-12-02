@@ -373,18 +373,13 @@ fn exact_tail_results(
 ) -> Option<Vec<TypeRef>> {
     let exact = DynIndirectCallLike::get(ctx, op).and_then(|call| call.exact_signature(ctx))?;
     let results = func::FuncSig::from_type_ref(ctx, exact)?.results(ctx);
-    let mut owner = ctx.parent_op(op)?;
-    loop {
-        if let Ok(function) = func::Func::from_op(ctx, owner) {
-            let caller = func::FuncSig::from_type_ref(ctx, function.r#type(ctx))?;
-            let caller_is_cps =
-                DynConventionBearing::of(ctx, owner) == Some(CallingConvention::Cps);
-            return ((convention == CallingConvention::Cps) == caller_is_cps
-                && caller.results(ctx) == results)
-                .then(|| results.to_vec());
-        }
-        owner = ctx.parent_op(owner)?;
-    }
+    let (owner, function) = ctx
+        .ancestors(op)
+        .find_map(|owner| Some((owner, func::Func::from_op(ctx, owner).ok()?)))?;
+    let caller = func::FuncSig::from_type_ref(ctx, function.r#type(ctx))?;
+    let caller_is_cps = DynConventionBearing::of(ctx, owner) == Some(CallingConvention::Cps);
+    ((convention == CallingConvention::Cps) == caller_is_cps && caller.results(ctx) == results)
+        .then(|| results.to_vec())
 }
 
 struct PhysicalCallContract {

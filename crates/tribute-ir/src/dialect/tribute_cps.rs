@@ -440,15 +440,10 @@ pub fn func_ref_table(ctx: &IrContext, op: trunk_ir::refs::OpRef) -> Option<trun
         .value(ctx)
         .as_simple()?
         .clone();
-    let mut current = op;
-    let module = loop {
-        current = ctx.parent_op(current)?;
-        if trunk_ir::dialect::core::Module::matches(ctx, current) {
-            break trunk_ir::rewrite::Module::from(
-                trunk_ir::dialect::core::Module::from_op(ctx, current).ok()?,
-            );
-        }
-    };
+    let module = trunk_ir::rewrite::Module::from(
+        ctx.ancestors(op)
+            .find_map(|parent| trunk_ir::dialect::core::Module::from_op(ctx, parent).ok())?,
+    );
     module.ops(ctx).iter().copied().find(|&table| {
         FuncTable::matches(ctx, table)
             && ctx.op_attrs(table).get_str("sym_name") == Some(name.as_str())

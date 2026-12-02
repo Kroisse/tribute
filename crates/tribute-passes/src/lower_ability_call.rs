@@ -146,21 +146,17 @@ impl OpRewritePattern for LowerCallPattern {
 /// A convention that carries evidence places it first, ahead of any
 /// environment.
 fn enclosing_callable_evidence(ctx: &IrContext, op: OpRef) -> Option<ValueRef> {
-    let mut current = op;
-    loop {
-        let parent = ctx.parent_op(current)?;
-        if func::Func::matches(ctx, parent) {
-            if !DynConventionBearing::of(ctx, parent)?.needs_evidence() {
-                return None;
-            }
-            let entry = *ctx.region(ctx.op_region(parent, 0)?).blocks.first()?;
-            let &evidence = ctx.block_args(entry).first()?;
-            // The convention places the evidence; its exact marker is the
-            // module's, which validation has checked.
-            return ability::is_evidence_shaped(ctx, ctx.value_ty(evidence)).then_some(evidence);
-        }
-        current = parent;
+    let parent = ctx
+        .ancestors(op)
+        .find(|&parent| func::Func::matches(ctx, parent))?;
+    if !DynConventionBearing::of(ctx, parent)?.needs_evidence() {
+        return None;
     }
+    let entry = *ctx.region(ctx.op_region(parent, 0)?).blocks.first()?;
+    let &evidence = ctx.block_args(entry).first()?;
+    // The convention places the evidence; its exact marker is the
+    // module's, which validation has checked.
+    ability::is_evidence_shaped(ctx, ctx.value_ty(evidence)).then_some(evidence)
 }
 
 #[cfg(test)]

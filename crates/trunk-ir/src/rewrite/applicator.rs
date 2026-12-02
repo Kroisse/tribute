@@ -565,11 +565,7 @@ impl<'p> PatternApplicator<'p> {
                 worklist.push(definer);
             }
         }
-        let mut current = op;
-        while let Some(parent) = ctx.parent_op(current) {
-            worklist.push(parent);
-            current = parent;
-        }
+        worklist.extend(ctx.ancestors(op));
     }
 
     /// Queue an operation a rewrite inserted, after the operations nested
