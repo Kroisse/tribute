@@ -1318,13 +1318,21 @@ core.module @test {
 
         lower(&mut ctx, module, TypeConverter::new());
 
-        let output = module.op().display(&ctx).to_string();
-        assert!(!output.contains("arith."), "{output}");
-        assert!(!output.contains("_s "), "{output}");
-        for op in ["wasm.i32_div_u", "wasm.i32_rem_u", "wasm.i32_and"] {
-            assert!(output.contains(op), "missing {op}:\n{output}");
-        }
-        assert!(!output.contains("wasm.i32_shr"), "{output}");
+        // The divisor `%b & ~%a` is zero exactly when the signed division traps.
+        assert_eq!(
+            module.op().display(&ctx).to_string(),
+            r#"core.module @test {
+  func.func @f(%0: core.i1, %1: core.i1) -> core.i1 {
+      %2 = wasm.i32_const 1 : core.i1
+      %3 = wasm.i32_xor %0, %2 : core.i1
+      %4 = wasm.i32_and %1, %3 : core.i1
+      %5 = wasm.i32_div_u %0, %4 : core.i1
+      %6 = wasm.i32_rem_u %5, %1 : core.i1
+      func.return %6
+  }
+}
+"#
+        );
     }
 
     #[test]

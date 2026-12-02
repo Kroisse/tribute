@@ -1,6 +1,5 @@
 ---
 source: crates/trunk-ir/src/transforms/boolean_signed.rs
-assertion_line: 101
 expression: output
 ---
 core.module @test {
