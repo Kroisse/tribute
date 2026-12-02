@@ -27,6 +27,7 @@ use trunk_ir::rewrite::{
     ConversionError, ConversionTarget, Module, OpRewritePattern, PatternApplicator,
     PatternRewriter, RewritePattern, TypeConverter,
 };
+use trunk_ir::transforms::boolean_signed::BooleanSignedArithPattern;
 use trunk_ir::types::{Attribute, TypeDataBuilder};
 
 /// Lower arith dialect to clif dialect.
@@ -40,6 +41,7 @@ pub fn lower(
     PatternApplicator::new(TypeConverter::new())
         .add_pattern(BooleanSignedCmpPattern)
         .add_pattern(BooleanSignedConversionPattern)
+        .add_pattern(BooleanSignedArithPattern)
         .apply_partial(ctx, module);
     let applicator = PatternApplicator::new(type_converter)
         .with_auto_type_conversion(true)
@@ -830,8 +832,9 @@ mod tests {
 
     /// Evaluate the value `@f` returns after lowering, with each `clif`
     /// integer operation computed at the width of the Cranelift integer
-    /// that holds its type, and return its bits zero-extended.
-    fn evaluate_lowered(ctx: &IrContext, module: trunk_ir::rewrite::Module) -> u64 {
+    /// that holds its type, and return its bits zero-extended, or `None` if
+    /// a division traps.
+    fn evaluate_lowered(ctx: &IrContext, module: trunk_ir::rewrite::Module) -> Option<u64> {
         use std::ops::ControlFlow;
         use trunk_ir::dialect::core::IntegerLike;
         use trunk_ir::dialect::{clif, core, func};
@@ -841,7 +844,7 @@ mod tests {
         let held = |value| IntegerLike::width(ctx, ctx.value_ty(value)).unwrap().max(8);
         let mut values = rustc_hash::FxHashMap::<trunk_ir::refs::ValueRef, u64>::default();
         let mut returned = None;
-        let _ = walk_op::<()>(ctx, module.op(), &mut |op| {
+        let trapped = walk_op::<()>(ctx, module.op(), &mut |op| {
             let operand = |i: usize| values[&ctx.op_operands(op)[i]];
             let signed = |i: usize| {
                 let shift = 64 - held(ctx.op_operands(op)[i]);
@@ -878,6 +881,18 @@ mod tests {
                 Some(operand(0).wrapping_neg())
             } else if clif::Band::matches(ctx, op) {
                 Some(operand(0) & operand(1))
+            } else if clif::Bxor::matches(ctx, op) {
+                Some(operand(0) ^ operand(1))
+            } else if clif::Udiv::matches(ctx, op) || clif::Urem::matches(ctx, op) {
+                let (a, b) = (operand(0), operand(1));
+                if b == 0 {
+                    return ControlFlow::Break(());
+                }
+                Some(if clif::Udiv::matches(ctx, op) {
+                    a / b
+                } else {
+                    a % b
+                })
             } else if core::UnrealizedConversionCast::matches(ctx, op) {
                 Some(operand(0))
             } else if func::Return::matches(ctx, op) {
@@ -908,7 +923,10 @@ mod tests {
             }
             ControlFlow::Continue(WalkAction::Advance)
         });
-        returned.expect("@f returns a value")
+        if trapped.is_break() {
+            return None;
+        }
+        Some(returned.expect("@f returns a value"))
     }
 
     /// The constant `@f` returns once arith folds ran, zero-extended from
@@ -948,7 +966,7 @@ mod tests {
     /// Lower `ir`, with `core.index` converted to `core.i64` and `core.i1`
     /// held in an `I8` or converted to `core.i32` as the native pipeline
     /// does, and evaluate what `@f` returns.
-    fn lower_and_evaluate(ir: &str, i1_to_i32: bool) -> u64 {
+    fn lower_and_evaluate(ir: &str, i1_to_i32: bool) -> Option<u64> {
         use trunk_ir::dialect::core;
         let mut ctx = IrContext::new();
         let module = parse_test_module(&mut ctx, ir);
@@ -996,7 +1014,7 @@ mod tests {
                     for i1_to_i32 in [false, true] {
                         assert_eq!(
                             lower_and_evaluate(&module(body), i1_to_i32),
-                            folded,
+                            Some(folded),
                             "{body} with a = {a}, b = {b}, i1 as i32: {i1_to_i32}"
                         );
                     }
@@ -1040,7 +1058,7 @@ mod tests {
                     for i1_to_i32 in [false, true] {
                         assert_eq!(
                             lower_and_evaluate(&ir, i1_to_i32),
-                            u64::from(expected),
+                            Some(u64::from(expected)),
                             "cmpi {predicate} with a = {a}, b = {b}, i1 as i32: {i1_to_i32}"
                         );
                     }
@@ -1069,9 +1087,45 @@ mod tests {
                 for i1_to_i32 in [false, true] {
                     assert_eq!(
                         lower_and_evaluate(&ir, i1_to_i32),
-                        if bit { expected } else { 0 },
+                        Some(if bit { expected } else { 0 }),
                         "{conversion} of {bit} to {ty}, i1 as i32: {i1_to_i32}"
                     );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn signed_boolean_arithmetic_reads_the_bit_as_minus_one() {
+        let literal = |bit: bool| if bit { "-1" } else { "0" };
+        for a in [false, true] {
+            for b in [false, true] {
+                // Signed, a set bit of `core.i1` is -1, so the only quotient
+                // that neither divides by zero nor overflows is 0 / -1.
+                let (sa, sb) = (-i8::from(a), -i8::from(b));
+                let wrap = |v: i8| Some(u64::from(v & 1 != 0));
+                for (op, expected) in [
+                    ("divsi", if sb == 0 || sa == -1 { None } else { wrap(0) }),
+                    ("remsi", if sb == 0 { None } else { wrap(0) }),
+                    // An arithmetic shift of 0 or -1 by any amount is itself.
+                    ("shrsi", wrap(sa)),
+                ] {
+                    let ir = format!(
+                        "core.module @test {{\n  func.func @f() -> core.i1 {{\n    \
+                         %a = arith.constant {} : core.i1\n    \
+                         %b = arith.constant {} : core.i1\n    \
+                         %r = arith.{op} %a, %b : core.i1\n    \
+                         func.return %r\n  }}\n}}",
+                        literal(a),
+                        literal(b),
+                    );
+                    for i1_to_i32 in [false, true] {
+                        assert_eq!(
+                            lower_and_evaluate(&ir, i1_to_i32),
+                            expected,
+                            "{op} with a = {a}, b = {b}, i1 as i32: {i1_to_i32}"
+                        );
+                    }
                 }
             }
         }

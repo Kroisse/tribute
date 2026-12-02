@@ -176,9 +176,17 @@ Cranelift에서 가장 좁은 정수는 `I8`이므로 `core.i1`은 `I8`에 담�
   그렇게 낮추지 못하는 연산은 낮추지 않고 변환 경계에서 거부한다.
 - 부호 있는 해석에서 `core.i1`의 1은 -1이므로, `core.i1`의 부호 있는 순서 비교는
   방향을 뒤집은 부호 없는 비교와 같다(`slt`는 `ugt`). 같은 이유로 `core.i1`의
-  `extsi`/`sitofp`/`index_cast`는 `core.i64`로 0 확장한 값을 부호 반전한 값을 읽는다. 타입 변환이
-  operand를 넓히면 선언 폭을 알 수 없으므로 `arith_to_clif`는 변환 전에 이 비교와
-  변환을 바꿔 쓴다.
+  `extsi`/`sitofp`/`index_cast`는 `core.i64`로 0 확장한 값을 부호 반전한 값을 읽는다.
+  `core.i1`의 `divsi`, `remsi`, `shrsi`는 결과와 trap이 같은 부호 없는 연산으로
+  바꿔 쓴다.
+  - `shrsi`: 0과 -1은 이동 양과 무관하게 자기 자신이므로 `value`를 그대로 낸다.
+  - `remsi`: 제수가 0이면 trap하고 그 밖에는 0이므로 `remui`와 같다.
+  - `divsi`: 제수가 0일 때와 `-1 / -1` overflow일 때 trap하고 그 밖에는 0이다.
+    그래서 제수가 0이 되는 조건이 같은 `divui %a, (%b & ~%a)`로 쓴다. Overflow도 0으로
+    나누기로 trap하지만 기계어 trap은 원인을 구별하지 않는다.
+
+  타입 변환이 operand를 넓히면 선언 폭을 알 수 없으므로 `arith_to_clif`는 변환 전에
+  이 비교, 변환, 산술을 바꿔 쓴다.
 
 ### `clif.br_table` jump table 분기
 
