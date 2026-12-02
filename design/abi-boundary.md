@@ -200,8 +200,9 @@ compiler가 값마다 표현을 고른다. 표현 선택은 값 의미론인 [`a
   `tribute.cps_continuation_frame_result`
 - 물리 계약으로 옮기지 않은 채 남은 handler/resume/prompt 정체성과 ability row
 - [표현 선택 뒤의 형태](tribute-dialects.md#표현-선택-뒤의-형태)를 벗어난 boxed 타입의
-  `adt` 값과 `adt` enum·배열 값. 그런 값은 `adt` operation이나 `heap.unbox_value`의 결과로
-  나와 `adt` operation과 `heap.box_value`의 operand로만 쓰일 때 출구를 지난다. 출구
+  `adt` 값과 `adt` enum·배열 값. 그런 값은 그 값을 만드는 operation이나
+  `heap.unbox_value`의 결과로 나와 그 값을 읽는 operation과 `heap.box_value`의
+  operand로만 쓰일 때 출구를 지난다. 출구
   뒤에 값의 표현을 고르는 일이 생기면 ownership 계획이 보지 못한 managed 값이
   생기므로, 표현 선택이 끝나지 않은 IR은 출구를 넘지 않는다. Literal도 같다.
   `adt.array_const`는 그것을 담는 `heap.box_value`의 operand로만 남는다. Unboxed
@@ -211,7 +212,7 @@ compiler가 값마다 표현을 고른다. 표현 선택은 값 의미론인 [`a
 출구 이후에도 보존하는 것:
 
 - 기계 호출 규약, exact signature, 외부 바인딩(`abi`)
-- 표현 선택이 module에 기록한 boxed struct 타입
+- 표현 선택이 module에 기록한 boxed struct 타입(`tribute.boxed_types`)
 - Object 접근이 layout을 읽는 `heap.box`의 layout, [nominal 선언](tribute-dialects.md#nominal-선언),
   명시적 layout 식별자, ownership/RTTI 입력(매개변수 속성 `tribute.ownership` 포함)과
   `tribute.types` 같은 타입 식별 metadata

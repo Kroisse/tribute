@@ -66,7 +66,8 @@
 //!     │   lower-prepared-closures → evidence lowering
 //!     ▼ ExitBoundary
 //!     │   closure storage layout finalization → literal expansion (Bytes and
-//!     │   String literals to adt values over adt.array_const) → cleanup (global DCE removes
+//!     │   String literals to adt values over adt.array_const) → representation
+//!     │   selection (adt values into heap.box) → cleanup (global DCE removes
 //!     │   uncalled runtime items, canonicalize, DCE) → boundary exit check
 //!     │   (enforced in every build)        ◄── dump_ir (`--dump-ir`)
 //!     │
@@ -216,9 +217,9 @@ enum Stage {
     /// stay), inlining, canonicalization, CPS callable physicalization,
     /// prepared closure lowering, and evidence lowering.
     EnterTarget,
-    /// Leave the boundary: closure storage layout, literal expansion, the
-    /// cleanup that removes the runtime functions nothing calls, and the
-    /// boundary exit check.
+    /// Leave the boundary: closure storage layout, literal expansion,
+    /// representation selection, the cleanup that removes the runtime
+    /// functions nothing calls, and the boundary exit check.
     ExitBoundary,
     /// Lower to the target after the boundary exit, up to emission.
     LowerTarget,

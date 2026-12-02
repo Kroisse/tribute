@@ -1328,11 +1328,16 @@ cell을 다루며, 참조 operation은 box 참조를 판별하고 바꾼다. Obj
 않고 값 operation으로 다룬다. 함수 밖으로 나가지 않는 box를 필드 값으로 바꾸는 일은
 `heap.unbox_value`와 `heap.box_value`가 마주 놓인 쌍을 지우는 일이 된다.
 
-- Boxed 타입의 `adt` 값은 `adt` operation이나 `heap.unbox_value`의 결과로만 나오고,
-  `adt` operation과 `heap.box_value`의 operand로만 쓰인다. Block 인자, region 결과,
-  호출 인자와 결과, 다른 object의 필드, `tribute_rt.anyref`로 지워지는 자리는 box가
-  지난다. `adt.array_const`도 그렇다.
-- 표현 선택은 boxed로 고른 struct 타입을 module에 기록한다. Enum, 배열, closure,
+- Boxed 타입의 `adt` 값은 그 값을 만드는 operation이나 `heap.unbox_value`의 결과로만
+  나오고, 그 값을 읽는 operation과 `heap.box_value`의 operand로만 쓰인다. 값을 만들고
+  읽는 operation은 `adt` operation과, `tribute_io.write`처럼 `adt` 값을 값으로 읽는
+  다른 dialect의 operation이다. 어느 operand를 값으로 읽고 결과가 새 값인지는 각
+  operation이 `adt::ValueAccess` interface로 밝힌다. 필드나 원소로 저장하거나 읽는
+  값은 그 필드의 저장 표현이다. Block 인자, region 결과, 호출 인자와 결과, 다른
+  object의 필드, `tribute_rt.anyref`로 지워지는 자리는 box가 지난다.
+  `adt.array_const`도 그렇다.
+- 표현 선택은 boxed로 고른 struct 타입을 root module의 `tribute.boxed_types` 목록에
+  기록한다. Enum, 배열, closure,
   continuation frame 타입과 재귀하는 struct 타입은 언제나 boxed다. Ownership 계획의
   분류와 operand 역할, 그리고 target lowering이 `adt` operation을 object 접근으로
   내릴지 leaf 선택으로 내릴지가 이 기록에 기댄다.
