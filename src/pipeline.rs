@@ -371,6 +371,9 @@ fn stage_passes(mut config: StageConfig, stages: RangeInclusive<Stage>) -> PassM
             // Byte and string literals become adt values over an
             // adt.array_const, which each target lowers.
             .add_pass(tribute_passes::string_literal::ExpandLiterals)
+            // Every adt value moves into a heap.box; adt operations read and
+            // build values through heap.unbox_value and heap.box_value.
+            .add_pass(tribute_passes::representation_selection::SelectRepresentation)
             .add_pass(trunk_ir::validation::CheckValueIntegrity {
                 boundary: "after target evidence lowering",
             })

@@ -16,10 +16,11 @@ use trunk_ir::asm_format::{
 use trunk_ir::context::IrContext;
 use trunk_ir::dialect::core::I1;
 use trunk_ir::op_flag::Pure;
-use trunk_ir::ops::{DialectType, VerificationError, Verify};
+use trunk_ir::ops::{DialectOp, DialectType, VerificationError, Verify};
 use trunk_ir::parser::{AsmParser, ParseResult};
 use trunk_ir::printer::AsmPrinter;
-use trunk_ir::refs::{TypeRef, ValueRef};
+use trunk_ir::refs::{TypeRef, ValueDef, ValueRef};
+use trunk_ir::transforms::canonicalize::{Fold, FoldResult};
 use trunk_ir::type_verifier::VerifyType;
 use trunk_ir::types::{Attribute, AttributeMap};
 
@@ -102,7 +103,10 @@ mod heap {
     /// - **Effects:** the object's identity is not observable, so the
     ///   operation is `Pure`. A cell's identity is observable, so
     ///   `heap.cell_new` is not.
-    #[implements(OperandOwnership)]
+    /// - **Folding:** boxing the value `heap.unbox_value` took out of a box
+    ///   of the result type is that box (box forwarding,
+    ///   `design/abi-boundary.md` § "표현 선택").
+    #[implements(Fold, OperandOwnership)]
     #[flags(Pure)]
     #[verify]
     #[asm_format(value attr_dict_bare ":" type(result))]
@@ -126,7 +130,9 @@ mod heap {
     /// - **Ownership:** for a boxed type, the result is `ref` itself and
     ///   shares its unit (`Forward`). For an unboxed type, the result is a
     ///   borrow of the object's field (`Project`).
-    #[implements(OperandOwnership)]
+    /// - **Folding:** unboxing what `heap.box_value` boxed is the boxed
+    ///   value.
+    #[implements(Fold, OperandOwnership)]
     #[flags(Pure)]
     #[verify]
     #[asm_format(r#ref attr_dict_bare ":" type(result))]
@@ -230,6 +236,36 @@ mod heap {
 
 impl ManagedRefType for Box {}
 impl ManagedRefType for Cell {}
+
+/// The operand of the `Inverse` operation that produced `value`, when it has
+/// the type `ty`.
+fn inverse_operand<Inverse: DialectOp>(
+    ctx: &IrContext,
+    value: ValueRef,
+    ty: TypeRef,
+) -> Option<ValueRef> {
+    let ValueDef::OpResult(producer, _) = ctx.value_def(value) else {
+        return None;
+    };
+    let [operand] = *ctx.op_operands(producer) else {
+        return None;
+    };
+    (Inverse::matches(ctx, producer) && ctx.value_ty(operand) == ty).then_some(operand)
+}
+
+impl Fold for BoxValue {
+    fn fold(&self, ctx: &IrContext) -> Option<FoldResult> {
+        let boxed = inverse_operand::<UnboxValue>(ctx, self.value(ctx), self.result_ty(ctx))?;
+        Some(FoldResult::Forward(boxed))
+    }
+}
+
+impl Fold for UnboxValue {
+    fn fold(&self, ctx: &IrContext) -> Option<FoldResult> {
+        let value = inverse_operand::<BoxValue>(ctx, self.r#ref(ctx), self.result_ty(ctx))?;
+        Some(FoldResult::Forward(value))
+    }
+}
 
 impl DescriptorLayoutType for Cell {
     fn descriptor_fields<'a>(

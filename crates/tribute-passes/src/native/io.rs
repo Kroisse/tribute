@@ -167,7 +167,15 @@ impl OpRewritePattern for NativeReadLinePattern {
         let loc = ctx.op(op).location;
         let result_ty = ctx.op_result_types(op)[0];
         let ptr_ty = core::Ptr::params().intern(ctx).as_type_ref();
-        let bytes_ty = tribute_ir::runtime_layout::byte_array(ctx);
+        // The byte arrays take their fields' storage representation, a box
+        // after representation selection.
+        let field_ty = |variant: u32, field: usize| {
+            adt::layout::get_enum_variants(ctx, enum_ty)
+                .and_then(|variants| variants.get(variant as usize)?.get(field).copied())
+        };
+        let line_ty = rewriter.require(field_ty(variants.line, 0), "ReadLine holds no line")?;
+        let message_ty =
+            rewriter.require(field_ty(variants.system, 1), "ReadSystem holds no message")?;
         let i32_ty = core::I32::type_ref(ctx);
         let nil_ty = core::Nil::params().intern(ctx).as_type_ref();
 
@@ -192,14 +200,14 @@ impl OpRewritePattern for NativeReadLinePattern {
             .results(ptr_ty)
             .build(ctx, loc);
         let bytes = tribute_rt::FromRaw::operands(bytes_ptr.result(ctx))
-            .results(bytes_ty)
+            .results(line_ty)
             .build(ctx, loc);
         let message_ptr = mem::Load::operands(descriptor_value)
             .offset(MESSAGE_OFFSET)
             .results(ptr_ty)
             .build(ctx, loc);
         let message = tribute_rt::FromRaw::operands(message_ptr.result(ctx))
-            .results(bytes_ty)
+            .results(message_ty)
             .build(ctx, loc);
         let dealloc = func::Call::operands([descriptor_value])
             .callee(SymbolPath::new([DEALLOC_RESULT_FN]))

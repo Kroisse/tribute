@@ -32,6 +32,34 @@ pub fn publish_prelude_type(ctx: &mut IrContext, module: OpRef, path: &str, ty: 
         .insert(PRELUDE_TYPES_ATTR, Attribute::Dict(types));
 }
 
+/// The root-module list of the struct layouts representation selection
+/// chose boxed (`design/abi-boundary.md` § "표현 선택").
+pub const BOXED_TYPES_ATTR: &str = "tribute.boxed_types";
+
+/// Record `layouts` as the struct layouts representation selection chose
+/// boxed in the root module `module`.
+pub fn record_boxed_types(
+    ctx: &mut IrContext,
+    module: OpRef,
+    layouts: impl IntoIterator<Item = TypeRef>,
+) {
+    let layouts = layouts.into_iter().map(Attribute::Type).collect();
+    ctx.op_attrs_mut(module)
+        .insert(BOXED_TYPES_ATTR, Attribute::List(layouts));
+}
+
+/// The struct layouts representation selection chose boxed in the root
+/// module `module`, or `None` before selection.
+pub fn boxed_types(ctx: &IrContext, module: OpRef) -> Option<impl Iterator<Item = TypeRef>> {
+    let Attribute::List(layouts) = ctx.op_attrs(module).get(BOXED_TYPES_ATTR)? else {
+        return None;
+    };
+    Some(layouts.iter().filter_map(|layout| match layout {
+        Attribute::Type(ty) => Some(*ty),
+        _ => None,
+    }))
+}
+
 /// The root-module reference to the function the root package of an
 /// executable build declares as its entry point
 /// (`design/tribute-dialects.md`).

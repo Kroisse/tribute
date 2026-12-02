@@ -7,6 +7,7 @@ use crate::dialect::tribute_control::{
 use crate::dialect::tribute_rtti::{
     DescriptorFieldsError, DescriptorLayoutType, ManagedRefType, OperandOwnership,
 };
+pub use access::{DynValueAccess, ValueAccess};
 use syntax::{ElementSubscript, FieldSubscript};
 use trunk_ir::asm_format::TypeAliasHint;
 use trunk_ir::dialect::core::{I8, Index};
@@ -123,7 +124,7 @@ mod adt {
     ///
     /// **Ownership:** each managed field operand moves its unit into its
     /// field of the new object (`Initialize`).
-    #[implements(OperandOwnership)]
+    #[implements(OperandOwnership, ValueAccess)]
     #[flags(Pure)]
     #[verify]
     #[asm_format("(" fields ")" attr_dict_bare ":" functional_type(fields, result))]
@@ -138,7 +139,7 @@ mod adt {
     ///
     /// **Ownership:** a managed result is a borrow derived from `ref`
     /// (`Project`).
-    #[implements(OperandOwnership)]
+    #[implements(OperandOwnership, ValueAccess)]
     #[flags(Pure)]
     #[asm_format(r#ref attr_dict_bare ":" type(result))]
     fn struct_get(r#type: Attr<Type>, field: Attr<u32>, r#ref: Value<_>) -> Value<_> {}
@@ -183,6 +184,7 @@ mod adt {
     /// **Ownership:** consumes `source` once, however many fields it
     /// replaces. A managed value takes the place of its replaced field
     /// (`design/rc.md` § "1. Typed ownership and RTTI plan").
+    #[implements(ValueAccess)]
     #[flags(Pure)]
     #[verify]
     #[asm_format(custom(FieldSubscript(source, fields)) "=" values attr_dict_bare ":" type(result))]
@@ -211,7 +213,7 @@ mod adt {
     ///
     /// **Ownership:** as for `adt.struct_new`, each managed field operand
     /// moves its unit into its field of the new object (`Initialize`).
-    #[implements(OperandOwnership)]
+    #[implements(OperandOwnership, ValueAccess)]
     #[flags(Pure)]
     #[verify]
     #[asm_format(tag "(" fields ")" attr_dict_bare ":" functional_type(fields, result))]
@@ -221,7 +223,7 @@ mod adt {
     /// variant's position as for `adt.variant_new`.
     ///
     /// **Ownership:** borrows `ref`.
-    #[implements(OperandOwnership)]
+    #[implements(OperandOwnership, ValueAccess)]
     #[flags(Pure)]
     #[verify]
     #[asm_format(r#ref attr_dict_bare ":" type(result))]
@@ -246,7 +248,7 @@ mod adt {
     ///   position (`design/types.md` § "망라성과 도달 불가 arm"); each target
     ///   computes it from the value's runtime type descriptor
     ///   (`design/runtime-types.md` § "Variant 판별").
-    #[implements(OperandOwnership)]
+    #[implements(OperandOwnership, ValueAccess)]
     #[flags(Pure)]
     #[asm_format(r#ref attr_dict_bare)]
     fn variant_tag(r#type: Attr<Type>, r#ref: Value<_>) -> Value<Index> {}
@@ -261,7 +263,7 @@ mod adt {
     ///
     /// **Ownership:** a managed result is a borrow derived from `ref`
     /// (`Project`).
-    #[implements(OperandOwnership)]
+    #[implements(OperandOwnership, ValueAccess)]
     #[flags(Pure)]
     #[verify]
     #[asm_format(r#ref attr_dict_bare ":" type(result))]
@@ -325,7 +327,7 @@ mod adt {
     ///
     /// **Ownership:** borrows `initial`; the operation acquires a unit for
     /// every element it fills.
-    #[implements(OperandOwnership)]
+    #[implements(OperandOwnership, ValueAccess)]
     #[asm_format(length "," initial attr_dict_bare ":" type(result))]
     fn array_new<A: Array>(
         r#type: Attr<TypeOf<A>>,
@@ -339,7 +341,7 @@ mod adt {
     ///
     /// **Ownership:** each managed element moves its unit into the new array
     /// (`Initialize`).
-    #[implements(OperandOwnership)]
+    #[implements(OperandOwnership, ValueAccess)]
     #[flags(Pure)]
     #[asm_format(elements attr_dict_bare ":" type(result))]
     fn array_of<A: Array>(r#type: Attr<TypeOf<A>>, elements: Variadic<A::Element>) -> Value<A> {}
@@ -360,7 +362,7 @@ mod adt {
     /// **Ownership:** borrows `source`; the operation acquires a unit for
     /// every managed element it copies from it. Each managed operand of
     /// `elements` moves its unit into the new array (`Initialize`).
-    #[implements(OperandOwnership)]
+    #[implements(OperandOwnership, ValueAccess)]
     #[asm_format(source "[" start "," end "]" "(" elements ")" attr_dict ":" type(result))]
     fn array_splice<A: Array>(
         r#type: Attr<TypeOf<A>>,
@@ -376,7 +378,7 @@ mod adt {
     ///
     /// **Ownership:** a managed result is a borrow derived from `ref`
     /// (`Project`).
-    #[implements(OperandOwnership)]
+    #[implements(OperandOwnership, ValueAccess)]
     #[asm_format(r#ref "," index attr_dict_bare ":" type(result))]
     fn array_get<A: Array>(r#ref: Value<A>, index: Value<Index>) -> Value<A::Element> {}
 
@@ -400,7 +402,7 @@ mod adt {
     /// It is not `Pure`: its bounds trap is reachable
     /// (`design/tribute-dialects.md` § "Trap"), so dead code elimination
     /// keeps an update whose result is unused.
-    #[implements(OperandOwnership)]
+    #[implements(OperandOwnership, ValueAccess)]
     #[asm_format(custom(ElementSubscript(source, index)) "=" value attr_dict_bare ":" type(result))]
     fn array_set<A: Array>(
         source: Value<A>,
@@ -412,7 +414,7 @@ mod adt {
     /// The number of elements.
     ///
     /// **Ownership:** borrows `ref`.
-    #[implements(OperandOwnership)]
+    #[implements(OperandOwnership, ValueAccess)]
     #[flags(Pure)]
     #[asm_format(r#ref attr_dict_bare ":" type(result))]
     fn array_len(r#ref: Value<impl Array>) -> Value<Index> {}
@@ -455,6 +457,7 @@ mod adt {
     /// ```text
     /// %b = adt.array_const dense<"0x0102"> : adt.array<core.i8>
     /// ```
+    #[implements(ValueAccess)]
     #[flags(Pure)]
     #[asm_format(value attr_dict_bare ":" type(result))]
     fn array_const<A: Array<Element = I8>>(value: Attr<Dense>) -> Value<A> {}
@@ -720,6 +723,7 @@ use trunk_ir::types::{
     Attribute, AttributeMap, PARAM_ATTRS_ATTR, StringArg, StringRef, TypeDataBuilder,
 };
 
+pub mod access;
 pub mod convert;
 pub mod layout;
 mod ownership;
