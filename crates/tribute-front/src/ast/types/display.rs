@@ -62,14 +62,14 @@ fn write_kind<'db>(
 ) -> fmt::Result {
     let display = |ty: &Type<'db>| ty.display_with_params(db, params, names);
     match kind {
-        TypeKind::Int => f.write_str("Int"),
-        TypeKind::Nat => f.write_str("Nat"),
-        TypeKind::Float => f.write_str("Float"),
-        TypeKind::Bool => f.write_str("Bool"),
-        TypeKind::Bytes => f.write_str("Bytes"),
-        TypeKind::Rune => f.write_str("Rune"),
-        TypeKind::Nil => f.write_str("Nil"),
-        TypeKind::Never => f.write_str("Never"),
+        TypeKind::Int
+        | TypeKind::Nat
+        | TypeKind::Float
+        | TypeKind::Bool
+        | TypeKind::Bytes
+        | TypeKind::Rune
+        | TypeKind::Nil
+        | TypeKind::Never => f.write_str(kind.primitive_name().expect("primitive kind has a name")),
         TypeKind::Named {
             name,
             row_args,
