@@ -792,11 +792,13 @@ impl IrContext {
 
     /// The region that contains `op`, as MLIR's `getParentRegion`. `None` for
     /// a detached operation or one in a detached block.
+    #[inline]
     pub fn parent_region(&self, op: OpRef) -> Option<RegionRef> {
         self.blocks[self.ops[op].parent_block?].parent_region
     }
 
     /// The operation whose region contains `op`, as MLIR's `getParentOp`.
+    #[inline]
     pub fn parent_op(&self, op: OpRef) -> Option<OpRef> {
         self.regions[self.parent_region(op)?].parent_op
     }
