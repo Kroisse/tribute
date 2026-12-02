@@ -373,9 +373,8 @@ fn exact_tail_results(
 ) -> Option<Vec<TypeRef>> {
     let exact = DynIndirectCallLike::get(ctx, op).and_then(|call| call.exact_signature(ctx))?;
     let results = func::FuncSig::from_type_ref(ctx, exact)?.results(ctx);
-    let mut parent = ctx.op(op).parent_block?;
+    let mut owner = ctx.parent_op(op)?;
     loop {
-        let owner = ctx.region(ctx.block(parent).parent_region?).parent_op?;
         if let Ok(function) = func::Func::from_op(ctx, owner) {
             let caller = func::FuncSig::from_type_ref(ctx, function.r#type(ctx))?;
             let caller_is_cps =
@@ -384,7 +383,7 @@ fn exact_tail_results(
                 && caller.results(ctx) == results)
                 .then(|| results.to_vec());
         }
-        parent = ctx.op(owner).parent_block?;
+        owner = ctx.parent_op(owner)?;
     }
 }
 

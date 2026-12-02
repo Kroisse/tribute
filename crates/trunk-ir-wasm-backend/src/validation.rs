@@ -274,7 +274,7 @@ fn validate_ref_upcast(ctx: &IrContext, op: OpRef, errors: &mut Vec<String>) {
 /// Find the nearest lexical `wasm.func` that owns `op`.
 fn enclosing_wasm_func_signature(ctx: &IrContext, mut op: OpRef) -> Option<wasm_dialect::FuncSig> {
     loop {
-        let region = ctx.block(ctx.op(op).parent_block?).parent_region?;
+        let region = ctx.parent_region(op)?;
         let parent = ctx.region(region).parent_op?;
         if wasm_dialect::Func::matches(ctx, parent) {
             return ctx

@@ -285,13 +285,7 @@ fn owning_module_op(ctx: &IrContext, mut op: OpRef) -> Option<OpRef> {
         if Module::new(ctx, op).is_some() {
             outermost = Some(op);
         }
-        let Some(block) = ctx.op(op).parent_block else {
-            break;
-        };
-        let Some(region) = ctx.block(block).parent_region else {
-            break;
-        };
-        let Some(parent) = ctx.region(region).parent_op else {
+        let Some(parent) = ctx.parent_op(op) else {
             break;
         };
         op = parent;

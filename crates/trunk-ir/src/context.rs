@@ -800,7 +800,15 @@ impl IrContext {
     /// The operation whose region contains `op`, as MLIR's `getParentOp`.
     #[inline]
     pub fn parent_op(&self, op: OpRef) -> Option<OpRef> {
-        self.regions[self.parent_region(op)?].parent_op
+        self.block_parent_op(self.ops[op].parent_block?)
+    }
+
+    /// The operation whose region contains `block`, as MLIR's
+    /// `Block::getParentOp`. `None` for a detached block or one in a detached
+    /// region.
+    #[inline]
+    pub fn block_parent_op(&self, block: BlockRef) -> Option<OpRef> {
+        self.regions[self.blocks[block].parent_region?].parent_op
     }
 
     /// The operations enclosing `op`, nearest first and `op` excluded, up to

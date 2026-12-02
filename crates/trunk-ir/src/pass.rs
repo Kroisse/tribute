@@ -330,9 +330,7 @@ fn enclosing_module(ctx: &IrContext, mut op: OpRef) -> Option<Module> {
         if let Some(module) = Module::new(ctx, op) {
             return Some(module);
         }
-        let block = ctx.op(op).parent_block?;
-        let region = ctx.block(block).parent_region?;
-        op = ctx.region(region).parent_op?;
+        op = ctx.parent_op(op)?;
     }
 }
 
@@ -812,10 +810,7 @@ mod tests {
                 target: func::Func,
                 analyses: &mut AnalysisCache,
             ) -> PassRunResult {
-                let module = ctx
-                    .op(target.op_ref())
-                    .parent_block
-                    .and_then(|block| ctx.region(ctx.block(block).parent_region?).parent_op);
+                let module = ctx.parent_op(target.op_ref());
                 let cached = analyses.get_cached::<SymbolTable>(ctx, module.expect("module"));
                 assert!(cached.is_some(), "unchanged IR keeps the earlier analysis");
                 self.observed.set(self.observed.get() + 1);

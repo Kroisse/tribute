@@ -365,18 +365,10 @@ fn build_lifted_body(
 
 /// Walk up the parent chain to find the enclosing `func.func` and return its `sym_name`.
 fn find_enclosing_func_name(ctx: &IrContext, op: OpRef) -> String {
-    let mut current_op = op;
-    while let Some(block) = ctx.op(current_op).parent_block {
-        let Some(region) = ctx.block(block).parent_region else {
-            break;
-        };
-        let Some(parent) = ctx.region(region).parent_op else {
-            break;
-        };
+    for parent in ctx.ancestors(op) {
         if let Ok(f) = func::Func::from_op(ctx, parent) {
             return f.sym_name(ctx).to_owned();
         }
-        current_op = parent;
     }
     "<anon>".to_string()
 }

@@ -442,8 +442,7 @@ pub fn func_ref_table(ctx: &IrContext, op: trunk_ir::refs::OpRef) -> Option<trun
         .clone();
     let mut current = op;
     let module = loop {
-        let block = ctx.op(current).parent_block?;
-        current = ctx.region(ctx.block(block).parent_region?).parent_op?;
+        current = ctx.parent_op(current)?;
         if trunk_ir::dialect::core::Module::matches(ctx, current) {
             break trunk_ir::rewrite::Module::from(
                 trunk_ir::dialect::core::Module::from_op(ctx, current).ok()?,
@@ -469,10 +468,7 @@ pub fn convention_at(
     };
     let mut current = op;
     let body = loop {
-        let region = ctx
-            .op(current)
-            .parent_block
-            .and_then(|block| ctx.block(block).parent_region)?;
+        let region = ctx.parent_region(current)?;
         let parent = ctx.region(region).parent_op?;
         if parent == owner {
             break region;
@@ -492,10 +488,7 @@ pub fn convention_at(
 pub fn flow_convention(ctx: &IrContext, op: trunk_ir::refs::OpRef) -> Option<CallingConvention> {
     let mut current = op;
     loop {
-        let region = ctx
-            .op(current)
-            .parent_block
-            .and_then(|block| ctx.block(block).parent_region)?;
+        let region = ctx.parent_region(current)?;
         let parent = ctx.region(region).parent_op?;
         if let Ok(handle) = tribute_control::Handle::from_op(ctx, parent) {
             let fn_arm = handle.arm_bindings(ctx).any(|(binding, arm)| {
@@ -566,11 +559,7 @@ pub fn has_cps_entry(ctx: &IrContext, lambda: trunk_ir::refs::OpRef) -> bool {
 pub fn in_cps_entry_flow(ctx: &IrContext, op: trunk_ir::refs::OpRef) -> bool {
     let mut current = op;
     loop {
-        let Some(region) = ctx
-            .op(current)
-            .parent_block
-            .and_then(|block| ctx.block(block).parent_region)
-        else {
+        let Some(region) = ctx.parent_region(current) else {
             return false;
         };
         let Some(parent) = ctx.region(region).parent_op else {

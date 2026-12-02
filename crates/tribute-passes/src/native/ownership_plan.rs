@@ -729,10 +729,9 @@ fn validate_plan(ctx: &IrContext, plan: &NativeOwnershipPlan) -> Result<(), Owne
             }
             let valid_anchor = match action.anchor {
                 ActionAnchor::BlockStart(block) => ctx.block(block).parent_region == Some(body),
-                ActionAnchor::Before(op) | ActionAnchor::After(op) => ctx
-                    .op(op)
-                    .parent_block
-                    .is_some_and(|block| ctx.block(block).parent_region == Some(body)),
+                ActionAnchor::Before(op) | ActionAnchor::After(op) => {
+                    ctx.parent_region(op) == Some(body)
+                }
             };
             if !valid_anchor {
                 return Err(OwnershipPlanError::new("ownership action anchor is stale"));
@@ -869,10 +868,7 @@ fn validate_into_raw_transfer_groups(
 
 fn value_region(ctx: &IrContext, value: ValueRef) -> Option<RegionRef> {
     match ctx.value_def(value) {
-        ValueDef::OpResult(op, _) => ctx
-            .op(op)
-            .parent_block
-            .and_then(|block| ctx.block(block).parent_region),
+        ValueDef::OpResult(op, _) => ctx.parent_region(op),
         ValueDef::BlockArg(block, _) => ctx.block(block).parent_region,
     }
 }

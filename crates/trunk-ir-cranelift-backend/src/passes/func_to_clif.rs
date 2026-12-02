@@ -403,9 +403,8 @@ fn enclosing_results(
     op: OpRef,
     converter: &TypeConverter,
 ) -> Option<Vec<TypeRef>> {
-    let mut block = ctx.op(op).parent_block?;
+    let mut owner = ctx.parent_op(op)?;
     let signature = loop {
-        let owner = ctx.region(ctx.block(block).parent_region?).parent_op?;
         if let Ok(function) = func::Func::from_op(ctx, owner) {
             let signature = function.r#type(ctx);
             break convert_to_clif_func_type(ctx, signature, converter)?;
@@ -414,7 +413,7 @@ fn enclosing_results(
         if let Ok(function) = clif::Func::from_op(ctx, owner) {
             break function.r#type(ctx);
         }
-        block = ctx.op(owner).parent_block?;
+        owner = ctx.parent_op(owner)?;
     };
     Some(
         clif::FuncSig::from_type_ref(ctx, signature)?

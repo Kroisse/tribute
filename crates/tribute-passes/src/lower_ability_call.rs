@@ -148,9 +148,7 @@ impl OpRewritePattern for LowerCallPattern {
 fn enclosing_callable_evidence(ctx: &IrContext, op: OpRef) -> Option<ValueRef> {
     let mut current = op;
     loop {
-        let block = ctx.op(current).parent_block?;
-        let region = ctx.block(block).parent_region?;
-        let parent = ctx.region(region).parent_op?;
+        let parent = ctx.parent_op(current)?;
         if func::Func::matches(ctx, parent) {
             if !DynConventionBearing::of(ctx, parent)?.needs_evidence() {
                 return None;

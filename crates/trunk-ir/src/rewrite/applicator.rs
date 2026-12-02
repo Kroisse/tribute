@@ -566,12 +566,7 @@ impl<'p> PatternApplicator<'p> {
             }
         }
         let mut current = op;
-        while let Some(parent) = ctx
-            .op(current)
-            .parent_block
-            .and_then(|block| ctx.block(block).parent_region)
-            .and_then(|region| ctx.region(region).parent_op)
-        {
+        while let Some(parent) = ctx.parent_op(current) {
             worklist.push(parent);
             current = parent;
         }

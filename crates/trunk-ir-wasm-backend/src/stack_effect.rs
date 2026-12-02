@@ -191,8 +191,7 @@ fn transfer_label(ctx: &IrContext, op: OpRef) -> Option<OpRef> {
 
 /// The `wasm.block`, `wasm.loop`, or `wasm.if` whose region holds `op`.
 fn enclosing_structured(ctx: &IrContext, op: OpRef) -> Option<OpRef> {
-    let block = ctx.op(op).parent_block?;
-    let parent = ctx.region(ctx.block(block).parent_region?).parent_op?;
+    let parent = ctx.parent_op(op)?;
     is_structured(ctx, parent).then_some(parent)
 }
 

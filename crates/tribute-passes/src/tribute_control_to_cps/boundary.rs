@@ -303,9 +303,7 @@ fn verify_final_handle_dispatch_types(ctx: &IrContext, module: Module) -> Vec<Bo
 fn enclosing_func_result(ctx: &IrContext, op: OpRef) -> Option<TypeRef> {
     let mut current = op;
     loop {
-        let block = ctx.op(current).parent_block?;
-        let region = ctx.block(block).parent_region?;
-        let owner = ctx.region(region).parent_op?;
+        let owner = ctx.parent_op(current)?;
         if let Ok(function) = func::Func::from_op(ctx, owner) {
             let ty = function.r#type(ctx);
             return func::FuncSig::from_type_ref(ctx, ty)?.single_result(ctx);

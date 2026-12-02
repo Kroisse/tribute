@@ -126,10 +126,7 @@ impl VerifyFlag for IsolatedFromAbove {
 fn is_defined_within(ctx: &IrContext, value: ValueRef, owner: OpRef) -> bool {
     let enclosing = match ctx.value_def(value) {
         ValueDef::OpResult(op, _) => ctx.parent_op(op),
-        ValueDef::BlockArg(block, _) => ctx
-            .block(block)
-            .parent_region
-            .and_then(|region| ctx.region(region).parent_op),
+        ValueDef::BlockArg(block, _) => ctx.block_parent_op(block),
     };
     enclosing.is_some_and(|enclosing| {
         enclosing == owner || ctx.ancestors(enclosing).any(|ancestor| ancestor == owner)

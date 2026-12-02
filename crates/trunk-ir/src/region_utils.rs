@@ -53,8 +53,7 @@ pub fn region_is_within(ctx: &IrContext, region: RegionRef, regions: &[RegionRef
         region = ctx
             .region(current)
             .parent_op
-            .and_then(|op| ctx.op(op).parent_block)
-            .and_then(|block| ctx.block(block).parent_region);
+            .and_then(|op| ctx.parent_region(op));
     }
     false
 }

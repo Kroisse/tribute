@@ -722,11 +722,7 @@ impl Reader<'_> {
 /// "Convention entry").
 fn narrowed(ctx: &IrContext, tail: u32, at: OpRef, mut class: Class) -> Class {
     let mut current = at;
-    while let Some(region) = ctx
-        .op(current)
-        .parent_block
-        .and_then(|block| ctx.block(block).parent_region)
-    {
+    while let Some(region) = ctx.parent_region(current) {
         let Some(parent) = ctx.region(region).parent_op else {
             break;
         };
