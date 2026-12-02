@@ -6,6 +6,7 @@
 use std::ops::ControlFlow;
 
 use rustc_hash::FxHashSet as HashSet;
+use smallvec::SmallVec;
 
 use super::context::{IrContext, RegionList};
 use super::ops::DialectOp;
@@ -74,7 +75,7 @@ pub fn for_each_op(ctx: &IrContext, region: RegionRef, f: &mut impl FnMut(OpRef)
 pub fn preorder(ctx: &IrContext, op: OpRef) -> Preorder<'_> {
     Preorder {
         ctx,
-        stack: vec![op],
+        stack: smallvec::smallvec![op],
     }
 }
 
@@ -83,7 +84,7 @@ pub fn preorder(ctx: &IrContext, op: OpRef) -> Preorder<'_> {
 pub fn preorder_region(ctx: &IrContext, region: RegionRef) -> Preorder<'_> {
     let mut preorder = Preorder {
         ctx,
-        stack: Vec::new(),
+        stack: SmallVec::new(),
     };
     preorder.push_region(region);
     preorder
@@ -93,7 +94,9 @@ pub fn preorder_region(ctx: &IrContext, region: RegionRef) -> Preorder<'_> {
 #[derive(Clone)]
 pub struct Preorder<'a> {
     ctx: &'a IrContext,
-    stack: Vec<OpRef>,
+    /// The operations still to visit, the next one last. Typical IR keeps
+    /// it inline; only a wide or deep region moves it to the heap.
+    stack: SmallVec<[OpRef; 16]>,
 }
 
 impl Preorder<'_> {
