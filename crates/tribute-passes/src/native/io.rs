@@ -3,7 +3,7 @@
 use tribute_ir::dialect::adt;
 use trunk_ir::context::{BlockData, IrContext, RegionData};
 use trunk_ir::dialect::{arith, core, func, mem, scf};
-use trunk_ir::ops::{DialectOp, VariadicResults};
+use trunk_ir::ops::{DialectOp, DialectType, VariadicResults};
 use trunk_ir::refs::{OpRef, RegionRef, TypeRef, ValueRef};
 use trunk_ir::rewrite::{
     ConversionError, ConversionTarget, Module, OpRewritePattern, PatternApplicator,
@@ -12,7 +12,7 @@ use trunk_ir::rewrite::{
 use trunk_ir::smallvec::smallvec;
 use trunk_ir::types::{Attribute, Location};
 
-use tribute_ir::dialect::{tribute_io, tribute_rt};
+use tribute_ir::dialect::{heap, tribute_io, tribute_rt};
 use trunk_ir::SymbolPath;
 
 const WRITE_FN: &str = "__tribute_io_write";
@@ -303,20 +303,25 @@ fn variant_region<const N: usize>(
     tag: u32,
     fields: [ValueRef; N],
 ) -> RegionRef {
-    // The variant is of the enum's type, cast to the operation's result type.
+    // The variant is of the enum's type, in the box that is the operation's
+    // result type after representation selection, and cast to it otherwise.
     let variant = adt::VariantNew::operands(fields)
         .tag(u64::from(tag))
         .results(enum_ty)
         .build(ctx, loc);
-    let cast = core::UnrealizedConversionCast::operands(variant.result(ctx))
-        .results(result_ty)
-        .build(ctx, loc);
-    ops_region(
-        ctx,
-        loc,
-        &[variant.op_ref(), cast.op_ref()],
-        cast.result(ctx),
-    )
+    let cast = if heap::Box::matches(ctx, result_ty) {
+        heap::BoxValue::operands(variant.result(ctx))
+            .results(result_ty)
+            .build(ctx, loc)
+            .op_ref()
+    } else {
+        core::UnrealizedConversionCast::operands(variant.result(ctx))
+            .results(result_ty)
+            .build(ctx, loc)
+            .op_ref()
+    };
+    let value = ctx.op_result(cast, 0);
+    ops_region(ctx, loc, &[variant.op_ref(), cast], value)
 }
 
 fn op_region(ctx: &mut IrContext, loc: Location, op: OpRef, result: ValueRef) -> RegionRef {

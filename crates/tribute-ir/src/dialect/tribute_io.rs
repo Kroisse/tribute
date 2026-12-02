@@ -32,9 +32,6 @@ mod tribute_io {
     ) {
     }
 
-    /// Read one line of standard input. Representation selection puts the
-    /// result into a box (`design/abi-boundary.md` § "표현 선택").
-    #[implements(ValueAccess)]
     #[asm_format(attr_dict_bare ":" type(result))]
     fn read_line() -> Value<_> {}
 }
@@ -46,16 +43,6 @@ impl ValueAccess for Write {
 
     fn builds(&self, _ctx: &IrContext) -> bool {
         false
-    }
-}
-
-impl ValueAccess for ReadLine {
-    fn accessed(&self, _ctx: &IrContext) -> Option<ValueRef> {
-        None
-    }
-
-    fn builds(&self, _ctx: &IrContext) -> bool {
-        true
     }
 }
 
