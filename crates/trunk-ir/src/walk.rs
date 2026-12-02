@@ -226,6 +226,48 @@ mod tests {
     }
 
     #[test]
+    fn for_each_op_and_collect_ops_visit_in_preorder() {
+        use crate::parser::parse_test_module;
+
+        let mut ctx = IrContext::new();
+        let module = parse_test_module(
+            &mut ctx,
+            r#"core.module @test {
+  func.func @f() -> core.i32 {
+    %0 = arith.constant 1 : core.i32
+    func.return %0
+  }
+  func.func @g() -> core.i32 {
+    %0 = arith.constant 2 : core.i32
+    func.return %0
+  }
+}"#,
+        );
+        let names = |ctx: &IrContext, ops: &[OpRef]| {
+            ops.iter()
+                .map(|&op| ctx.op(op).name.display(ctx).to_string())
+                .collect::<Vec<_>>()
+        };
+        let nested = [
+            "func.func",
+            "arith.constant",
+            "func.return",
+            "func.func",
+            "arith.constant",
+            "func.return",
+        ];
+
+        let body = module.body(&ctx).expect("module has a body");
+        let mut visited = Vec::new();
+        for_each_op(&ctx, body, &mut |op| visited.push(op));
+        assert_eq!(names(&ctx, &visited), nested);
+
+        let collected = collect_ops(&ctx, module.op());
+        assert_eq!(collected[0], module.op());
+        assert_eq!(names(&ctx, &collected[1..]), nested);
+    }
+
+    #[test]
     fn walk_with_early_exit() {
         let (mut ctx, loc) = test_ctx();
         let i32_ty = i32_type(&mut ctx);

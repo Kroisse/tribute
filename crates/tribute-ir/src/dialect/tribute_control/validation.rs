@@ -2,6 +2,8 @@
 
 use super::*;
 
+pub(super) use trunk_ir::walk::for_each_op as walk_region_ops;
+
 /// A focused `tribute_control` validation failure.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ValidationError {
@@ -318,8 +320,6 @@ pub(super) fn validate_callable_body(
         );
     }
 }
-
-pub(super) use trunk_ir::walk::for_each_op as walk_region_ops;
 
 /// Validate graph-wide `tribute_control` invariants.
 pub fn validate_whole_ir(

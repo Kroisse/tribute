@@ -801,7 +801,8 @@ impl IrContext {
         self.regions[self.parent_region(op)?].parent_op
     }
 
-    /// The operations enclosing `op`, nearest first and `op` excluded.
+    /// The operations enclosing `op`, nearest first and `op` excluded, up to
+    /// the root; symbol tables and isolated operations do not stop it.
     pub fn ancestors(&self, op: OpRef) -> impl Iterator<Item = OpRef> + '_ {
         std::iter::successors(self.parent_op(op), |&parent| self.parent_op(parent))
     }
