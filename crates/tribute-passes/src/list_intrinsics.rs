@@ -52,8 +52,7 @@ impl IntrinsicLowering for LowerListIntrinsics {
         let signature = func::FuncSig::from_type_ref(ctx, function.r#type(ctx))?;
         (identity == PREPEND_INTRINSIC
             && matches!(signature.inputs(ctx), [_, _])
-            && signature.single_result(ctx).is_some()
-            && ctx.op_attrs(function.op_ref()).get_str("abi") == Some("intrinsic"))
+            && signature.single_result(ctx).is_some())
         .then_some(())
     }
 

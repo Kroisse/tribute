@@ -6,14 +6,13 @@
 //!
 //! A declaration is selected by its verified compiler intrinsic identity and
 //! complete signature. An operator may also be a first-class value, so a
-//! declaration referenced other than as the callee of a lowered call stays
-//! valid: a declaration with a body gets the `arith` implementation, and a
-//! bodyless one keeps its `abi = "intrinsic"` binding without the identity.
-//! A bodyless declaration nothing else references is removed.
+//! declaration referenced other than as the callee of a lowered call keeps
+//! its `abi = "intrinsic"` binding without the identity. A declaration
+//! nothing else references is removed.
 
 use tribute_ir::dialect::tribute_control::COMPILER_INTRINSIC_ATTR;
 use trunk_ir::analysis::AnalysisCache;
-use trunk_ir::context::{BlockArgData, BlockData, IrContext, RegionData};
+use trunk_ir::context::IrContext;
 use trunk_ir::dialect::{arith, core, func};
 use trunk_ir::ops::DialectType;
 use trunk_ir::pass::{Pass, PassRunResult};
@@ -23,8 +22,7 @@ use trunk_ir::types::Location;
 
 use crate::intrinsic_lowering::{IntrinsicLowering, lower_intrinsics};
 
-/// Lowers intrinsic arithmetic and comparison calls to `arith` operations and
-/// gives intrinsic declarations a body.
+/// Lowers intrinsic arithmetic and comparison calls to `arith` operations.
 pub struct LowerIntrinsicToArith;
 
 impl Pass for LowerIntrinsicToArith {
@@ -207,90 +205,32 @@ impl IntrinsicLowering for LowerIntrinsicToArith {
         rewriter.replace_op(lowered);
     }
 
-    /// A declaration with a body gets the `arith` implementation, so it works
-    /// as a first-class value, and drops `abi = "intrinsic"` so the backend
-    /// treats it as a normal function. A bodyless declaration still
-    /// referenced keeps its binding without the identity, of which this pass
-    /// is the last reader; an unreferenced one is removed.
+    /// A declaration still referenced, as a first-class value, keeps its
+    /// binding without the identity, of which this pass is the last reader;
+    /// an unreferenced one is removed. Only a bodyless declaration claims an
+    /// identity, which pre-CPS validation checks.
     fn lower_declaration(
         &self,
         ctx: &mut IrContext,
         function: func::Func,
-        mapping: ArithMapping,
         referenced: bool,
         rewriter: &mut PatternRewriter<'_>,
     ) {
+        if !referenced {
+            rewriter.erase_op(vec![]);
+            return;
+        }
         let op = function.op_ref();
-        let loc = ctx.op(op).location;
-        let func_ty = function.r#type(ctx);
-        let sym_name = function.sym_name_ref(ctx);
-        let replacement = match ctx.op_region(op, 0) {
-            Some(old_body) => {
-                let body = arith_body(ctx, loc, func_ty, mapping);
-                ctx.detach_region(old_body);
-                func::Func::operands()
-                    .sym_name(sym_name)
-                    .r#type(func_ty)
-                    .regions(body)
-                    .build(ctx, loc)
-            }
-            None if referenced => {
-                let mut attributes = ctx.op(op).attributes.clone();
-                attributes.view_mut(ctx).remove(COMPILER_INTRINSIC_ATTR);
-                let declaration = func::Func::operands()
-                    .sym_name(sym_name)
-                    .r#type(func_ty)
-                    .regions(None)
-                    .build(ctx, loc);
-                ctx.op_mut(declaration.op_ref()).attributes = attributes;
-                declaration
-            }
-            None => {
-                rewriter.erase_op(vec![]);
-                return;
-            }
-        };
-        rewriter.replace_op(replacement.op_ref());
+        let mut attributes = ctx.op(op).attributes.clone();
+        attributes.view_mut(ctx).remove(COMPILER_INTRINSIC_ATTR);
+        let declaration = func::Func::operands()
+            .sym_name(function.sym_name_ref(ctx))
+            .r#type(function.r#type(ctx))
+            .regions(None)
+            .build(ctx, ctx.op(op).location);
+        ctx.op_mut(declaration.op_ref()).attributes = attributes;
+        rewriter.replace_op(declaration.op_ref());
     }
-}
-
-/// A body that applies `mapping` to the parameters of the signature `func_ty`
-/// and returns the result.
-fn arith_body(
-    ctx: &mut IrContext,
-    loc: Location,
-    func_ty: TypeRef,
-    mapping: ArithMapping,
-) -> trunk_ir::refs::RegionRef {
-    let function = func::FuncSig::from_type_ref(ctx, func_ty)
-        .expect("`classify` checked the declaration's signature");
-    let args = function
-        .inputs(ctx)
-        .iter()
-        .map(|&ty| BlockArgData {
-            ty,
-            attrs: Default::default(),
-        })
-        .collect();
-    let block = ctx.create_block(BlockData {
-        location: loc,
-        args,
-        ops: Default::default(),
-        parent_region: None,
-    });
-    let &[lhs, rhs] = ctx.block_args(block) else {
-        unreachable!("`classify` checked the declaration's signature");
-    };
-    let result = mapping.build(ctx, loc, lhs, rhs);
-    ctx.push_op(block, result);
-    let value = ctx.op_results(result)[0];
-    let ret = func::Return::operands([value]).build(ctx, loc);
-    ctx.push_op(block, ret.op_ref());
-    ctx.create_region(RegionData {
-        location: loc,
-        blocks: trunk_ir::smallvec::smallvec![block],
-        parent_op: None,
-    })
 }
 
 #[cfg(test)]
@@ -316,52 +256,6 @@ mod tests {
             .display(&ctx)
             .to_string();
         assert_eq!(lower(input), before);
-    }
-
-    #[test]
-    fn intrinsic_decl_gets_real_body() {
-        let output = lower(
-            r#"
-            core.module @test {
-                func.func @"std::Nat::+"(%0: core.i32, %1: core.i32) -> core.i32
-                    attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::Nat::+"} {
-                ^bb0:
-                    func.unreachable
-                }
-            }
-        "#,
-        );
-        insta::assert_snapshot!(output, @r#"
-        core.module @test {
-          func.func @"std::Nat::+"(%0: core.i32, %1: core.i32) -> core.i32 {
-              %2 = arith.addi %0, %1 : core.i32
-              func.return %2
-          }
-        }
-        "#);
-    }
-
-    #[test]
-    fn intrinsic_cmpi_gets_real_body() {
-        let output = lower(
-            r#"
-            core.module @test {
-                func.func @"std::Int::=="(%0: core.i32, %1: core.i32) -> core.i1
-                    attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::Int::=="} {
-                ^bb0:
-                    func.unreachable
-                }
-            }
-        "#,
-        );
-        insta::assert_snapshot!(output, @r#"
-        core.module @test {
-          func.func @"std::Int::=="(%0: core.i32, %1: core.i32) -> core.i1 {
-              %2 = arith.cmpi eq, %0, %1 : core.i32
-              func.return %2
-          }
-        }
-        "#);
     }
 
     #[test]
@@ -421,10 +315,7 @@ mod tests {
             r#"
             core.module @test {
                 func.func @"std::Nat::+"(%0: core.f64, %1: core.f64) -> core.f64
-                    attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::Nat::+"} {
-                ^bb0:
-                    func.unreachable
-                }
+                    attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::Nat::+"}
             }
         "#,
         );
@@ -456,10 +347,7 @@ mod tests {
             r#"
             core.module @test {
                 func.func @"std::Nat::+"(%0: core.i32, %1: core.i32) -> core.i32
-                    attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::Nat::+"} {
-                ^bb0:
-                    func.unreachable
-                }
+                    attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::Nat::+"}
                 func.func @caller(%0: core.i32, %1: core.i32) -> core.i32 {
                 ^bb0:
                     %2 = func.call @"std::Nat::+"(%0, %1) : (core.i32, core.i32) -> core.i32
@@ -470,10 +358,6 @@ mod tests {
         );
         insta::assert_snapshot!(output, @r#"
         core.module @test {
-          func.func @"std::Nat::+"(%0: core.i32, %1: core.i32) -> core.i32 {
-              %2 = arith.addi %0, %1 : core.i32
-              func.return %2
-          }
           func.func @caller(%0: core.i32, %1: core.i32) -> core.i32 {
               %2 = arith.addi %0, %1 : core.i32
               func.return %2

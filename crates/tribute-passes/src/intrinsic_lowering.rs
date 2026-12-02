@@ -75,16 +75,18 @@ pub(crate) trait IntrinsicLowering {
         &self,
         ctx: &mut IrContext,
         function: func::Func,
-        intrinsic: Self::Intrinsic,
         referenced: bool,
         rewriter: &mut PatternRewriter<'_>,
     ) {
-        let _ = (ctx, function, intrinsic, referenced);
+        let _ = (ctx, function, referenced);
         rewriter.erase_op(vec![]);
     }
 }
 
 /// Lower every call to an intrinsic `lowering` knows, then its declarations.
+///
+/// Only a bodyless declaration stands for an intrinsic; a defined function
+/// that carries the identity is left alone.
 pub(crate) fn lower_intrinsics<L: IntrinsicLowering>(
     lowering: &L,
     ctx: &mut IrContext,
@@ -95,6 +97,9 @@ pub(crate) fn lower_intrinsics<L: IntrinsicLowering>(
         .iter()
         .filter_map(|&op| {
             let function = func::Func::from_op(ctx, op).ok()?;
+            if ctx.op_has_regions(op) {
+                return None;
+            }
             let identity = ctx.op_attrs(op).get_str(COMPILER_INTRINSIC_ATTR)?;
             Some((op, lowering.classify(ctx, function, identity)?))
         })
@@ -124,7 +129,7 @@ pub(crate) fn lower_intrinsics<L: IntrinsicLowering>(
                 return;
             }
             referenced.insert(*declaration);
-            if rejected.is_none() {
+            if !L::KEEPS_OTHER_REFERENCES && rejected.is_none() {
                 rejected = Some(IntrinsicUseError {
                     family: L::FAMILY,
                     intrinsic: path.to_string(),
@@ -190,10 +195,12 @@ impl<L: IntrinsicLowering> OpRewritePattern for DeclarationPattern<'_, L> {
         rewriter: &mut PatternRewriter<'_>,
     ) -> Option<()> {
         let op = function.op_ref();
-        let &intrinsic = self.declarations.get(&op)?;
+        if !self.declarations.contains_key(&op) {
+            return None;
+        }
         let referenced = self.referenced.contains(&op);
         self.lowering
-            .lower_declaration(ctx, function, intrinsic, referenced, rewriter);
+            .lower_declaration(ctx, function, referenced, rewriter);
         Some(())
     }
 }
