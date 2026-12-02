@@ -1277,7 +1277,8 @@ fn main() -> Nil {
         .expect("pipeline should produce a module");
     let output = module.op().display(&ctx).to_string();
 
-    // The frontend writes one operation; target constant lowering expands it.
+    // The frontend writes one operation; the representation/ABI boundary
+    // expands it.
     assert!(
         output.contains(r#"adt.bytes_const b"payload" : !"std::Bytes::Repr""#),
         "{output}"

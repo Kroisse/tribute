@@ -1492,7 +1492,7 @@ entry를 다른 type-bearing attribute와 같은 방식으로 변환한다.
 
 출력한 IR을 파싱하면 `tribute.types`가 보수적으로 빠진다. Entry가 필요한
 lowering은 모두 fail closed다. Entry가 없으면 compiler 오류를 보고하며, type
-이름이나 layout에서 type을 재구성하지 않는다. Backend는 byte constant를 여전히
+이름이나 layout에서 type을 재구성하지 않는다. Literal 펼치기는 byte constant를 여전히
 처리할 수 있지만, `std::String` entry가 없으면 `adt.string_const`를 거부해야
 한다. Evidence type을 만들거나 `effect.*`를 lowering하는 pass는
 `std::runtime::evidence::Marker` entry가 없으면 module을 거부해야 한다.

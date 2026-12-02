@@ -3,23 +3,31 @@
 //! An `adt.bytes_const` is the representation of `Bytes` viewing all of an
 //! `adt.array_const` of its bytes, and an `adt.string_const` is the `Leaf` of
 //! the prelude `String` holding such a value (`design/string.md` § "Constant
-//! lowering"). Each target's constant lowering expands both with the
-//! patterns here and then lowers the `adt.array_const` among the results as
-//! it lowers any other array constant.
+//! lowering"). [`ExpandLiterals`] expands both inside the representation/ABI
+//! boundary, before representation selection, so each target lowers only
+//! the `adt.array_const` among the results.
 
+use std::ops::ControlFlow;
+
+use derive_more::{Display, Error};
 use tribute_ir::dialect::adt;
 use tribute_ir::metadata::{BytesRepr, StringLeaf};
+use trunk_ir::analysis::AnalysisCache;
 use trunk_ir::context::IrContext;
-use trunk_ir::dialect::core;
+use trunk_ir::dialect::{arith, core};
 use trunk_ir::ops::DialectOp;
+use trunk_ir::pass::{Pass, PassRunResult};
 use trunk_ir::refs::{OpRef, TypeRef, ValueRef};
-use trunk_ir::rewrite::{Module, OpRewritePattern, PatternRewriter};
-use trunk_ir::types::Location;
+use trunk_ir::rewrite::{
+    ConversionTarget, Module, OpRewritePattern, PatternApplicator, PatternRewriter, TypeConverter,
+};
+use trunk_ir::types::{Attribute, Location};
+use trunk_ir::walk::{WalkAction, walk_op};
 
 /// The layouts the constants of a module build, from its nominal
 /// declarations.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct LiteralLayouts {
+struct LiteralLayouts {
     /// The representation of each `Bytes` value type a constant builds.
     bytes: Vec<BytesRepr>,
     /// The `Leaf` of the prelude `String`, when the module has string
@@ -31,7 +39,7 @@ impl LiteralLayouts {
     /// The layouts of the constants in `module`: the representation of each
     /// `adt.bytes_const` result type and, when `strings` is set, the
     /// `String` leaf and the representation of its `Bytes`.
-    pub(crate) fn collect(ctx: &IrContext, module: Module, strings: bool) -> Self {
+    fn collect(ctx: &IrContext, module: Module, strings: bool) -> Self {
         let mut bytes_types = Vec::new();
         let _ = trunk_ir::walk::walk_op::<()>(ctx, module.op(), &mut |op| {
             if adt::BytesConst::matches(ctx, op) {
@@ -62,20 +70,19 @@ impl LiteralLayouts {
     }
 
     /// The representation of the `Bytes` value type `ty`.
-    pub(crate) fn bytes_repr(&self, ty: TypeRef) -> Option<&BytesRepr> {
+    fn bytes_repr(&self, ty: TypeRef) -> Option<&BytesRepr> {
         self.bytes.iter().find(|repr| repr.ty == ty)
     }
 
     /// The `Leaf` of the prelude `String`, when string constants need it.
-    pub(crate) fn string_leaf(&self) -> Option<StringLeaf> {
+    fn string_leaf(&self) -> Option<StringLeaf> {
         self.string
     }
 }
 
 /// Builds the target's constant of a `Nat` field type at a location: the
 /// operation and its result.
-pub(crate) type NatConstant<'a> =
-    &'a dyn Fn(&mut IrContext, TypeRef, i64, Location) -> (OpRef, ValueRef);
+type NatConstant<'a> = &'a dyn Fn(&mut IrContext, TypeRef, i64, Location) -> (OpRef, ValueRef);
 
 /// The operations that build a `repr` value viewing all of `bytes`, in
 /// order. The last one produces the value.
@@ -111,9 +118,9 @@ fn replace_with(rewriter: &mut PatternRewriter<'_>, mut ops: Vec<OpRef>) {
 
 /// Expands `adt.bytes_const` to its representation over an
 /// `adt.array_const`.
-pub(crate) struct ExpandBytesConst<'a> {
-    pub(crate) layouts: &'a LiteralLayouts,
-    pub(crate) nat: NatConstant<'a>,
+struct ExpandBytesConst<'a> {
+    layouts: &'a LiteralLayouts,
+    nat: NatConstant<'a>,
 }
 
 impl OpRewritePattern for ExpandBytesConst<'_> {
@@ -145,12 +152,10 @@ impl OpRewritePattern for ExpandBytesConst<'_> {
 }
 
 /// Expands `adt.string_const` to `String::Leaf` of a `Bytes` representation
-/// over an `adt.array_const`. The value has the `String` layout's type,
-/// cast back to the constant's result type when `cast_to_result` is set.
-pub(crate) struct ExpandStringConst<'a> {
-    pub(crate) layouts: &'a LiteralLayouts,
-    pub(crate) nat: NatConstant<'a>,
-    pub(crate) cast_to_result: bool,
+/// over an `adt.array_const`.
+struct ExpandStringConst<'a> {
+    layouts: &'a LiteralLayouts,
+    nat: NatConstant<'a>,
 }
 
 impl OpRewritePattern for ExpandStringConst<'_> {
@@ -169,7 +174,6 @@ impl OpRewritePattern for ExpandStringConst<'_> {
             "the `String` leaf holds no declared `Bytes` representation",
         )?;
         let text = string_const.value(ctx).as_bytes().to_vec();
-        let result_ty = ctx.op_result_types(op)[0];
         let loc = ctx.op(op).location;
         let mut ops = rewriter.require(
             build_bytes(ctx, &repr, &text, loc, self.nat),
@@ -181,17 +185,205 @@ impl OpRewritePattern for ExpandStringConst<'_> {
             .results(leaf.string)
             .build(ctx, loc);
         ops.push(string.op_ref());
-        if self.cast_to_result && result_ty != leaf.string {
-            let cast = core::UnrealizedConversionCast::operands(string.result(ctx))
-                .results(result_ty)
-                .build(ctx, loc);
-            ops.push(cast.op_ref());
-        }
         replace_with(rewriter, ops);
         Some(())
     }
 
     fn name(&self) -> &'static str {
         "ExpandStringConst"
+    }
+}
+
+/// A string constant this module cannot expand.
+#[derive(Debug, Display, Error, PartialEq, Eq)]
+pub enum LiteralError {
+    #[display("adt.string_const requires the canonical prelude String type")]
+    MissingCanonicalStringType,
+    #[display("adt.string_const must produce a value of the canonical String type, found {actual}")]
+    InvalidStringResultType {
+        #[error(not(source))]
+        actual: String,
+    },
+}
+
+/// Expands every `adt.bytes_const` and `adt.string_const` of a module into
+/// `adt` values over an `adt.array_const`.
+pub struct ExpandLiterals;
+
+impl Pass for ExpandLiterals {
+    type Target = core::Module;
+
+    fn name(&self) -> &'static str {
+        "expand-literals"
+    }
+
+    fn run(
+        &mut self,
+        ctx: &mut IrContext,
+        target: core::Module,
+        _analyses: &mut AnalysisCache,
+    ) -> PassRunResult {
+        let module: Module = target.into();
+        let mut strings = Vec::new();
+        let _ = walk_op::<()>(ctx, module.op(), &mut |op| {
+            if adt::StringConst::matches(ctx, op) {
+                strings.push(ctx.op_result_types(op)[0]);
+            }
+            ControlFlow::Continue(WalkAction::Advance)
+        });
+        let layouts = LiteralLayouts::collect(ctx, module, !strings.is_empty());
+        if !strings.is_empty() {
+            let leaf = layouts
+                .string_leaf()
+                .ok_or(LiteralError::MissingCanonicalStringType)?;
+            if let Some(&wrong) = strings
+                .iter()
+                .find(|&&ty| adt::layout_of(ctx, ty) != Some(leaf.string))
+            {
+                return Err(LiteralError::InvalidStringResultType {
+                    actual: ctx.get_type(wrong).name.to_text(ctx).into_owned(),
+                }
+                .into());
+            }
+        }
+
+        let nat = |ctx: &mut IrContext, ty: TypeRef, value: i64, location| {
+            let constant = arith::Constant::operands()
+                .value(Attribute::Int(i128::from(value)))
+                .results(ty)
+                .build(ctx, location);
+            (constant.op_ref(), constant.result(ctx))
+        };
+        PatternApplicator::new(TypeConverter::new())
+            .add_pattern(ExpandBytesConst {
+                layouts: &layouts,
+                nat: &nat,
+            })
+            .add_pattern(ExpandStringConst {
+                layouts: &layouts,
+                nat: &nat,
+            })
+            .with_target(
+                ConversionTarget::new()
+                    .illegal_op("adt.bytes_const")
+                    .illegal_op("adt.string_const"),
+            )
+            .apply_partial_conversion(ctx, module, "expand-literals")?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trunk_ir::parser::parse_test_module;
+
+    const STRINGS: &str = r#"core.module @test {
+  !Bytes = adt.struct<"std::Bytes", (core.i32, adt.array<core.i8>, core.i32)>
+  !PreludeString = adt.enum<"String", [(core.i32), (!Bytes)]>
+  !UserString = adt.enum<"user::String", [(!Bytes), (core.i32)]>
+  adt.struct_decl "std::Bytes" !Bytes ["len", "data", "start"]
+  adt.enum_decl "String" !PreludeString ["Branch", "Leaf"]
+  adt.enum_decl "user::String" !UserString ["Leaf", "Branch"]
+  func.func @main() -> !PreludeString {
+    %string = adt.string_const "hello" : !PreludeString
+    func.return %string
+  }
+}"#;
+
+    fn type_alias(ctx: &IrContext, name: &str) -> TypeRef {
+        ctx.type_aliases()
+            .iter()
+            .find_map(|(alias, ty)| (*alias == name).then_some(*ty))
+            .unwrap_or_else(|| panic!("missing type alias !{name}"))
+    }
+
+    fn attach_string(ctx: &mut IrContext, module: Module, name: &str) {
+        let string = type_alias(ctx, name);
+        tribute_ir::metadata::WellKnownTypes {
+            string: Some(string),
+        }
+        .attach(ctx, module.op());
+    }
+
+    fn expand(ctx: &mut IrContext, module: Module) -> PassRunResult {
+        let core = core::Module::from_op(ctx, module.op()).expect("core.module");
+        ExpandLiterals.run(ctx, core, &mut AnalysisCache::new())
+    }
+
+    #[test]
+    fn a_string_is_the_declared_leaf_of_bytes_over_an_array_constant() {
+        let mut ctx = IrContext::new();
+        let module = parse_test_module(&mut ctx, STRINGS);
+        attach_string(&mut ctx, module, "PreludeString");
+
+        expand(&mut ctx, module).expect("the string constant expands");
+
+        let output = module.op().display(&ctx).to_string();
+        assert!(!output.contains("adt.string_const"), "{output}");
+        assert!(
+            output.contains(r#"adt.array_const dense<"0x68656C6C6F">"#),
+            "{output}"
+        );
+        // The declarations, not fixed positions, place the fields and
+        // locate `Leaf`: `len`, `data`, `start`.
+        assert!(output.contains("adt.struct_new(%2, %0, %1)"), "{output}");
+        assert!(output.contains("adt.variant_new 1("), "{output}");
+    }
+
+    #[test]
+    fn a_user_lookalike_is_not_the_string() {
+        let mut ctx = IrContext::new();
+        let module = parse_test_module(&mut ctx, STRINGS);
+        attach_string(&mut ctx, module, "UserString");
+
+        let error = expand(&mut ctx, module).expect_err("the result is not the String");
+
+        assert!(
+            error
+                .to_string()
+                .contains("adt.string_const must produce a value of the canonical String type"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_string_needs_the_prelude_string() {
+        let mut ctx = IrContext::new();
+        let module = parse_test_module(&mut ctx, STRINGS);
+
+        let error = expand(&mut ctx, module).expect_err("there is no String");
+
+        assert!(
+            error
+                .to_string()
+                .contains("adt.string_const requires the canonical prelude String type"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn bytes_need_no_string() {
+        let mut ctx = IrContext::new();
+        let module = parse_test_module(
+            &mut ctx,
+            r#"core.module @test {
+  !Repr = adt.struct<"std::Bytes::Repr", (core.i32, adt.array<core.i8>, core.i32)>
+  adt.struct_decl "std::Bytes::Repr" !Repr ["len", "data", "start"]
+  func.func @main() -> !Repr {
+    %bytes = adt.bytes_const b"hi" : !Repr
+    func.return %bytes
+  }
+}"#,
+        );
+
+        expand(&mut ctx, module).expect("the bytes constant expands");
+
+        let output = module.op().display(&ctx).to_string();
+        assert!(!output.contains("adt.bytes_const"), "{output}");
+        assert!(
+            output.contains(r#"adt.array_const dense<"0x6869">"#),
+            "{output}"
+        );
     }
 }

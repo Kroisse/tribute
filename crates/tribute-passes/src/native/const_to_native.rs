@@ -1,24 +1,20 @@
-//! Lower `adt.string_const` and `adt.bytes_const` to native (clif) operations.
+//! Lower `adt.array_const` to native (clif) operations.
 //!
-//! This pass uses a two-phase approach:
-//! 1. **Analysis**: Collect the distinct string/bytes payloads of the input IR
+//! The representation/ABI boundary has already expanded byte and string
+//! constants into `adt` values over `adt.array_const`
+//! ([`crate::string_literal`]). This pass uses a two-phase approach:
+//! 1. **Analysis**: Collect the distinct array constant payloads of the input
+//!    IR
 //! 2. **Lowering**: Declare one static byte array object per payload, a
 //!    writable `clif.data` holding an RC header and the array
-//!    (`design/rc.md` § "정적 객체"), and replace const operations with clif
+//!    (`design/rc.md` § "정적 객체"), and replace each constant with clif
 //!    operations that:
 //!    - Take the object's address via `clif.symbol_addr`
 //!    - Retain it, which makes the unit the constant's owned value holds
-//!    - Wrap the array in the `Bytes` representation, and that in
-//!      `String::Leaf` for string constants
 //!
 //! A static object is never allocated, copied, or freed: its refcount starts
 //! at `2^31`, so balanced retains and releases never bring it to zero. The
 //! Cranelift backend emits the declared `clif.data` objects from the IR.
-//!
-//! ## Pipeline Position
-//!
-//! Runs before `adt_rc_header` (Phase 1.95) so that `adt.variant_new` operations
-//! produced here are handled by the existing variant lowering.
 
 use hashbrown::hash_map::EntryRef;
 
@@ -36,9 +32,8 @@ use trunk_ir::rewrite::{
     ConversionError, ConversionTarget, Module, OpRewritePattern, PatternApplicator,
     PatternRewriter, TypeConverter,
 };
-use trunk_ir::types::{Attribute, TypeDataBuilder};
+use trunk_ir::types::TypeDataBuilder;
 
-use crate::string_literal::{ExpandBytesConst, ExpandStringConst, LiteralLayouts};
 use tribute_ir::dialect::tribute_rt::{RC_HEADER_SIZE, REFCOUNT_OFFSET};
 use trunk_ir::SymbolPath;
 
@@ -65,10 +60,8 @@ fn static_byte_array_image(content: &[u8]) -> Vec<u8> {
 
 /// Result of const analysis.
 pub struct NativeConstAnalysis {
-    /// Distinct string/bytes payloads, in first-occurrence order.
+    /// Distinct array constant payloads, in first-occurrence order.
     contents: Vec<Vec<u8>>,
-    /// The layouts the byte and string constants build.
-    layouts: LiteralLayouts,
 }
 
 impl NativeConstAnalysis {
@@ -81,7 +74,6 @@ impl NativeConstAnalysis {
 struct ConstCollector {
     contents: Vec<Vec<u8>>,
     seen: HashSet<Vec<u8>>,
-    has_string_consts: bool,
 }
 
 impl ConstCollector {
@@ -89,7 +81,6 @@ impl ConstCollector {
         Self {
             contents: Vec::new(),
             seen: HashSet::default(),
-            has_string_consts: false,
         }
     }
 
@@ -101,19 +92,8 @@ impl ConstCollector {
     }
 
     fn visit_op(&mut self, ctx: &IrContext, op: OpRef) {
-        let data = ctx.op(op);
-
-        if data.name.dialect(ctx) == adt::DIALECT_NAME {
-            if adt::StringConst::matches(ctx, op) {
-                if let Some(s) = ctx.op_attrs(op).get_str("value") {
-                    self.intern(s.as_bytes());
-                    self.has_string_consts = true;
-                }
-            } else if (adt::BytesConst::matches(ctx, op) || adt::ArrayConst::matches(ctx, op))
-                && let Some(Attribute::Bytes(b)) = ctx.op_attrs(op).get("value")
-            {
-                self.intern(b);
-            }
+        if let Ok(constant) = adt::ArrayConst::from_op(ctx, op) {
+            self.intern(constant.value(ctx));
         }
     }
 }
@@ -134,7 +114,7 @@ fn walk_ops_in_region(
     }
 }
 
-/// Analyze a module to collect all string/bytes constants.
+/// Analyze a module to collect all array constants.
 fn analyze_consts(ctx: &IrContext, module: Module) -> NativeConstAnalysis {
     let mut collector = ConstCollector::new();
 
@@ -144,16 +124,12 @@ fn analyze_consts(ctx: &IrContext, module: Module) -> NativeConstAnalysis {
         });
     }
 
-    let layouts = LiteralLayouts::collect(ctx, module, collector.has_string_consts);
-
     NativeConstAnalysis {
         contents: collector.contents,
-        layouts,
     }
 }
 
-/// Lower `adt.string_const`, `adt.bytes_const`, and `adt.array_const`
-/// operations to native clif ops.
+/// Lower `adt.array_const` operations to native clif ops.
 ///
 /// `adt.array_const dense<"0x68656C6C6F">` becomes:
 /// ```text
@@ -164,10 +140,6 @@ fn analyze_consts(ctx: &IrContext, module: Module) -> NativeConstAnalysis {
 /// %payload = clif.iadd %object, %header
 /// %result = tribute_rt.from_raw %payload : adt.array<core.i8>
 /// ```
-///
-/// `adt.bytes_const` and `adt.string_const` first expand to the `Bytes`
-/// representation and `String::Leaf` over an `adt.array_const` of the same
-/// bytes, which is then lowered as above.
 fn lower(
     ctx: &mut IrContext,
     module: Module,
@@ -183,32 +155,13 @@ fn lower(
 
     let content_to_symbol = declare_static_byte_arrays(ctx, module, &analysis.contents);
 
-    let nat = |ctx: &mut IrContext, ty: TypeRef, value: i64, loc| {
-        let constant = trunk_ir::dialect::arith::Constant::operands()
-            .value(Attribute::Int(i128::from(value)))
-            .results(ty)
-            .build(ctx, loc);
-        (constant.op_ref(), constant.result(ctx))
-    };
-    let target = ConversionTarget::new()
-        .illegal_op("adt.array_const")
-        .illegal_op("adt.bytes_const")
-        .illegal_op("adt.string_const");
+    let target = ConversionTarget::new().illegal_op("adt.array_const");
     PatternApplicator::new(TypeConverter::new())
         .add_pattern(ArrayConstNativePattern {
             content_to_symbol,
             ptr_ty,
             i64_ty,
             i32_ty,
-        })
-        .add_pattern(ExpandBytesConst {
-            layouts: &analysis.layouts,
-            nat: &nat,
-        })
-        .add_pattern(ExpandStringConst {
-            layouts: &analysis.layouts,
-            nat: &nat,
-            cast_to_result: true,
         })
         .with_target(target)
         .apply_partial_conversion(ctx, module, "const-to-native")?;
@@ -389,100 +342,6 @@ impl trunk_ir::pass::Pass for ConstToNative {
 mod tests {
     use super::*;
     use trunk_ir::parser::parse_test_module;
-
-    fn type_alias(ctx: &IrContext, name: &str) -> TypeRef {
-        ctx.type_aliases()
-            .iter()
-            .find_map(|(alias, ty)| (*alias == name).then_some(*ty))
-            .unwrap_or_else(|| panic!("missing type alias !{name}"))
-    }
-
-    fn string_module(ctx: &mut IrContext) -> Module {
-        parse_test_module(
-            ctx,
-            r#"core.module @test {
-  !Bytes = adt.struct<"std::Bytes", (core.i32, adt.array<core.i8>, core.i32)>
-  !PreludeString = adt.enum<"String", [(!Bytes), (tribute_rt.anyref, tribute_rt.anyref, core.i32)]>
-  !UserString = adt.enum<"user::String", [(!Bytes), (tribute_rt.anyref, tribute_rt.anyref, core.i32)]>
-  adt.struct_decl "std::Bytes" !Bytes ["len", "data", "start"]
-  adt.enum_decl "String" !PreludeString ["Leaf", "Branch"]
-  adt.enum_decl "user::String" !UserString ["Leaf", "Branch"]
-  func.func @main() -> core.nil {
-    %string = adt.string_const "hello" : tribute_rt.anyref
-    func.return
-  }
-}"#,
-        )
-    }
-
-    #[test]
-    fn analysis_uses_exact_string_metadata_not_user_lookalike() {
-        let mut ctx = IrContext::new();
-        let module = string_module(&mut ctx);
-        let prelude_string = type_alias(&ctx, "PreludeString");
-        tribute_ir::metadata::WellKnownTypes {
-            string: Some(prelude_string),
-        }
-        .attach(&mut ctx, module.op());
-
-        let analysis = analyze_consts(&ctx, module);
-
-        let leaf = analysis
-            .layouts
-            .string_leaf()
-            .expect("the prelude String's leaf");
-        assert_eq!(
-            (leaf.string, leaf.leaf, leaf.bytes),
-            (prelude_string, 0, type_alias(&ctx, "Bytes"))
-        );
-        // Fields are found by their declared names, not their positions.
-        let repr = analysis
-            .layouts
-            .bytes_repr(leaf.bytes)
-            .expect("the representation of Bytes");
-        assert_eq!((repr.data, repr.start, repr.len), (1, 2, 0));
-    }
-
-    #[test]
-    fn string_constant_builds_a_leaf_of_bytes_over_a_byte_array() {
-        let mut ctx = IrContext::new();
-        let module = string_module(&mut ctx);
-        let prelude_string = type_alias(&ctx, "PreludeString");
-        tribute_ir::metadata::WellKnownTypes {
-            string: Some(prelude_string),
-        }
-        .attach(&mut ctx, module.op());
-        let analysis = analyze_consts(&ctx, module);
-
-        lower(&mut ctx, module, &analysis).expect("string constants should lower");
-
-        let output = module.op().display(&ctx).to_string();
-        assert!(!output.contains("adt.string_const"), "{output}");
-        assert!(!output.contains("adt.bytes_const"), "{output}");
-        assert!(
-            output.contains("clif.symbol_addr @__tribute_static_bytes_0"),
-            "{output}"
-        );
-        assert!(output.contains("adt.struct_new"), "{output}");
-        assert!(output.contains("adt.variant_new 0"), "{output}");
-    }
-
-    #[test]
-    fn lowering_rejects_missing_string_metadata() {
-        let mut ctx = IrContext::new();
-        let module = string_module(&mut ctx);
-        let analysis = analyze_consts(&ctx, module);
-
-        let error = lower(&mut ctx, module, &analysis).expect_err("metadata is required");
-
-        assert_eq!(error.boundary(), "const-to-native");
-        assert!(
-            error
-                .operations()
-                .iter()
-                .any(|illegal| { illegal.name == "adt.string_const" })
-        );
-    }
 
     fn data_objects(ctx: &IrContext, module: Module) -> Vec<(String, Vec<u8>, u32, bool)> {
         module

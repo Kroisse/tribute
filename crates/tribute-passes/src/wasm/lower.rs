@@ -369,7 +369,6 @@ impl Pass for ConstToWasm {
         _analyses: &mut AnalysisCache,
     ) -> PassRunResult {
         let const_analysis = super::const_to_wasm::analyze_consts(ctx, target.into());
-        super::const_to_wasm::validate_for_wasm(ctx, target.into(), &const_analysis)?;
         super::const_to_wasm::lower(ctx, target.into(), &const_analysis);
         Ok(())
     }
@@ -1142,43 +1141,6 @@ mod tests {
             "core.unrealized_conversion_cast"
         );
         assert_eq!(error.operations()[0].legality, LegalityCheck::Illegal);
-    }
-
-    #[test]
-    fn lower_to_wasm_rejects_a_string_constant_of_another_type() {
-        let mut ctx = IrContext::new();
-        let module = parse_test_module(
-            &mut ctx,
-            r#"core.module @test {
-  !Bytes = adt.struct<"std::Bytes", (adt.array<core.i8>, core.i32, core.i32)>
-  !String = adt.enum<"String", [(!Bytes), (tribute_rt.anyref, tribute_rt.anyref, core.i32)]>
-  adt.struct_decl "std::Bytes" !Bytes ["data", "start", "len"]
-  adt.enum_decl "String" !String ["Leaf", "Branch"]
-  func.func @main() -> core.nil {
-    %string = adt.string_const "wrong" : core.i32
-    func.return
-  }
-}"#,
-        );
-        let string_ty = ctx
-            .type_aliases()
-            .iter()
-            .find_map(|(name, ty)| (*name == "String").then_some(*ty))
-            .expect("String alias");
-        tribute_ir::metadata::WellKnownTypes {
-            string: Some(string_ty),
-        }
-        .attach(&mut ctx, module.op());
-
-        let error = lower_to_wasm(&mut ctx, module, &mut Default::default())
-            .expect_err("non-reference string constant result must be rejected");
-
-        assert!(
-            error
-                .to_string()
-                .contains("adt.string_const must produce a value of the canonical String type"),
-            "{error}"
-        );
     }
 
     #[test]

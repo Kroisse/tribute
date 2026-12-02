@@ -68,8 +68,6 @@ fn adt_to_clif_target() -> ConversionTarget {
         .illegal_op("tribute_rtti.variant_position")
         .legal_op("adt.struct_new")
         .legal_op("adt.variant_new")
-        .legal_op("adt.string_const")
-        .legal_op("adt.bytes_const")
         .legal_op("adt.array_const")
 }
 
