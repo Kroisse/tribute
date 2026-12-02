@@ -51,7 +51,7 @@ pub fn wasm_emission_ready_target() -> ConversionTarget {
 /// an import, or linear memory, declares it in the IR.
 pub fn add_lowering_passes(pm: &mut PassManager) {
     pm.add_pass(CheckLowerableStructuredControl);
-    pm.add_pass(AdtReferencesToWasm)
+    pm.add_pass(HeapReferencesToWasm)
         .add_pass(ConvertBuiltinLayouts)
         .add_pass(IoToWasm)
         // Pattern-based lowering (trunk-ir-wasm-backend).
@@ -159,18 +159,18 @@ pub(crate) fn lower_to_wasm(
     pm.run(ctx, root, analyses)
 }
 
-/// Lowers `adt.ref_null`, `adt.ref_is_null`, and `adt.ref_cast` to their
-/// Wasm operations. It runs before `convert-builtin-layouts`, whose type
-/// substitution replaces the managed reference types these operations
-/// require with Wasm types they do not accept, and then rewrites the Wasm
-/// operations' types as it does every other type.
-struct AdtReferencesToWasm;
+/// Lowers the `heap` reference operations and boundary conversions to Wasm
+/// operations and casts. It runs before `convert-builtin-layouts`, whose
+/// type substitution replaces the box types these operations require with
+/// Wasm types they do not accept, and then rewrites the Wasm operations'
+/// types as it does every other type.
+struct HeapReferencesToWasm;
 
-impl Pass for AdtReferencesToWasm {
+impl Pass for HeapReferencesToWasm {
     type Target = core::Module;
 
     fn name(&self) -> &'static str {
-        "adt-references-to-wasm"
+        "heap-references-to-wasm"
     }
 
     fn run(

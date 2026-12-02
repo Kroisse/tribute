@@ -620,8 +620,8 @@ fn nested_field_borrow_keeps_the_outer_owner_alive_through_the_last_use() {
     %inner = adt.struct_new(%child) : (!ChildRef) -> !InnerRef
     %owner = adt.struct_new(%inner) : (!InnerRef) -> !Box
     %loaded = adt.struct_get %owner {field = 0, type = !Box} : !InnerRef
-    %erased = adt.ref_cast %loaded : !InnerRef to tribute_rt.anyref
-    %restored = adt.ref_cast %erased : tribute_rt.anyref to !InnerRef
+    %erased = core.unrealized_conversion_cast %loaded : !InnerRef to tribute_rt.anyref
+    %restored = core.unrealized_conversion_cast %erased : tribute_rt.anyref to !InnerRef
     %nested = adt.struct_get %restored {field = 0, type = !Inner} : !ChildRef
     %value = func.call @observe(%nested) : (!ChildRef) -> core.i32
     func.return
@@ -873,8 +873,8 @@ fn duplicate_owning_destinations_and_null_are_explicit() {
     %node = adt.struct_new(%value, %value) : (!NodeRef, !NodeRef) -> !NodeRef
     func.return %node
   }
-  func.func @null() -> !NodeRef {
-    %null = adt.ref_null : !NodeRef
+  func.func @null() -> heap.box<nullable !NodeRef> {
+    %null = heap.null : heap.box<nullable !NodeRef>
     func.return %null
   }
   func.func @replace(%cell: heap.cell<!NodeRef>, %value: !NodeRef) -> core.nil {
@@ -1859,8 +1859,8 @@ fn compatible_cast_and_enum_projection_preserve_borrowed_ownership() {
   !Choice = adt.enum<"Choice",[(!ChildRef)]>
   !ChoiceRef = adt.enum<"Choice">
   func.func @load(%choice: !ChoiceRef) -> !ChildRef {
-    %erased = adt.ref_cast %choice : !ChoiceRef to tribute_rt.anyref
-    %restored = adt.ref_cast %erased : tribute_rt.anyref to !ChoiceRef
+    %erased = core.unrealized_conversion_cast %choice : !ChoiceRef to tribute_rt.anyref
+    %restored = core.unrealized_conversion_cast %erased : tribute_rt.anyref to !ChoiceRef
     %child = adt.variant_get %restored {type = !Choice, tag = 0, field = 0} : !ChildRef
     func.return %child
   }
@@ -2480,11 +2480,17 @@ fn value_dying_on_a_back_edge_to_the_entry_block_is_rejected() {
   func.func @sink(%value: !BoxRef {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
     func.unreachable
   }
+  func.func @child() -> !ChildRef {
+    func.unreachable
+  }
+  func.func @again() -> core.i1 {
+    func.unreachable
+  }
   func.func @restart() -> core.nil {
     ^entry:
-      %child = adt.ref_null : !ChildRef
+      %child = func.call @child() : () -> !ChildRef
       %value = adt.struct_new(%child) : (!ChildRef) -> !BoxRef
-      %again = adt.ref_is_null %child : !ChildRef
+      %again = func.call @again() : () -> core.i1
       cf.cond_br %again [^back, ^use]
     ^back:
       cf.cond_br %again [^entry, ^use]
@@ -2947,18 +2953,8 @@ fn stale_identity_unsupported_regions_and_malformed_calls_fail_unchanged() {
   !R = adt.struct<"R">
   !Layout = adt.struct<"R",(core.i32)>
   func.func @f(%raw: core.ptr) -> !R {
-    %value = adt.ref_cast %raw : core.ptr to !R
+    %value = core.unrealized_conversion_cast %raw : core.ptr to !R
     func.return %value
-  }
-}"#,
-        r#"core.module @test {
-  !A = adt.struct<"A">
-  !ALayout = adt.struct<"A",(core.i32)>
-  !B = adt.struct<"B">
-  !BLayout = adt.struct<"B",(core.i32)>
-  func.func @f(%value: !A) -> !B {
-    %wrong = adt.ref_cast %value : !A to !B
-    func.return %wrong
   }
 }"#,
         r#"core.module @test {

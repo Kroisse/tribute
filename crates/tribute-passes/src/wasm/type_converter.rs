@@ -307,6 +307,12 @@ impl BuiltinTypes {
             let contents = cell.contents(ctx);
             return Some(super::heap_cells::cell_layout(ctx, contents));
         }
+        // A box is the GC reference to its layout's struct or array, which
+        // the layout's own type becomes; null is a value of every GC
+        // reference type.
+        if let Some(boxed) = tribute_ir::dialect::heap::Box::from_type_ref(ctx, ty) {
+            return Some(boxed.layout(ctx));
+        }
         let name = ctx.get_type(ty).name;
         if [Int::NAME, Nat::NAME, Bool::NAME, ConventionTableRef::NAME].contains(&name) {
             Some(self.i32_ty)
@@ -322,8 +328,9 @@ impl BuiltinTypes {
     }
 }
 
-/// Replace the shared closure storage, the `tribute_rt` primitives, and
-/// `heap.cell` with their Wasm types everywhere they occur, including inside
+/// Replace the shared closure storage, the `tribute_rt` primitives,
+/// `heap.cell`, and `heap.box` with their Wasm types everywhere they occur,
+/// including inside
 /// ADT layouts, aliases, signatures, and attributes, before target
 /// instructions.
 pub(crate) fn convert_builtin_layouts(ctx: &mut IrContext, module: trunk_ir::rewrite::Module) {

@@ -5,11 +5,11 @@ use crate::dialect::tribute_control::{
     display_layout_binders, parse_layout_binders,
 };
 use crate::dialect::tribute_rtti::{
-    DescriptorFieldsError, DescriptorLayoutType, ManagedRef, ManagedRefType, OperandOwnership,
+    DescriptorFieldsError, DescriptorLayoutType, ManagedRefType, OperandOwnership,
 };
 use syntax::{ElementSubscript, FieldSubscript};
 use trunk_ir::asm_format::TypeAliasHint;
-use trunk_ir::dialect::core::{I1, I8, Index};
+use trunk_ir::dialect::core::{I8, Index};
 use trunk_ir::op_flag::Pure;
 
 #[trunk_ir::dialect]
@@ -417,48 +417,6 @@ mod adt {
     #[asm_format(r#ref attr_dict_bare ":" type(result))]
     fn array_len(r#ref: Value<impl Array>) -> Value<Index> {}
 
-    /// The null inhabitant of exactly its result type, a managed reference
-    /// type such as a nominal value type (a layout key or a row instance).
-    /// Retaining or releasing it is a no-op.
-    ///
-    /// ```text
-    /// %n = adt.ref_null : !"pkg::Node"
-    /// ```
-    #[flags(Pure)]
-    #[asm_format(attr_dict_bare ":" type(result))]
-    fn ref_null() -> Value<impl ManagedRef> {}
-
-    /// Whether the managed reference `ref` is the null inhabitant of its
-    /// type. The text writes the operand's type, as `adt.ref_cast` does; the
-    /// result is a `core.i1`.
-    ///
-    /// ```text
-    /// %empty = adt.ref_is_null %list : tribute_rt.anyref
-    /// ```
-    ///
-    /// **Ownership:** borrows `ref`.
-    #[implements(OperandOwnership)]
-    #[flags(Pure)]
-    #[asm_format(r#ref attr_dict_bare ":" type(r#ref))]
-    fn ref_is_null(r#ref: Value<impl ManagedRef>) -> Value<I1> {}
-
-    /// `ref` as its result type, a managed reference type such as a nominal
-    /// value type (a layout key or a row instance). It is allowed only
-    /// between managed references whose nominal identity has been
-    /// established to be the same. The text writes both types, as
-    /// `core.unrealized_conversion_cast` does.
-    ///
-    /// ```text
-    /// %c = adt.ref_cast %v : tribute_rt.anyref to !"pkg::Node"
-    /// ```
-    ///
-    /// **Ownership:** the result is `ref` itself and shares its unit
-    /// (`Forward`).
-    #[implements(Fold, OperandOwnership)]
-    #[flags(Pure)]
-    #[asm_format(r#ref attr_dict_bare ":" type(r#ref) "to" type(result))]
-    fn ref_cast(r#ref: Value<impl ManagedRef>) -> Value<impl ManagedRef> {}
-
     /// A string constant: a value of the canonical String type holding
     /// `value`, written as `arith.constant` writes its value.
     ///
@@ -659,7 +617,6 @@ use trunk_ir::refs::{TypeRef, ValueDef};
 use trunk_ir::rewrite::{
     Module, OpRewritePattern, PatternApplicator, PatternRewriter, TypeConverter,
 };
-use trunk_ir::transforms::canonicalize::{Fold, FoldResult};
 use trunk_ir::walk::{WalkAction, walk_op};
 
 /// `adt.struct_get(adt.struct_new(.., %f, ..))` → `%f`, over the whole module.
@@ -750,17 +707,6 @@ impl OpRewritePattern for ForwardStructGet {
 
     fn name(&self) -> &'static str {
         "ForwardStructGet"
-    }
-}
-
-/// `adt.ref_cast %x : T to T` → `%x`.
-///
-/// The cast is the identity when its operand already has the result type.
-impl Fold for RefCast {
-    fn fold(&self, ctx: &IrContext) -> Option<FoldResult> {
-        let operand = self.r#ref(ctx);
-        let [result_ty] = ctx.op_result_types(self.op_ref()).as_array()?;
-        (ctx.value_ty(operand) == *result_ty).then_some(FoldResult::Forward(operand))
     }
 }
 
@@ -3302,20 +3248,20 @@ mod canonicalize_tests {
 
     #[test]
     fn struct_get_of_a_struct_mutated_through_an_alias_is_not_folded() {
-        let (ctx, module, changed) = fold(
+        // The cast round trip folds; the read of the mutated struct stays.
+        let (ctx, module, _) = fold(
             r#"core.module @test {
   !pair = adt.struct<"Pair", (core.i32, core.i64)>
   func.func @f(%x: core.i32, %y: core.i64, %z: core.i64) -> core.i64 {
     %p = adt.struct_new(%x, %y) : (core.i32, core.i64) -> !pair
-    %any = adt.ref_cast %p : !pair to tribute_rt.anyref
-    %alias = adt.ref_cast %any : tribute_rt.anyref to !pair
+    %any = core.unrealized_conversion_cast %p : !pair to tribute_rt.anyref
+    %alias = core.unrealized_conversion_cast %any : tribute_rt.anyref to !pair
     adt.struct_set %alias, %z {type = !pair, field = 1}
     %r = adt.struct_get %p {type = !pair, field = 1} : core.i64
     func.return %r
   }
 }"#,
         );
-        assert!(!changed);
         assert_eq!(count(&ctx, module, "adt.struct_get"), 1);
     }
 
@@ -3371,35 +3317,5 @@ mod canonicalize_tests {
         );
         assert!(!changed);
         assert_eq!(count(&ctx, module, "adt.struct_get"), 1);
-    }
-
-    #[test]
-    fn ref_cast_to_the_operand_type_is_forwarded() {
-        let (ctx, module, changed) = fold(
-            r#"core.module @test {
-  !pair = adt.struct<"Pair", (core.i32, core.i64)>
-  func.func @f(%p: !pair) -> !pair {
-    %r = adt.ref_cast %p : !pair to !pair
-    func.return %r
-  }
-}"#,
-        );
-        assert!(changed);
-        assert_eq!(count(&ctx, module, "adt.ref_cast"), 0);
-    }
-
-    #[test]
-    fn ref_cast_to_another_type_is_not_folded() {
-        let (ctx, module, changed) = fold(
-            r#"core.module @test {
-  !pair = adt.struct<"Pair", (core.i32, core.i64)>
-  func.func @f(%p: !pair) -> tribute_rt.anyref {
-    %r = adt.ref_cast %p : !pair to tribute_rt.anyref
-    func.return %r
-  }
-}"#,
-        );
-        assert!(!changed);
-        assert_eq!(count(&ctx, module, "adt.ref_cast"), 1);
     }
 }

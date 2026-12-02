@@ -2699,24 +2699,6 @@ fn a_nominal_value_of_a_layout_without_a_body_fails_closed() {
 }
 
 #[test]
-fn managed_defined_boundaries_null_and_compatible_cast_are_valid() {
-    let (ctx, module) = parse_fixture(
-        r#"core.module @test {
-  !S = adt.struct<"S", ()>
-  !R = adt.struct<"S">
-  tribute_control.func @managed(%value: !R) -> !R {
-    %null = adt.ref_null : !R
-    %cast = adt.ref_cast %null : !R to !R
-    tribute_control.return %cast
-  }
-}"#,
-    );
-
-    let result = validate(&ctx, module, &[], &mut Default::default());
-    assert!(result.is_ok(), "{result}");
-}
-
-#[test]
 fn managed_bodyless_external_read_line_shape_and_raw_pointer_cast_chain_fail_closed() {
     let (ctx, module) = parse_fixture(
         r#"core.module @test {
@@ -2765,28 +2747,6 @@ fn primitive_external_remains_a_conservative_boundary() {
 
     let result = validate(&ctx, module, &[], &mut Default::default());
     assert!(result.is_ok(), "{result}");
-}
-
-#[test]
-fn ref_cast_rejects_distinct_nominal_managed_references() {
-    let (ctx, module) = parse_fixture(
-        r#"core.module @test {
-  !S = adt.struct<"S", ()>
-  !T = adt.struct<"T", ()>
-  !RS = adt.struct<"S">
-  !RT = adt.struct<"T">
-  tribute_control.func @incompatible(%value: !RS) -> !RT {
-    %cast = adt.ref_cast %value : !RS to !RT
-    tribute_control.return %cast
-  }
-}"#,
-    );
-
-    let result = validate(&ctx, module, &[], &mut Default::default());
-    assert!(
-        messages(&result).contains("compatible managed nominal reference types"),
-        "{result}"
-    );
 }
 
 #[test]

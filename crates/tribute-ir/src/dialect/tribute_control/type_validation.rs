@@ -196,9 +196,7 @@ fn raw_pointer_cast_origin(
     let ValueDef::OpResult(producer, _) = ctx.value_def(value) else {
         return false;
     };
-    let transparent_cast = core::UnrealizedConversionCast::from_op(ctx, producer).is_ok()
-        || adt::RefCast::from_op(ctx, producer).is_ok();
-    transparent_cast
+    core::UnrealizedConversionCast::from_op(ctx, producer).is_ok()
         && ctx
             .op_operands(producer)
             .first()
@@ -212,47 +210,6 @@ pub(super) fn validate_managed_reference_boundaries(
     errors: &mut Vec<ValidationError>,
 ) {
     walk_region_ops(ctx, body, &mut |op| {
-        let data = ctx.op(op);
-        if data.name.is(ctx, "adt.ref_null") {
-            let ([], [result]) = (ctx.op_operands(op), ctx.op_result_types(op)) else {
-                push_op_error(ctx, op, errors, "adt.ref_null requires one typed result");
-                return;
-            };
-            if !adt::is_nominal_value(ctx, *result) {
-                push_op_error(
-                    ctx,
-                    op,
-                    errors,
-                    "adt.ref_null result must be a managed nominal value type",
-                );
-            }
-        }
-        if data.name.is(ctx, "adt.ref_cast") {
-            let ([operand], [result]) = (ctx.op_operands(op), ctx.op_result_types(op)) else {
-                push_op_error(
-                    ctx,
-                    op,
-                    errors,
-                    "adt.ref_cast requires one typed operand and result",
-                );
-                return;
-            };
-            let operand_type = ctx.value_ty(*operand);
-            let source = nominal_identity(ctx, operand_type);
-            let target = nominal_identity(ctx, *result);
-            if !adt::is_nominal_value(ctx, operand_type)
-                || !adt::is_nominal_value(ctx, *result)
-                || source.is_none()
-                || source != target
-            {
-                push_op_error(
-                    ctx,
-                    op,
-                    errors,
-                    "adt.ref_cast requires compatible managed nominal reference types",
-                );
-            }
-        }
         for result in ctx.op_results(op) {
             if adt::is_nominal_value(ctx, ctx.value_ty(*result))
                 && raw_pointer_cast_origin(ctx, *result, &mut HashSet::default())

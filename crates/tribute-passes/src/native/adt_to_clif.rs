@@ -3,9 +3,8 @@
 //! This pass converts ADT operations to their Cranelift equivalents:
 //! - `adt.struct_get(ref, field)` -> `clif.load(ref + offset)`
 //! - `adt.struct_set(ref, value, field)` -> `clif.store(value, ref + offset)`
-//! - `adt.ref_null(type)` and `tribute_rt.null` -> `clif.iconst(0)` (null pointer)
-//! - `adt.ref_cast(ref, type)` -> identity (native pointers are untyped)
-//! - `adt.ref_is_null(ref)` -> `clif.icmp(eq, ref, 0)`
+//! - `heap.null` and `tribute_rt.null` -> `clif.iconst(0)` (null pointer)
+//! - `heap.is_null(ref)` -> `clif.icmp(eq, ref, 0)`
 //!
 //! ## Note
 //!
@@ -20,7 +19,7 @@
 
 use std::marker::PhantomData;
 use tribute_ir::dialect::adt::layout::compute_mem_struct_layout;
-use tribute_ir::dialect::{adt, tribute_rt};
+use tribute_ir::dialect::{adt, heap, tribute_rt};
 use trunk_ir::context::IrContext;
 use trunk_ir::dialect::clif;
 use trunk_ir::dialect::core;
@@ -50,10 +49,9 @@ fn lower(
         .with_auto_type_conversion(true)
         .add_pattern(StructGetPattern)
         .add_pattern(StructSetPattern)
-        .add_pattern(RefNullPattern::<adt::RefNull>(PhantomData))
+        .add_pattern(RefNullPattern::<heap::Null>(PhantomData))
         .add_pattern(RefNullPattern::<tribute_rt::Null>(PhantomData))
-        .add_pattern(RefCastPattern)
-        .add_pattern(RefIsNullPattern)
+        .add_pattern(IsNullPattern)
         .add_pattern(adt::EraseNominalDecls)
         .with_target(adt_to_clif_target());
     applicator.apply_partial_conversion(ctx, module, "adt-to-clif")?;
@@ -64,6 +62,7 @@ fn adt_to_clif_target() -> ConversionTarget {
     ConversionTarget::new()
         .legal_dialect(clif::DIALECT_NAME)
         .illegal_dialect(adt::DIALECT_NAME)
+        .illegal_dialect(heap::DIALECT_NAME)
         .illegal_op("tribute_rtti.descriptor")
         .illegal_op("tribute_rtti.variant_position")
         .legal_op("adt.struct_new")
@@ -171,7 +170,7 @@ impl OpRewritePattern for StructSetPattern {
     }
 }
 
-/// Lowers a null reference, `adt.ref_null` or `tribute_rt.null`, to the null
+/// Lowers a null reference, `heap.null` or `tribute_rt.null`, to the null
 /// pointer.
 struct RefNullPattern<Op>(PhantomData<Op>);
 
@@ -196,40 +195,23 @@ impl<Op: DialectOp> OpRewritePattern for RefNullPattern<Op> {
     }
 }
 
-struct RefCastPattern;
+struct IsNullPattern;
 
-impl OpRewritePattern for RefCastPattern {
-    type Op = adt::RefCast;
-
-    fn match_and_rewrite(
-        &self,
-        ctx: &mut IrContext,
-        ref_cast: Self::Op,
-        rewriter: &mut PatternRewriter<'_>,
-    ) -> Option<()> {
-        let ref_val = ref_cast.r#ref(ctx);
-        rewriter.erase_op(vec![ref_val]);
-        Some(())
-    }
-}
-
-struct RefIsNullPattern;
-
-impl OpRewritePattern for RefIsNullPattern {
-    type Op = adt::RefIsNull;
+impl OpRewritePattern for IsNullPattern {
+    type Op = heap::IsNull;
 
     fn match_and_rewrite(
         &self,
         ctx: &mut IrContext,
-        ref_is_null: Self::Op,
+        is_null: Self::Op,
         rewriter: &mut PatternRewriter<'_>,
     ) -> Option<()> {
-        let op = ref_is_null.op_ref();
+        let op = is_null.op_ref();
         let loc = ctx.op(op).location;
         let ptr_ty = core::Ptr::params().intern(ctx).as_type_ref();
         let result_ty = flag_result_type(ctx, op, rewriter)?;
         let i8_ty = intern_i8_type(ctx);
-        let ref_val = ref_is_null.r#ref(ctx);
+        let ref_val = is_null.r#ref(ctx);
 
         let null_op = clif::Iconst::operands()
             .value(0)
@@ -306,7 +288,10 @@ mod tests {
         type_converter.add_conversion(move |ctx, ty| {
             if core::I1::matches(ctx, ty) {
                 Some(flag)
-            } else if tribute_ir::dialect::tribute_rt::Anyref::matches(ctx, ty) {
+            } else if tribute_ir::dialect::tribute_rt::Anyref::matches(ctx, ty)
+                || tribute_ir::dialect::heap::Box::matches(ctx, ty)
+                || tribute_ir::dialect::adt::is_nominal(ctx, ty)
+            {
                 Some(ptr)
             } else {
                 None
@@ -368,12 +353,12 @@ mod tests {
     }
 
     #[test]
-    fn test_ref_null_to_clif() {
+    fn test_heap_null_to_clif() {
         let result = run_pass(
             r#"core.module @test {
   !S = adt.struct<"S", (core.i32)>
-  func.func @test_fn() -> !S {
-    %0 = adt.ref_null : !S
+  func.func @test_fn() -> heap.box<nullable !S> {
+    %0 = heap.null : heap.box<nullable !S>
     func.return %0
   }
 }"#,
@@ -395,26 +380,13 @@ mod tests {
     }
 
     #[test]
-    fn test_ref_cast_to_clif() {
-        let result = run_pass(
-            r#"core.module @test {
-  !S = adt.struct<"S", (core.i32)>
-  func.func @test_fn(%0: tribute_rt.anyref) -> !S {
-    %1 = adt.ref_cast %0 : tribute_rt.anyref to !S
-    func.return %1
-  }
-}"#,
-        );
-        insta::assert_snapshot!(result);
-    }
-
-    #[test]
-    fn test_ref_is_null_to_clif() {
+    fn test_heap_is_null_to_clif() {
         let result = run_pass_with_flag(
             r#"core.module @test {
+  !S = adt.struct<"S", (core.i32)>
   func.func @test_fn() -> core.i1 {
-    %0 = tribute_rt.null : tribute_rt.anyref
-    %1 = adt.ref_is_null %0 : tribute_rt.anyref
+    %0 = heap.null : heap.box<nullable !S>
+    %1 = heap.is_null %0 : heap.box<nullable !S>
     func.return %1
   }
 }"#,
@@ -424,12 +396,13 @@ mod tests {
     }
 
     #[test]
-    fn test_ref_is_null_i8_needs_no_extension() {
+    fn test_heap_is_null_i8_needs_no_extension() {
         let result = run_pass_with_flag(
             r#"core.module @test {
+  !S = adt.struct<"S", (core.i32)>
   func.func @test_fn() -> core.i1 {
-    %0 = tribute_rt.null : tribute_rt.anyref
-    %1 = adt.ref_is_null %0 : tribute_rt.anyref
+    %0 = heap.null : heap.box<nullable !S>
+    %1 = heap.is_null %0 : heap.box<nullable !S>
     func.return %1
   }
 }"#,
@@ -503,12 +476,13 @@ mod tests {
     }
 
     #[test]
-    fn test_ref_is_null_rejects_unlowered_i1_result() {
+    fn test_heap_is_null_rejects_unlowered_i1_result() {
         let result = run_pass_result(
             r#"core.module @test {
+  !S = adt.struct<"S", (core.i32)>
   func.func @test_fn() -> core.i1 {
-    %0 = tribute_rt.null : tribute_rt.anyref
-    %1 = adt.ref_is_null %0 : tribute_rt.anyref
+    %0 = heap.null : heap.box<nullable !S>
+    %1 = heap.is_null %0 : heap.box<nullable !S>
     func.return %1
   }
 }"#,

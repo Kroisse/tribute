@@ -3,7 +3,7 @@
 
 use tribute_ir::calling_convention::CallingConvention;
 use tribute_ir::calling_convention::{cps_closure_function_type, cps_resume_type};
-use tribute_ir::dialect::{ability, adt, closure, effect, heap, tribute_rt};
+use tribute_ir::dialect::{ability, closure, effect, heap, tribute_rt};
 use trunk_ir::OpName;
 use trunk_ir::context::IrContext;
 use trunk_ir::dialect::{arith, core, func, scf};
@@ -77,15 +77,10 @@ fn push_one_shot_resume(
         let unit = core::NilValue::operands().build(ctx, location);
         ctx.push_op(wrapper_block, unit.op_ref());
         unit.result(ctx)
-    } else if tribute_ir::dialect::adt::is_nominal_value(ctx, input_type) {
-        // Dynamic effect values recover nominal references only through
-        // their declared type, preserving the typed ownership boundary.
-        let recovered = adt::RefCast::operands(args[2])
-            .results(input_type)
-            .build(ctx, location);
-        ctx.push_op(wrapper_block, recovered.op_ref());
-        recovered.result(ctx)
     } else {
+        // An erased effect value returns to its declared type: a scalar is
+        // unboxed, and a nominal value is the explicit erasure cast
+        // (`design/tribute-dialects.md` § "`adt`").
         let recovered = tribute_rt::convert_value(ctx, location, args[2], input_type);
         ctx.push_op(wrapper_block, recovered);
         ctx.op_result(recovered, 0)

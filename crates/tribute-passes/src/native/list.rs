@@ -2,8 +2,7 @@
 
 use std::ops::ControlFlow;
 
-use tribute_ir::dialect::adt;
-use tribute_ir::dialect::list;
+use tribute_ir::dialect::{adt, heap, list};
 use trunk_ir::context::{BlockArgData, BlockData, IrContext};
 use trunk_ir::dialect::{cf, core, func};
 use trunk_ir::ops::DialectOp;
@@ -14,7 +13,7 @@ use trunk_ir::rewrite::{
     PatternRewriter, TypeConverter,
 };
 use trunk_ir::smallvec::smallvec;
-use trunk_ir::types::AttributeMap;
+use trunk_ir::types::{AttributeMap, Location};
 use trunk_ir::walk::{WalkAction, walk_op};
 
 fn lower(ctx: &mut IrContext, module: Module) -> Result<(), ConversionError> {
@@ -33,6 +32,26 @@ fn node_type(ctx: &mut IrContext, element_ty: TypeRef) -> TypeRef {
         .intern(ctx)
         .as_type_ref();
     adt::Struct::literal(ctx, [element_ty, list_ty], AttributeMap::new()).as_type_ref()
+}
+
+/// The box of a node holding `element_ty`. A list is a nullable one, whose
+/// null is the empty list.
+fn node_box(ctx: &mut IrContext, element_ty: TypeRef, nullable: bool) -> TypeRef {
+    let node_ty = node_type(ctx, element_ty);
+    heap::Box::params(node_ty)
+        .nullable(nullable)
+        .intern(ctx)
+        .expect("a literal struct layout has a box")
+        .as_type_ref()
+}
+
+/// `list` as the nullable box of its first node.
+fn list_box(ctx: &mut IrContext, location: Location, list: ValueRef, element_ty: TypeRef) -> OpRef {
+    let ty = node_box(ctx, element_ty, true);
+    core::UnrealizedConversionCast::operands(list)
+        .results(ty)
+        .build(ctx, location)
+        .op_ref()
 }
 
 fn lower_observations(ctx: &mut IrContext, module: Module) {
@@ -109,7 +128,10 @@ fn lower_observation(
     ctx.block_mut(trap_block).parent_region = Some(region);
     ctx.block_mut(projection_block).parent_region = Some(region);
 
-    let empty = adt::RefIsNull::operands(list).build(ctx, location);
+    let nullable = list_box(ctx, location, list, element_ty);
+    ctx.push_op(block, nullable);
+    let nullable = ctx.op_result(nullable, 0);
+    let empty = heap::IsNull::operands(nullable).build(ctx, location);
     let branch = cf::CondBr::operands(empty.result(ctx))
         .successors(trap_block, projection_block)
         .build(ctx, location);
@@ -120,7 +142,12 @@ fn lower_observation(
     ctx.push_op(trap_block, trap.op_ref());
 
     let node_ty = node_type(ctx, element_ty);
-    let projection = adt::StructGet::operands(list)
+    let node_box_ty = node_box(ctx, element_ty, false);
+    let node_box = heap::Cast::operands(nullable)
+        .results(node_box_ty)
+        .build(ctx, location);
+    let node = heap::UnboxValue::operands(node_box.result(ctx)).build(ctx, location);
+    let projection = adt::StructGet::operands(node.result(ctx))
         .r#type(node_ty)
         .field(field_index)
         .results(result_ty)
@@ -128,8 +155,14 @@ fn lower_observation(
     let continue_with = cf::Br::operands([projection.result(ctx)])
         .successors(continuation)
         .build(ctx, location);
-    ctx.push_op(projection_block, projection.op_ref());
-    ctx.push_op(projection_block, continue_with.op_ref());
+    for op in [
+        node_box.op_ref(),
+        node.op_ref(),
+        projection.op_ref(),
+        continue_with.op_ref(),
+    ] {
+        ctx.push_op(projection_block, op);
+    }
 }
 
 struct EmptyPattern;
@@ -145,11 +178,9 @@ impl OpRewritePattern for EmptyPattern {
     ) -> Option<()> {
         let op = empty.op_ref();
         let result_ty = ctx.op_result_types(op)[0];
-        let node_ty = node_type(ctx, empty.element_type(ctx));
+        let list_ty = node_box(ctx, empty.element_type(ctx), true);
         let location = ctx.op(op).location;
-        let null = adt::RefNull::operands()
-            .results(node_ty)
-            .build(ctx, location);
+        let null = heap::Null::operands().results(list_ty).build(ctx, location);
         rewriter.insert_op(null.op_ref());
         let list = core::UnrealizedConversionCast::operands(null.result(ctx))
             .results(result_ty)
@@ -178,7 +209,12 @@ impl OpRewritePattern for PrependPattern {
             .results(node_ty)
             .build(ctx, location);
         rewriter.insert_op(node.op_ref());
-        let list = core::UnrealizedConversionCast::operands(node.result(ctx))
+        let node_box_ty = node_box(ctx, prepend.element_type(ctx), false);
+        let boxed = heap::BoxValue::operands(node.result(ctx))
+            .results(node_box_ty)
+            .build(ctx, location);
+        rewriter.insert_op(boxed.op_ref());
+        let list = core::UnrealizedConversionCast::operands(boxed.result(ctx))
             .results(result_ty)
             .build(ctx, location);
         rewriter.replace_op(list.op_ref());
@@ -198,7 +234,15 @@ impl OpRewritePattern for IsEmptyPattern {
         rewriter: &mut PatternRewriter<'_>,
     ) -> Option<()> {
         let op = is_empty.op_ref();
-        let check = adt::RefIsNull::operands(is_empty.list(ctx)).build(ctx, ctx.op(op).location);
+        let location = ctx.op(op).location;
+        let list = list_box(
+            ctx,
+            location,
+            is_empty.list(ctx),
+            is_empty.element_type(ctx),
+        );
+        rewriter.insert_op(list);
+        let check = heap::IsNull::operands(ctx.op_result(list, 0)).build(ctx, location);
         rewriter.replace_op(check.op_ref());
         Some(())
     }
@@ -263,7 +307,7 @@ mod tests {
         let output = module.op().display(&ctx).to_string();
         assert!(!output.contains("list."), "{output}");
         assert!(output.contains("adt.struct_new"), "{output}");
-        assert!(output.contains("adt.ref_is_null"), "{output}");
+        assert!(output.contains("heap.is_null"), "{output}");
         assert!(output.contains("adt.struct_get"), "{output}");
         assert!(output.contains("(core.i32, tribute_rt.anyref)"), "{output}");
         assert!(
@@ -273,7 +317,7 @@ mod tests {
         assert_eq!(output.matches("{field = 0,").count(), 2, "{output}");
         assert_eq!(output.matches("{field = 1,").count(), 2, "{output}");
         assert_eq!(output.matches("func.unreachable").count(), 4, "{output}");
-        assert_eq!(output.matches("adt.ref_null").count(), 2, "{output}");
+        assert_eq!(output.matches("heap.null").count(), 2, "{output}");
         assert!(!output.contains("arith.constant 0"), "{output}");
 
         let validation = trunk_ir::validation::validate_all(&ctx, module, &mut Default::default());
@@ -323,7 +367,7 @@ mod tests {
         assert_eq!(output.matches("cf.cond_br").count(), 4, "{output}");
         assert_eq!(output.matches("{field = 0,").count(), 2, "{output}");
         assert_eq!(output.matches("{field = 1,").count(), 2, "{output}");
-        assert_eq!(output.matches("adt.ref_null").count(), 4, "{output}");
+        assert_eq!(output.matches("heap.null").count(), 4, "{output}");
         assert!(!output.contains("arith.constant"), "{output}");
         assert!(output.contains("(core.i32, tribute_rt.anyref)"), "{output}");
         assert!(

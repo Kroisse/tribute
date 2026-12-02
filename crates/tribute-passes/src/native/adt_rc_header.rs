@@ -8,7 +8,8 @@
 //!
 //! The `adt` array operations are lowered in the same applicator, through
 //! `array_to_clif`, because array construction also
-//! reads the declared RTTI layouts.
+//! reads the declared RTTI layouts. So are `heap.cast`, `heap.box_value`, and
+//! `heap.unbox_value`, which become the pointer they take.
 //!
 //! This is a Tribute-specific pass that must run before the language-agnostic
 //! `adt_to_clif` pass (which handles field access operations).
@@ -17,6 +18,8 @@
 //!
 //! Runs at Phase 1.95, after RTTI assignment (Phase 1.9) and before
 //! `adt_to_clif` (Phase 2).
+
+use std::marker::PhantomData;
 
 use rustc_hash::FxHashMap as HashMap;
 
@@ -29,7 +32,7 @@ use trunk_ir::SymbolPath;
 use trunk_ir::context::IrContext;
 use trunk_ir::dialect::clif;
 use trunk_ir::dialect::core;
-use trunk_ir::ops::VariadicResults;
+use trunk_ir::ops::{DialectOp, VariadicResults};
 use trunk_ir::refs::{OpRef, TypeRef, ValueRef};
 use trunk_ir::rewrite::rewriter::PatternRewriter;
 use trunk_ir::rewrite::type_converter::TypeConverter;
@@ -40,6 +43,30 @@ use trunk_ir::types::{Location, TypeDataBuilder};
 
 /// Name of the runtime allocation function.
 const ALLOC_FN: &str = "__tribute_alloc";
+
+/// Lowers an operation whose result is its one operand under another type,
+/// `heap.cast` or a boundary conversion of a boxed value, to that operand:
+/// a box, the value it holds, and every view of it are the same pointer.
+/// It runs with the allocations, which turn the values these operations
+/// take into pointers.
+struct SamePointerPattern<Op>(PhantomData<Op>);
+
+impl<Op: DialectOp> OpRewritePattern for SamePointerPattern<Op> {
+    type Op = Op;
+
+    fn match_and_rewrite(
+        &self,
+        ctx: &mut IrContext,
+        op: Self::Op,
+        rewriter: &mut PatternRewriter<'_>,
+    ) -> Option<()> {
+        let [operand] = ctx.op_operands(op.op_ref()) else {
+            return None;
+        };
+        rewriter.erase_op(vec![*operand]);
+        Some(())
+    }
+}
 
 /// Lower `adt.struct_new` and `adt.variant_new` operations with RC headers,
 /// and the array operations through [`super::array_to_clif`].
@@ -58,6 +85,9 @@ fn lower(
     let arrays = super::array_to_clif::prepare(ctx, module, &type_converter);
 
     let applicator = PatternApplicator::new(type_converter)
+        .add_pattern(SamePointerPattern::<heap::Cast>(PhantomData))
+        .add_pattern(SamePointerPattern::<heap::BoxValue>(PhantomData))
+        .add_pattern(SamePointerPattern::<heap::UnboxValue>(PhantomData))
         .add_pattern(StructNewPattern {
             rtti_map: rtti_map.clone(),
             ptr_ty,
@@ -76,6 +106,9 @@ fn lower(
     let applicator = arrays.add_patterns(applicator);
 
     let target = ConversionTarget::new()
+        .illegal_op("heap.cast")
+        .illegal_op("heap.box_value")
+        .illegal_op("heap.unbox_value")
         .illegal_op("adt.struct_new")
         .illegal_op("adt.variant_new")
         .illegal_op("heap.cell_new")
@@ -468,6 +501,29 @@ mod tests {
     use trunk_ir::smallvec::smallvec;
     use trunk_ir::types::Attribute;
     use trunk_ir::types::Location;
+
+    #[test]
+    fn box_views_are_the_same_pointer() {
+        let mut ctx = IrContext::new();
+        let module = trunk_ir::parser::parse_test_module(
+            &mut ctx,
+            r#"core.module @test {
+  !S = adt.struct<"S", (core.i32)>
+  func.func @test_fn(%0: heap.box<!S>) -> heap.box<nullable !S> {
+    %1 = heap.unbox_value %0 : !S
+    %2 = heap.box_value %1 : heap.box<!S>
+    %3 = heap.cast %2 : heap.box<!S> to heap.box<nullable !S>
+    func.return %3
+  }
+}"#,
+        );
+
+        lower(&mut ctx, module, TypeConverter::new()).expect("the views lower");
+
+        let output = module.op().display(&ctx).to_string();
+        assert!(!output.contains("= heap."), "{output}");
+        assert!(output.contains("func.return %0"), "{output}");
+    }
 
     fn test_ctx() -> (IrContext, Location) {
         let mut ctx = IrContext::new();
