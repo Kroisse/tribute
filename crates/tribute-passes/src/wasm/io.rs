@@ -35,11 +35,8 @@ const SCRATCH_OFFSET: i32 = NWRITTEN_OFFSET + 4;
 
 fn has_write(ctx: &IrContext, module: Module) -> bool {
     module.body(ctx).is_some_and(|body| {
-        let mut found = false;
-        trunk_ir::walk::for_each_op(ctx, body, &mut |op| {
-            found |= tribute_io::Write::from_op(ctx, op).is_ok();
-        });
-        found
+        trunk_ir::walk::preorder_region(ctx, body)
+            .any(|op| tribute_io::Write::from_op(ctx, op).is_ok())
     })
 }
 

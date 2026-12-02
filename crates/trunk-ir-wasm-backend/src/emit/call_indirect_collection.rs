@@ -12,7 +12,7 @@ use trunk_ir::dialect::wasm as wasm_dialect;
 use trunk_ir::ops::{DialectOp, DialectType};
 use trunk_ir::refs::{RegionRef, TypeRef};
 use trunk_ir::smallvec::SmallVec;
-use trunk_ir::walk::{WalkAction, for_each_op, walk_region};
+use trunk_ir::walk::{WalkAction, preorder_region, walk_region};
 use trunk_ir::{IrContext, Module, SymbolPath};
 
 use crate::errors::CompilationResult;
@@ -118,11 +118,11 @@ pub(crate) fn collect_call_indirect_types(
 pub(crate) fn collect_ref_funcs(ctx: &IrContext, module: Module) -> HashSet<SymbolPath> {
     let mut ref_funcs = HashSet::default();
     let body = module.body(ctx).unwrap();
-    for_each_op(ctx, body, &mut |op| {
+    for op in preorder_region(ctx, body) {
         if let Ok(ref_func_op) = wasm_dialect::RefFunc::from_op(ctx, op) {
             ref_funcs.insert(ref_func_op.func_name(ctx).clone());
         }
-    });
+    }
     ref_funcs
 }
 

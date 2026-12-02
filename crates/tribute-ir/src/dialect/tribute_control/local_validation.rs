@@ -480,9 +480,9 @@ pub fn validate_local(ctx: &IrContext, module: Module) -> ValidationResult {
     let mut errors = Vec::new();
     validate_control_types(ctx, &mut errors);
     if let Some(body) = module.body(ctx) {
-        for_each_op(ctx, body, &mut |op| {
+        for op in preorder_region(ctx, body) {
             validate_local_operation(ctx, op, &mut errors);
-        });
+        }
     }
     ValidationResult { errors }
 }

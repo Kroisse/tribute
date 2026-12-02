@@ -165,11 +165,11 @@ fn materialize_nested_callable_value_types(
 fn collect_func_constant_refs(ctx: &IrContext, module: Module) -> Vec<SymbolPath> {
     let mut funcs = Vec::new();
     if let Some(body) = module.body(ctx) {
-        trunk_ir::walk::for_each_op(ctx, body, &mut |op| {
+        for op in trunk_ir::walk::preorder_region(ctx, body) {
             if let Ok(const_op) = func::Constant::from_op(ctx, op) {
                 funcs.push(const_op.value(ctx).clone());
             }
-        });
+        }
     }
 
     // Deduplicate while preserving order

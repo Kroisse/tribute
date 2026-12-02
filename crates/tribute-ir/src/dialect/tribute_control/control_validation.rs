@@ -38,9 +38,9 @@ pub(super) fn validate_return_contracts(
     body: RegionRef,
     errors: &mut Vec<ValidationError>,
 ) {
-    for_each_op(ctx, body, &mut |op| {
+    for op in preorder_region(ctx, body) {
         if !Return::matches(ctx, op) {
-            return;
+            continue;
         }
         let Some(callable) = op
             .ancestors(ctx)
@@ -53,10 +53,10 @@ pub(super) fn validate_return_contracts(
                 errors,
                 "return has no containing semantic callable",
             );
-            return;
+            continue;
         };
         let Some((expected, _)) = callable.and_then(|ty| func_sig_parts(ctx, ty)) else {
-            return;
+            continue;
         };
         if let [value] = ctx.op_operands(op)
             && ctx.value_ty(*value) != expected
@@ -68,7 +68,7 @@ pub(super) fn validate_return_contracts(
                 "return operand type does not match containing semantic callable",
             );
         }
-    });
+    }
 }
 
 pub(super) fn validate_declaration_uses(
@@ -77,14 +77,14 @@ pub(super) fn validate_declaration_uses(
     declarations: &HashMap<(&SymbolPath, StringRef), &OperationDeclaration>,
     errors: &mut Vec<ValidationError>,
 ) {
-    for_each_op(ctx, body, &mut |op| {
+    for op in preorder_region(ctx, body) {
         let Some(declared) = DynOperationDeclarationUse::get(ctx, op) else {
-            return;
+            continue;
         };
         for claim in declared.declaration_uses(ctx) {
             validate_declaration_use(ctx, op, &claim, declarations, errors);
         }
-    });
+    }
 }
 
 fn validate_declaration_use(
@@ -328,7 +328,7 @@ fn validate_arm_resumption(
 ) {
     let mut resumes = Vec::new();
     let mut carriers = Vec::new();
-    for_each_op(ctx, arm, &mut |op| {
+    for op in preorder_region(ctx, arm) {
         let owns = |resumption: Option<Resumption>| resumption.is_some_and(|r| r.arm == arm);
         if Resume::matches(ctx, op) {
             if owns(DynResumptionRegions::enclosing(ctx, op)) {
@@ -337,7 +337,7 @@ fn validate_arm_resumption(
         } else if owns(DynResumptionRegions::carried_by(ctx, op)) {
             carriers.push(op);
         }
-    });
+    }
     if has_nonexclusive_pair(ctx, &resumes) {
         push_op_error(
             ctx,
@@ -415,9 +415,9 @@ pub(super) fn validate_resume_ownership(
     body: RegionRef,
     errors: &mut Vec<ValidationError>,
 ) {
-    for_each_op(ctx, body, &mut |op| {
+    for op in preorder_region(ctx, body) {
         let Ok(handle) = Handle::from_op(ctx, op) else {
-            return;
+            continue;
         };
         for arm in handle.arms(ctx) {
             if matches!(
@@ -427,5 +427,5 @@ pub(super) fn validate_resume_ownership(
                 validate_arm_resumption(ctx, op, arm, errors);
             }
         }
-    });
+    }
 }

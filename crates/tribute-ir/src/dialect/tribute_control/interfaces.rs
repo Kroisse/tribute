@@ -199,10 +199,10 @@ impl DynResumptionRegions {
         let enclosing = Self::enclosing(ctx, lambda)?;
         let mut consumed = false;
         for body in ctx.op_regions(lambda) {
-            for_each_op(ctx, body, &mut |op| {
+            for op in preorder_region(ctx, body) {
                 consumed |= Resume::matches(ctx, op)
                     && Self::enclosing(ctx, op).is_some_and(|r| r.arm == enclosing.arm);
-            });
+            }
         }
         consumed.then_some(enclosing)
     }

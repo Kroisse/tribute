@@ -91,7 +91,7 @@ fn collect_clif_function_signatures(
     functions: &mut HashMap<SymbolPath, clif::FuncSig>,
     errors: &mut Vec<String>,
 ) {
-    trunk_ir::walk::for_each_op(ctx, region, &mut |op| {
+    for op in trunk_ir::walk::preorder_region(ctx, region) {
         // Malformed functions are reported by their schema.
         if clif::Func::matches(ctx, op) && clif::Func::DEF.verify(ctx, op).is_empty() {
             let function = clif::Func::from_op(ctx, op).expect("schema-verified clif.func");
@@ -106,7 +106,7 @@ fn collect_clif_function_signatures(
                 ));
             }
         }
-    });
+    }
 }
 
 fn runtime_types(ctx: &IrContext, types: &[TypeRef]) -> Vec<TypeRef> {

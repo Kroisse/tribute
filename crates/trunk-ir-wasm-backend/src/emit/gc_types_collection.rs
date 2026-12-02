@@ -415,17 +415,12 @@ pub(crate) fn collect_gc_types(
     // runtime layout identifier (`helpers::builtin_layout_type_idx`), never
     // by an erased `arrayref` or a struct name.
     // Collect all ops to visit in order (we need to borrow ctx immutably)
-    let ops_to_visit = {
-        let mut ops = Vec::new();
-        trunk_ir::walk::for_each_op(ctx, body, &mut |op| {
-            if !trunk_ir::dialect::core::Module::matches(ctx, op)
+    let ops_to_visit: Vec<_> = trunk_ir::walk::preorder_region(ctx, body)
+        .filter(|&op| {
+            !trunk_ir::dialect::core::Module::matches(ctx, op)
                 && !wasm_dialect::Func::matches(ctx, op)
-            {
-                ops.push(op);
-            }
-        });
-        ops
-    };
+        })
+        .collect();
 
     // Process collected ops
     for op in ops_to_visit {

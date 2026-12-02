@@ -17,7 +17,7 @@ use super::{
     DeclarationUse, Func, FuncRef, FuncSig, Handle, Instantiate, Lambda, OperationDeclaration,
     OperationDeclarationUse, Perform, Resume, SourceCallIndirect, SourceCallable, SourceFunc,
     SourceTailCallIndirect, ValidationError, Yield, compiler_intrinsic_map, contains_nominal_value,
-    for_each_op, func_sig_parts, nominal_identity, push_op_error, push_type_error,
+    func_sig_parts, nominal_identity, preorder_region, push_op_error, push_type_error,
 };
 use crate::dialect::{adt, list, tribute_cps};
 
@@ -600,9 +600,9 @@ fn indirect_callee(ctx: &IrContext, op: OpRef) -> Option<ValueRef> {
 /// Every indirect callee in `body`.
 pub(super) fn indirect_callees(ctx: &IrContext, body: RegionRef) -> Vec<ValueRef> {
     let mut callees = Vec::new();
-    for_each_op(ctx, body, &mut |op| {
-        callees.extend(indirect_callee(ctx, op))
-    });
+    for op in preorder_region(ctx, body) {
+        callees.extend(indirect_callee(ctx, op));
+    }
     callees
 }
 
@@ -627,12 +627,12 @@ pub(super) fn validate_callable_origins(
     }
     query.resolve(ctx);
     let mut seen = HashSet::default();
-    for_each_op(ctx, body, &mut |op| {
+    for op in preorder_region(ctx, body) {
         if SourceFunc::is_set(ctx, op) {
             let (Some(symbol), Some(func_sig_type)) =
                 (qualified_name(ctx, op), ctx.op_attrs(op).get_type("type"))
             else {
-                return;
+                continue;
             };
             let intrinsic_identity = ctx.op_attrs(op).get_str(COMPILER_INTRINSIC_ATTR);
             let bodyless = !ctx.op_has_regions(op);
@@ -705,7 +705,7 @@ pub(super) fn validate_callable_origins(
                 "indirect callee lacks verified source-logical callable provenance",
             );
         }
-    });
+    }
     for symbol in registered.keys() {
         if !seen.contains(symbol) {
             push_type_error(

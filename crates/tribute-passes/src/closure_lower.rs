@@ -44,7 +44,7 @@ use trunk_ir::rewrite::{
 };
 use trunk_ir::symbol_table::SymbolTable;
 use trunk_ir::types::{Attribute, AttributeMap, TypeDataBuilder};
-use trunk_ir::walk::{WalkAction, walk_op, walk_region};
+use trunk_ir::walk::{WalkAction, preorder, walk_op, walk_region};
 
 /// The closure base: `{ entries: tribute_rt.convention_table_ref }`. Every
 /// closure value has this storage
@@ -789,7 +789,7 @@ fn substitute_with<F: FnMut(&mut IrContext, TypeRef) -> Option<TypeRef>>(
     tag: &str,
     mut physicalizer: TypeSubstitution<'_, F>,
 ) {
-    let ops = collect_ops(physicalizer.ctx, module.op());
+    let ops: Vec<_> = preorder(physicalizer.ctx, module.op()).collect();
     let aliases = physicalizer.ctx.type_aliases().to_vec();
     let layout_roots: Vec<_> = trunk_ir::walk::reachable_types(physicalizer.ctx, module.op())
         .into_iter()
@@ -874,7 +874,8 @@ fn substitute_with<F: FnMut(&mut IrContext, TypeRef) -> Option<TypeRef>>(
 
 /// Remove unrealized casts whose source already has the declared type.
 fn erase_identity_casts(ctx: &mut IrContext, module: Module) {
-    for op in collect_ops(ctx, module.op()) {
+    let ops: Vec<_> = preorder(ctx, module.op()).collect();
+    for op in ops {
         let Ok(cast) = core::UnrealizedConversionCast::from_op(ctx, op) else {
             continue;
         };
@@ -991,15 +992,6 @@ impl<F: FnMut(&mut IrContext, TypeRef) -> Option<TypeRef>>
     fn reset(&mut self) {
         self.cache.clear();
     }
-}
-
-fn collect_ops(ctx: &IrContext, root: OpRef) -> Vec<OpRef> {
-    let mut ops = Vec::new();
-    let _ = walk_op::<()>(ctx, root, &mut |op| {
-        ops.push(op);
-        ControlFlow::Continue(WalkAction::Advance)
-    });
-    ops
 }
 
 /// PassManager-friendly closure lowering for a module prepared earlier in the
@@ -1215,8 +1207,7 @@ mod tests {
             !ir.contains("closure.entry") && !ir.contains("closure.unpack"),
             "module entrypoint should lower closure accessors:\n{ir}"
         );
-        let exact_calls = collect_ops(&ctx, module.op())
-            .into_iter()
+        let exact_calls = preorder(&ctx, module.op())
             .filter_map(|op| func::CallIndirect::from_op(&ctx, op).ok())
             .filter(|call| func::FuncSig::from_type_ref(&ctx, call.signature(&ctx)).is_some())
             .count();
@@ -1285,10 +1276,10 @@ mod tests {
         }"#,
         );
         let before = module.op().display(&ctx).to_string();
-        let ops = collect_ops(&ctx, module.op());
+        let ops: Vec<_> = preorder(&ctx, module.op()).collect();
         assert!(lower_prepared_closures(&mut ctx, module).is_err());
         assert_eq!(module.op().display(&ctx).to_string(), before);
-        assert_eq!(collect_ops(&ctx, module.op()), ops);
+        assert_eq!(preorder(&ctx, module.op()).collect::<Vec<_>>(), ops);
     }
 
     #[test]
@@ -1322,13 +1313,12 @@ mod tests {
                 ),
             );
             let before = module.op().display(&ctx).to_string();
-            let ops = collect_ops(&ctx, module.op());
+            let ops: Vec<_> = preorder(&ctx, module.op()).collect();
             let invalid = func_by_name(&ctx, module, "invalid");
             if supported {
                 lower_prepared_closures(&mut ctx, module).unwrap();
                 assert_module_is_structurally_valid(&ctx, module);
-                let call = collect_ops(&ctx, invalid.op_ref())
-                    .into_iter()
+                let call = preorder(&ctx, invalid.op_ref())
                     .find(|&op| func::CallIndirect::matches(&ctx, op))
                     .unwrap();
                 assert_eq!(ctx.op_result_types(call).len(), 1);
@@ -1350,11 +1340,11 @@ mod tests {
                 "closure lowering: exact caller/callee/indirect result contract mismatch"
             );
             assert_eq!(module.op().display(&ctx).to_string(), before);
-            assert_eq!(collect_ops(&ctx, module.op()), ops);
+            assert_eq!(preorder(&ctx, module.op()).collect::<Vec<_>>(), ops);
             // The rewrite pattern must also decline unsupported arities safely.
             rewrite_validated_closures_in_func(&mut ctx, invalid, &SymbolTable::default());
             assert_eq!(module.op().display(&ctx).to_string(), before);
-            assert_eq!(collect_ops(&ctx, module.op()), ops);
+            assert_eq!(preorder(&ctx, module.op()).collect::<Vec<_>>(), ops);
         }
     }
 
@@ -1567,8 +1557,7 @@ mod tests {
         // only the enclosing function's convention.
         let caller = func::Func::from_op(&ctx, module.ops(&ctx)[0]).unwrap();
         assert_eq!(DynConventionBearing::of(&ctx, caller.op_ref()), None);
-        let call = collect_ops(&ctx, caller.op_ref())
-            .into_iter()
+        let call = preorder(&ctx, caller.op_ref())
             .find(|&op| func::CallIndirect::matches(&ctx, op))
             .unwrap();
         assert_eq!(
@@ -1629,8 +1618,7 @@ mod tests {
         );
 
         let make = func_by_name(&ctx, module, "make");
-        let allocations: Vec<_> = collect_ops(&ctx, make.op_ref())
-            .into_iter()
+        let allocations: Vec<_> = preorder(&ctx, make.op_ref())
             .filter_map(|op| adt::StructNew::from_op(&ctx, op).ok())
             .collect();
         let [allocation] = allocations[..] else {
@@ -1645,8 +1633,7 @@ mod tests {
         let entry = ctx.region(code.body(&ctx)).blocks[0];
         let environment = ctx.block_arg(entry, 0);
         assert_eq!(ctx.value_ty(environment), base);
-        let reads: Vec<_> = collect_ops(&ctx, code.op_ref())
-            .into_iter()
+        let reads: Vec<_> = preorder(&ctx, code.op_ref())
             .filter_map(|op| adt::StructGet::from_op(&ctx, op).ok())
             .map(|get| (get.r#type(&ctx), get.field(&ctx)))
             .collect();
