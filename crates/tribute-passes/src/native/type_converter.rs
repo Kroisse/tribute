@@ -90,11 +90,9 @@ impl NativeTypeRefs {
 ///
 /// All type checks use pre-interned `TypeRef` comparisons for efficiency.
 pub fn native_type_converter(ctx: &mut IrContext) -> (TypeConverter, NativeTypeRefs) {
-    let refs = NativeTypeRefs::new(ctx);
+    let r = NativeTypeRefs::new(ctx);
 
     let mut tc = TypeConverter::new();
-
-    let r = refs;
 
     // === Primitive type conversions ===
     tc.add_conversion(move |ctx, ty| {
@@ -216,7 +214,7 @@ pub fn native_type_converter(ctx: &mut IrContext) -> (TypeConverter, NativeTypeR
         None
     });
 
-    (tc, refs)
+    (tc, r)
 }
 
 /// NoOp materialization result (pass value through unchanged).
