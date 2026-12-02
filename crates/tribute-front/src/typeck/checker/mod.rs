@@ -138,7 +138,6 @@ pub(crate) struct FunctionCheck<'db> {
 
 /// Type checking mode.
 #[derive(Clone, Debug)]
-#[allow(dead_code)]
 pub enum Mode<'db> {
     /// Infer the type of an expression.
     Infer,

@@ -44,6 +44,7 @@ use trunk_ir::types::TypeDataBuilder;
 ///
 /// Created once from `&mut IrContext` and then used by conversion closures
 /// that only receive `&IrContext`.
+#[derive(Clone, Copy)]
 pub struct NativeTypeRefs {
     // Primitive source types
     pub tribute_rt_int: TypeRef,
@@ -60,7 +61,6 @@ pub struct NativeTypeRefs {
     pub core_f64: TypeRef,
     pub core_ptr: TypeRef,
     pub core_nil: TypeRef,
-    pub core_i8: TypeRef,
     pub core_index: TypeRef,
 }
 
@@ -81,7 +81,6 @@ impl NativeTypeRefs {
             core_f64: TypeDataBuilder::new("core.f64").intern(ctx),
             core_ptr: core::Ptr::params().intern(ctx).as_type_ref(),
             core_nil: core::Nil::params().intern(ctx).as_type_ref(),
-            core_i8: TypeDataBuilder::new("core.i8").intern(ctx),
             core_index: core::Index::type_ref(ctx),
         }
     }
@@ -91,12 +90,9 @@ impl NativeTypeRefs {
 ///
 /// All type checks use pre-interned `TypeRef` comparisons for efficiency.
 pub fn native_type_converter(ctx: &mut IrContext) -> (TypeConverter, NativeTypeRefs) {
-    let refs = NativeTypeRefs::new(ctx);
+    let r = NativeTypeRefs::new(ctx);
 
     let mut tc = TypeConverter::new();
-
-    // Capture refs for closures (all fields are Copy)
-    let r = refs.clone_refs();
 
     // === Primitive type conversions ===
     tc.add_conversion(move |ctx, ty| {
@@ -218,7 +214,7 @@ pub fn native_type_converter(ctx: &mut IrContext) -> (TypeConverter, NativeTypeR
         None
     });
 
-    (tc, refs)
+    (tc, r)
 }
 
 /// NoOp materialization result (pass value through unchanged).
@@ -253,49 +249,6 @@ fn is_array_type(ctx: &IrContext, ty: TypeRef) -> bool {
     use trunk_ir::ops::DialectType;
     tribute_ir::dialect::adt::Array::matches(ctx, ty)
         || trunk_ir::dialect::core::Array::matches(ctx, ty)
-}
-
-impl NativeTypeRefs {
-    /// Clone all TypeRef fields for use in closures.
-    /// (TypeRef is Copy, so this is just a convenient struct copy.)
-    fn clone_refs(&self) -> NativeTypeRefsCopy {
-        NativeTypeRefsCopy {
-            tribute_rt_int: self.tribute_rt_int,
-            tribute_rt_nat: self.tribute_rt_nat,
-            tribute_rt_bool: self.tribute_rt_bool,
-            tribute_rt_float: self.tribute_rt_float,
-            tribute_rt_intref: self.tribute_rt_intref,
-            tribute_rt_anyref: self.tribute_rt_anyref,
-            core_i1: self.core_i1,
-            core_i32: self.core_i32,
-            core_i64: self.core_i64,
-            core_f64: self.core_f64,
-            core_ptr: self.core_ptr,
-            core_nil: self.core_nil,
-            core_i8: self.core_i8,
-            core_index: self.core_index,
-        }
-    }
-}
-
-/// Copy of NativeTypeRefs that can be moved into closures.
-#[derive(Clone, Copy)]
-#[allow(dead_code)]
-struct NativeTypeRefsCopy {
-    tribute_rt_int: TypeRef,
-    tribute_rt_nat: TypeRef,
-    tribute_rt_bool: TypeRef,
-    tribute_rt_float: TypeRef,
-    tribute_rt_intref: TypeRef,
-    tribute_rt_anyref: TypeRef,
-    core_i1: TypeRef,
-    core_i32: TypeRef,
-    core_i64: TypeRef,
-    core_f64: TypeRef,
-    core_ptr: TypeRef,
-    core_nil: TypeRef,
-    core_i8: TypeRef,
-    core_index: TypeRef,
 }
 
 #[cfg(test)]

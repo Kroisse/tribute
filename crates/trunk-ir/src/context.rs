@@ -515,17 +515,6 @@ impl IrContext {
         self.diagnostics.borrow_mut().push(diag);
     }
 
-    /// Report an error diagnostic.
-    pub fn report_error(&self, span: Span, message: impl Into<String>) {
-        self.report(Diagnostic {
-            message: message.into(),
-            span,
-            severity: DiagnosticSeverity::Error,
-            labels: Box::default(),
-            note: None,
-        });
-    }
-
     /// Report a warning diagnostic.
     pub fn report_warning(&self, span: Span, message: impl Into<String>) {
         self.report(Diagnostic {
@@ -537,19 +526,9 @@ impl IrContext {
         });
     }
 
-    /// Take all collected diagnostics, leaving the internal buffer empty.
-    pub fn take_diagnostics(&mut self) -> Vec<Diagnostic> {
-        std::mem::take(self.diagnostics.get_mut())
-    }
-
     /// Return a reference to the collected diagnostics.
     pub fn diagnostics(&self) -> std::cell::Ref<'_, [Diagnostic]> {
         std::cell::Ref::map(self.diagnostics.borrow(), |v| v.as_slice())
-    }
-
-    /// Check whether any diagnostics have been reported.
-    pub fn has_diagnostics(&self) -> bool {
-        !self.diagnostics.borrow().is_empty()
     }
 
     // ========================================================================

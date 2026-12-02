@@ -72,7 +72,6 @@ pub struct RowSubst<'db> {
 }
 
 /// Type constraint solver.
-#[allow(dead_code)]
 pub struct TypeSolver<'db> {
     db: &'db dyn salsa::Database,
     /// Type variable substitution.
