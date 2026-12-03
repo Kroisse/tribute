@@ -1260,18 +1260,12 @@ impl IrContext {
         self.insert_block_at(region, pos, block, "insert_block_before");
     }
 
-    /// Insert a block after `after` in the given region.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the block already belongs to a region, or if `after` is
-    /// not found in the region.
-    pub fn insert_block_after(&mut self, region: RegionRef, after: BlockRef, block: BlockRef) {
-        let pos = self.block_position(region, after, "insert_block_after") + 1;
-        self.insert_block_at(region, pos, block, "insert_block_after");
-    }
-
-    fn block_position(&self, region: RegionRef, anchor: BlockRef, caller: &str) -> usize {
+    pub(crate) fn block_position(
+        &self,
+        region: RegionRef,
+        anchor: BlockRef,
+        caller: &str,
+    ) -> usize {
         self.regions[region]
             .blocks
             .iter()
@@ -1279,7 +1273,13 @@ impl IrContext {
             .unwrap_or_else(|| panic!("{caller}: block {anchor} not found in region {region}"))
     }
 
-    fn insert_block_at(&mut self, region: RegionRef, pos: usize, block: BlockRef, caller: &str) {
+    pub(crate) fn insert_block_at(
+        &mut self,
+        region: RegionRef,
+        pos: usize,
+        block: BlockRef,
+        caller: &str,
+    ) {
         if let Some(existing) = self.blocks[block].parent_region {
             panic!(
                 "{caller}: block {block} already belongs to region {existing}; \
@@ -2336,8 +2336,8 @@ mod tests {
 
         ctx.push_block(region, b);
         ctx.insert_block_before(region, b, a);
-        ctx.insert_block_after(region, b, d);
-        ctx.insert_block_after(region, b, c);
+        ctx.push_block(region, d);
+        ctx.insert_block_before(region, d, c);
 
         assert_eq!(ctx.region(region).blocks[..], [a, b, c, d]);
         for block in [a, b, c, d] {
@@ -2358,14 +2358,14 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "insert_block_after: block block1 not found")]
-    fn insert_block_after_panics_when_anchor_is_elsewhere() {
+    #[should_panic(expected = "insert_block_before: block block1 not found")]
+    fn insert_block_before_panics_when_anchor_is_elsewhere() {
         let mut ctx = IrContext::new();
         let loc = test_location(&mut ctx);
         let [block, anchor] = [(); 2].map(|()| empty_block(&mut ctx, loc));
         let region = empty_region(&mut ctx, loc);
 
-        ctx.insert_block_after(region, anchor, block);
+        ctx.insert_block_before(region, anchor, block);
     }
 
     // ====================================================================

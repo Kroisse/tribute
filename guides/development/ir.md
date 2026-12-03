@@ -952,10 +952,11 @@ context builds a detached block or region from its parts:
 `ctx.create_block(location, args)` and
 `ctx.create_region(location, blocks)`, which links the blocks it is given.
 Attach an operation to a block with `push_op`, `insert_op_before`,
-or `set_block_ops`, a block to a region with `push_block`,
-`insert_block_before`, or `insert_block_after`, and a region to an
-operation with `push_op_region`, as MLIR's `Block::push_back` and
-`Region::push_back` do. Each of them panics on an entity that is already
+or `set_block_ops`, a block to a region with `push_block` or
+`insert_block_before`, and a region to an operation with
+`push_op_region`, as MLIR's `Block::push_back` and `Region::push_back`
+do. `rewrite::split_block` places the tail of a block right after it.
+Each of them panics on an entity that is already
 attached. The `ops` and `blocks` lists are still public: change them
 through these methods rather than the field, which would leave the links
 behind.

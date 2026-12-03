@@ -56,7 +56,7 @@ use trunk_ir::context::IrContext;
 use trunk_ir::dialect::clif;
 use trunk_ir::ops::{DialectOp, DialectType};
 use trunk_ir::rewrite::Module;
-use trunk_ir::rewrite::helpers::erase_op;
+use trunk_ir::rewrite::helpers::{erase_op, split_block};
 use trunk_ir::{BlockArgData, BlockRef, OpRef, RegionRef, TypeRef, ValueRef};
 
 use tribute_ir::dialect::tribute_rt;
@@ -221,20 +221,6 @@ fn lower_rc_in_region(ctx: &mut IrContext, region: RegionRef) {
     }
 }
 
-/// Insert `blocks` into `region` right after `after`, in order.
-fn insert_blocks_after<const N: usize>(
-    ctx: &mut IrContext,
-    region: RegionRef,
-    after: BlockRef,
-    blocks: [BlockRef; N],
-) {
-    let mut previous = after;
-    for block in blocks {
-        ctx.insert_block_after(region, previous, block);
-        previous = block;
-    }
-}
-
 /// Lower RC ops in a single block, potentially splitting it.
 ///
 /// Uses a forward scan approach:
@@ -274,8 +260,8 @@ fn lower_rc_in_block(ctx: &mut IrContext, region: RegionRef, block: BlockRef) {
             let ptr = ctx.op_operands(op).to_vec()[0];
             let retain_result = ctx.op_result(op, 0);
 
-            // Create skip block (continuation)
-            let skip_block = ctx.create_block(loc, []);
+            // The retain and the ops after it continue in the skip block
+            let skip_block = split_block(ctx, current_block, op);
 
             // Create do_retain block
             let do_retain_block = ctx.create_block(loc, []);
@@ -306,19 +292,13 @@ fn lower_rc_in_block(ctx: &mut IrContext, region: RegionRef, block: BlockRef) {
                 .build(ctx, loc);
             ctx.push_op(do_retain_block, jump.op_ref());
 
-            // Move remaining ops (after retain) to skip block
-            for &remaining_op in &ops[i + 1..] {
-                ctx.detach_op(remaining_op);
-                ctx.push_op(skip_block, remaining_op);
-            }
-
             // Erase the retain op
             erase_op(ctx, op);
 
             // RAUW: retain result → original ptr
             ctx.replace_all_uses(retain_result, ptr);
 
-            insert_blocks_after(ctx, region, current_block, [do_retain_block, skip_block]);
+            ctx.insert_block_before(region, skip_block, do_retain_block);
 
             // Now recursively process the skip block for remaining RC ops
             lower_rc_in_block(ctx, region, skip_block);
@@ -327,8 +307,8 @@ fn lower_rc_in_block(ctx: &mut IrContext, region: RegionRef, block: BlockRef) {
             let ptr = ctx.op_operands(op).to_vec()[0];
             let alloc_size = release_op.alloc_size(ctx);
 
-            // Create skip block (continuation)
-            let skip_block = ctx.create_block(loc, []);
+            // The release and the ops after it continue in the skip block
+            let skip_block = split_block(ctx, current_block, op);
 
             // Create do_release block
             let do_release_block = ctx.create_block(loc, []);
@@ -368,21 +348,12 @@ fn lower_rc_in_block(ctx: &mut IrContext, region: RegionRef, block: BlockRef) {
                 ctx, loc, free_block, ptr, alloc_size, skip_block, i64_ty, nil_ty,
             );
 
-            // Move remaining ops (after release) to skip block
-            for &remaining_op in &ops[i + 1..] {
-                ctx.detach_op(remaining_op);
-                ctx.push_op(skip_block, remaining_op);
-            }
-
             // Erase the release op
             erase_op(ctx, op);
 
-            insert_blocks_after(
-                ctx,
-                region,
-                current_block,
-                [do_release_block, free_block, skip_block],
-            );
+            for block in [do_release_block, free_block] {
+                ctx.insert_block_before(region, skip_block, block);
+            }
 
             // Recursively process skip block for remaining RC ops
             lower_rc_in_block(ctx, region, skip_block);
@@ -392,11 +363,9 @@ fn lower_rc_in_block(ctx: &mut IrContext, region: RegionRef, block: BlockRef) {
             let moved = release.moved(ctx).to_vec();
             let alloc_size = release.alloc_size(ctx);
             let release_offsets = release.release_offsets(ctx).collect::<Vec<_>>();
-            let new_block = |ctx: &mut IrContext| ctx.create_block(loc, []);
-            let check_block = new_block(ctx);
-            let unique_block = new_block(ctx);
-            let shared_block = new_block(ctx);
-            let skip_block = new_block(ctx);
+            let skip_block = split_block(ctx, current_block, op);
+            let [check_block, unique_block, shared_block] =
+                [(); 3].map(|()| ctx.create_block(loc, []));
 
             let null_val = clif::Iconst::operands()
                 .value(0)
@@ -488,18 +457,11 @@ fn lower_rc_in_block(ctx: &mut IrContext, region: RegionRef, block: BlockRef) {
                 .build(ctx, loc);
             ctx.push_op(shared_block, shared_jump.op_ref());
 
-            for &remaining_op in &ops[i + 1..] {
-                ctx.detach_op(remaining_op);
-                ctx.push_op(skip_block, remaining_op);
-            }
             erase_op(ctx, op);
 
-            insert_blocks_after(
-                ctx,
-                region,
-                current_block,
-                [check_block, unique_block, shared_block, skip_block],
-            );
+            for block in [check_block, unique_block, shared_block] {
+                ctx.insert_block_before(region, skip_block, block);
+            }
 
             lower_rc_in_block(ctx, region, unique_block);
             lower_rc_in_block(ctx, region, shared_block);

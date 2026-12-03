@@ -49,11 +49,12 @@ pub fn split_block(ctx: &mut IrContext, block: BlockRef, before_op: OpRef) -> Bl
     let region = block
         .parent_region(ctx)
         .expect("split_block: block must belong to a region");
+    let after = ctx.block_position(region, block, "split_block") + 1;
 
     ctx.set_block_ops(block, head_ops);
     let new_block = ctx.create_block(loc, []);
     ctx.set_block_ops(new_block, tail_ops);
-    ctx.insert_block_after(region, block, new_block);
+    ctx.insert_block_at(region, after, new_block, "split_block");
 
     new_block
 }
