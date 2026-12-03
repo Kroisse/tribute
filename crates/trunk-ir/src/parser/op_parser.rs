@@ -4,7 +4,6 @@ use std::ops::{Deref, DerefMut};
 
 use rustc_hash::FxHashMap as HashMap;
 
-use smallvec::smallvec;
 use winnow::Parser as _;
 
 use super::asm_parser::AsmParser;
@@ -14,7 +13,7 @@ use crate::context::{IrContext, OperationDataBuilder};
 use crate::ops::DialectOp;
 use crate::refs::{BlockRef, OpRef, RegionRef, TypeRef, ValueRef};
 use crate::types::{Attribute, AttributeMap, Location, StringArg, TypeDataBuilder};
-use crate::{BlockArgData, BlockData, BlockList, OpName, RegionData};
+use crate::{BlockArgData, BlockList, OpName};
 
 /// What an operation's format reads, from which the parser builds the
 /// operation, as MLIR's `OperationState` holds it.
@@ -401,12 +400,7 @@ impl<'a> OpAsmParser<'a> {
             }
             return entry.block;
         }
-        let block = self.parser.ctx_mut().create_block(BlockData {
-            location,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let block = self.parser.ctx_mut().create_block(location, []);
         self.scopes
             .last_mut()
             .expect("a scope is open")
@@ -463,12 +457,7 @@ impl<'a> OpAsmParser<'a> {
     fn new_block(&mut self, args: &[Argument]) -> ParseResult<BlockRef> {
         let data = self.block_args(args)?;
         let location = self.location();
-        let block = self.ctx_mut().create_block(BlockData {
-            location,
-            args: data,
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let block = self.ctx_mut().create_block(location, data);
         self.define_block_args(block, args)?;
         Ok(block)
     }
@@ -631,11 +620,7 @@ impl<'a> OpAsmParser<'a> {
         self.parse_punct("}")?;
 
         let location = self.location();
-        Ok(self.ctx_mut().create_region(RegionData {
-            location,
-            blocks,
-            parent_op: None,
-        }))
+        Ok(self.ctx_mut().create_region(location, blocks))
     }
 
     /// The arguments of an entry block that writes `written` in a region

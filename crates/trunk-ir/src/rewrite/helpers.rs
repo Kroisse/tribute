@@ -3,9 +3,7 @@
 //! These operate on `&mut IrContext` and provide higher-level compound
 //! operations built on top of the low-level context methods.
 
-use smallvec::SmallVec;
-
-use crate::context::{BlockData, BlockList, IrContext, OpList};
+use crate::context::{BlockList, IrContext, OpList};
 use crate::refs::{BlockRef, OpRef, RegionRef};
 use crate::types::{Attribute, StringRef};
 
@@ -46,40 +44,17 @@ pub fn split_block(ctx: &mut IrContext, block: BlockRef, before_op: OpRef) -> Bl
         .position(|&o| o == before_op)
         .expect("split_block: before_op not found in block");
 
-    // Collect ops to move (from split point to end)
+    let head_ops: OpList = ops[..pos].into();
     let tail_ops: OpList = ops[pos..].into();
-
-    // Truncate the original block's ops
-    ctx.block_mut(block).ops.truncate(pos);
-
-    // Create the new block (without ops initially, so we can push them)
-    let new_block = ctx.create_block(BlockData {
-        location: loc,
-        args: vec![],
-        ops: SmallVec::new(),
-        parent_region: None,
-    });
-
-    // Move ops to the new block
-    for &op in &tail_ops {
-        // Update parent_block from old block to new block
-        ctx.op_mut(op).parent_block = Some(new_block);
-    }
-    ctx.block_mut(new_block).ops = tail_ops;
-
-    // Insert new block into the same region after the original block
     let region = block
         .parent_region(ctx)
         .expect("split_block: block must belong to a region");
-    let region_blocks = &ctx.region(region).blocks;
-    let block_pos = region_blocks
-        .iter()
-        .position(|&b| b == block)
-        .expect("split_block: block not found in its parent region");
-    ctx.region_mut(region)
-        .blocks
-        .insert(block_pos + 1, new_block);
-    ctx.block_mut(new_block).parent_region = Some(region);
+    let after = ctx.block_position(region, block, "split_block") + 1;
+
+    ctx.set_block_ops(block, head_ops);
+    let new_block = ctx.create_block(loc, []);
+    ctx.set_block_ops(new_block, tail_ops);
+    ctx.insert_block_at(region, after, new_block, "split_block");
 
     new_block
 }
@@ -142,7 +117,6 @@ mod tests {
     use crate::location::Span;
 
     use crate::*;
-    use smallvec::smallvec;
     fn test_ctx() -> (IrContext, Location) {
         let mut ctx = IrContext::new();
         let path = ctx.intern_path("test.trb");
@@ -171,21 +145,12 @@ mod tests {
         let op_b = make_const(&mut ctx, loc, i32_ty, 2);
         let op_c = make_const(&mut ctx, loc, i32_ty, 3);
 
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let block = ctx.create_block(loc, []);
         ctx.push_op(block, op_a);
         ctx.push_op(block, op_b);
         ctx.push_op(block, op_c);
 
-        let region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![block],
-            parent_op: None,
-        });
+        let region = ctx.create_region(loc, [block]);
 
         // Split at op_b
         let new_block = split_block(&mut ctx, block, op_b);
@@ -214,20 +179,11 @@ mod tests {
         let op_a = make_const(&mut ctx, loc, i32_ty, 1);
         let op_b = make_const(&mut ctx, loc, i32_ty, 2);
 
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let block = ctx.create_block(loc, []);
         ctx.push_op(block, op_a);
         ctx.push_op(block, op_b);
 
-        let _region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![block],
-            parent_op: None,
-        });
+        let _region = ctx.create_region(loc, [block]);
 
         let new_block = split_block(&mut ctx, block, op_a);
 
@@ -242,35 +198,12 @@ mod tests {
     fn inline_region_blocks_at_end() {
         let (mut ctx, loc) = test_ctx();
 
-        let block_a = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
-        let block_b = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
-        let block_c = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let block_a = ctx.create_block(loc, []);
+        let block_b = ctx.create_block(loc, []);
+        let block_c = ctx.create_block(loc, []);
 
-        let dest_region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![block_a],
-            parent_op: None,
-        });
-        let src_region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![block_b, block_c],
-            parent_op: None,
-        });
+        let dest_region = ctx.create_region(loc, [block_a]);
+        let src_region = ctx.create_region(loc, [block_b, block_c]);
 
         let moved = inline_region_blocks(&mut ctx, src_region, dest_region, None);
 
@@ -288,35 +221,12 @@ mod tests {
     fn inline_region_blocks_before() {
         let (mut ctx, loc) = test_ctx();
 
-        let block_a = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
-        let block_b = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
-        let block_c = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let block_a = ctx.create_block(loc, []);
+        let block_b = ctx.create_block(loc, []);
+        let block_c = ctx.create_block(loc, []);
 
-        let dest_region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![block_a],
-            parent_op: None,
-        });
-        let src_region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![block_b, block_c],
-            parent_op: None,
-        });
+        let dest_region = ctx.create_region(loc, [block_a]);
+        let src_region = ctx.create_region(loc, [block_b, block_c]);
 
         inline_region_blocks(&mut ctx, src_region, dest_region, Some(block_a));
 
@@ -330,24 +240,10 @@ mod tests {
     fn inline_region_blocks_same_region_is_noop() {
         let (mut ctx, loc) = test_ctx();
 
-        let block_a = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
-        let block_b = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let block_a = ctx.create_block(loc, []);
+        let block_b = ctx.create_block(loc, []);
 
-        let region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![block_a, block_b],
-            parent_op: None,
-        });
+        let region = ctx.create_region(loc, [block_a, block_b]);
 
         // Inlining a region into itself should be a no-op
         let moved = inline_region_blocks(&mut ctx, region, region, None);
@@ -367,12 +263,7 @@ mod tests {
 
         let op = make_const(&mut ctx, loc, i32_ty, 42);
 
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let block = ctx.create_block(loc, []);
         ctx.push_op(block, op);
 
         assert_eq!(ctx.block(block).ops.len(), 1);
@@ -387,12 +278,7 @@ mod tests {
         let (mut ctx, loc) = test_ctx();
         let i32_ty = i32_type(&mut ctx);
 
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let block = ctx.create_block(loc, []);
 
         assert_eq!(ctx.block_args(block).len(), 0);
 

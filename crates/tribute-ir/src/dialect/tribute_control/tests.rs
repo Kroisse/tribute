@@ -1,7 +1,7 @@
 use super::callable_origin::indirect_callees;
 use super::*;
 use trunk_ir::Span;
-use trunk_ir::context::{BlockArgData, BlockData, RegionData};
+use trunk_ir::context::BlockArgData;
 use trunk_ir::dialect::core;
 use trunk_ir::op_flag::OpFlag;
 use trunk_ir::parser::parse_module;
@@ -17,27 +17,17 @@ fn ability_type(_: &mut IrContext, name: &str) -> SymbolPath {
 }
 
 fn block(ctx: &mut IrContext, loc: Location, args: &[TypeRef]) -> BlockRef {
-    ctx.create_block(BlockData {
-        location: loc,
-        args: args
-            .iter()
-            .copied()
-            .map(|ty| BlockArgData {
-                ty,
-                attrs: AttributeMap::new(),
-            })
-            .collect(),
-        ops: Default::default(),
-        parent_region: None,
-    })
+    ctx.create_block(
+        loc,
+        args.iter().copied().map(|ty| BlockArgData {
+            ty,
+            attrs: AttributeMap::new(),
+        }),
+    )
 }
 
 fn region(ctx: &mut IrContext, loc: Location, block: BlockRef) -> RegionRef {
-    ctx.create_region(RegionData {
-        location: loc,
-        blocks: vec![block].into(),
-        parent_op: None,
-    })
+    ctx.create_region(loc, [block])
 }
 
 fn module(ctx: &mut IrContext, loc: Location, ops: &[OpRef]) -> Module {
@@ -954,11 +944,7 @@ fn a_handle_with_an_arm_without_blocks_prints_generically() {
     let body = region(&mut ctx, loc, body_block);
     let completion_block = block(&mut ctx, loc, &[i32_ty]);
     let completion = region(&mut ctx, loc, completion_block);
-    let arm = ctx.create_region(RegionData {
-        location: loc,
-        blocks: Default::default(),
-        parent_op: None,
-    });
+    let arm = ctx.create_region(loc, []);
     let binding = HandlerBinding {
         ability: SymbolPath::new(["State"]),
         op_name: ctx.intern_str("get"),
@@ -1108,11 +1094,7 @@ fn local_validator_checks_handle_and_handler_region_contracts() {
         let mut regions = Vec::new();
         for index in 0..3 {
             if index == malformed {
-                regions.push(ctx.create_region(RegionData {
-                    location: loc,
-                    blocks: Default::default(),
-                    parent_op: None,
-                }));
+                regions.push(ctx.create_region(loc, []));
             } else {
                 let region_block = block(&mut ctx, loc, &[]);
                 regions.push(region(&mut ctx, loc, region_block));

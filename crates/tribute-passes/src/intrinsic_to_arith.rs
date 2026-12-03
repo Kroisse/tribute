@@ -10,7 +10,7 @@ use std::ops::ControlFlow;
 
 use tribute_ir::dialect::tribute_control::COMPILER_INTRINSIC_ATTR;
 use trunk_ir::analysis::AnalysisCache;
-use trunk_ir::context::{BlockArgData, BlockData, IrContext, RegionData};
+use trunk_ir::context::{BlockArgData, IrContext};
 use trunk_ir::dialect::arith;
 use trunk_ir::dialect::core;
 use trunk_ir::dialect::func;
@@ -339,12 +339,7 @@ impl OpRewritePattern for ArithIntrinsicFuncDeclPattern<'_> {
                 attrs: Default::default(),
             })
             .collect();
-        let body_block = ctx.create_block(BlockData {
-            location: loc,
-            args: block_args,
-            ops: Default::default(),
-            parent_region: None,
-        });
+        let body_block = ctx.create_block(loc, block_args);
         let lhs = ctx.block_args(body_block)[0];
         let rhs = ctx.block_args(body_block)[1];
 
@@ -365,11 +360,7 @@ impl OpRewritePattern for ArithIntrinsicFuncDeclPattern<'_> {
         let ret_op = func::Return::operands([result_val]).build(ctx, loc);
         ctx.push_op(body_block, ret_op.op_ref());
 
-        let body = ctx.create_region(RegionData {
-            location: loc,
-            blocks: trunk_ir::smallvec::smallvec![body_block],
-            parent_op: None,
-        });
+        let body = ctx.create_region(loc, [body_block]);
 
         // Detach old body region before replacing
         ctx.detach_region(old_body);

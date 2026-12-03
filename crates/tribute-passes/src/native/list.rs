@@ -4,7 +4,7 @@ use std::ops::ControlFlow;
 
 use tribute_ir::dialect::adt;
 use tribute_ir::dialect::list;
-use trunk_ir::context::{BlockArgData, BlockData, IrContext};
+use trunk_ir::context::{BlockArgData, IrContext};
 use trunk_ir::dialect::{cf, core, func};
 use trunk_ir::ops::DialectOp;
 use trunk_ir::refs::{OpRef, TypeRef, ValueRef};
@@ -13,7 +13,6 @@ use trunk_ir::rewrite::{
     ConversionError, ConversionTarget, Module, OpRewritePattern, PatternApplicator,
     PatternRewriter, TypeConverter,
 };
-use trunk_ir::smallvec::smallvec;
 use trunk_ir::types::AttributeMap;
 use trunk_ir::walk::{WalkAction, walk_op};
 
@@ -80,32 +79,10 @@ fn lower_observation(
     ctx.detach_op(op);
     ctx.remove_op(op);
 
-    let trap_block = ctx.create_block(BlockData {
-        location,
-        args: vec![],
-        ops: smallvec![],
-        parent_region: None,
-    });
-    let projection_block = ctx.create_block(BlockData {
-        location,
-        args: vec![],
-        ops: smallvec![],
-        parent_region: None,
-    });
-    let continuation_index = ctx
-        .region(region)
-        .blocks
-        .iter()
-        .position(|&candidate| candidate == continuation)
-        .expect("continuation must belong to the observation region");
-    ctx.region_mut(region)
-        .blocks
-        .insert(continuation_index, trap_block);
-    ctx.region_mut(region)
-        .blocks
-        .insert(continuation_index + 1, projection_block);
-    ctx.block_mut(trap_block).parent_region = Some(region);
-    ctx.block_mut(projection_block).parent_region = Some(region);
+    let trap_block = ctx.create_block(location, []);
+    let projection_block = ctx.create_block(location, []);
+    ctx.insert_block_before(region, continuation, trap_block);
+    ctx.insert_block_before(region, continuation, projection_block);
 
     let empty = adt::RefIsNull::operands(list).build(ctx, location);
     let branch = cf::CondBr::operands(empty.result(ctx))

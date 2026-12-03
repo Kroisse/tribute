@@ -4,7 +4,7 @@
 //! dialects; shared CPS construction belongs to `tribute-passes`.
 
 use tribute_ir::dialect::tribute_control;
-use trunk_ir::context::{BlockData, IrContext, OperationDataBuilder, RegionData};
+use trunk_ir::context::{IrContext, OperationDataBuilder};
 use trunk_ir::dialect::core;
 use trunk_ir::refs::{BlockRef, OpRef, PathRef, ValueRef};
 use trunk_ir::rewrite::Module as IrModule;
@@ -91,12 +91,7 @@ pub(super) fn lower_module<'db>(
                 .bytes_equality
                 .map(|id| id.path(db).clone()),
         });
-    let module_block = ir.create_block(BlockData {
-        location,
-        args: vec![],
-        ops: Default::default(),
-        parent_region: None,
-    });
+    let module_block = ir.create_block(location, []);
     ctx.set_module_block(module_block);
     let mut declarations = Declarations {
         values: vec![],
@@ -141,11 +136,7 @@ pub(super) fn lower_module<'db>(
         declarations.instance(&symbol, effect.ability_id, &effect.args);
     }
     ctx.set_module(SymbolPath::root());
-    let region = ir.create_region(RegionData {
-        location,
-        blocks: trunk_ir::smallvec::smallvec![module_block],
-        parent_op: None,
-    });
+    let region = ir.create_region(location, [module_block]);
     let module = core::Module::operands()
         .sym_name(ir.intern_symbol_text(&module_name))
         .regions(region)
@@ -214,7 +205,6 @@ mod tests {
     use salsa_test_macros::salsa_test;
     use tribute_ir::dialect::tribute_control::OperationDeclaration;
     use tribute_ir::dialect::tribute_rt;
-    use trunk_ir::context::BlockData;
     use trunk_ir::location::Span;
 
     #[salsa_test]
@@ -229,12 +219,7 @@ mod tests {
             SortedMap::default(),
         );
         let location = Location::new(path, Span::new(0, 0));
-        let block = ir.create_block(BlockData {
-            location,
-            args: vec![],
-            ops: Default::default(),
-            parent_region: None,
-        });
+        let block = ir.create_block(location, []);
         let value = tribute_rt::Null::operands().build(&mut ir, location);
         ir.push_op(block, value.op_ref());
         let value = value.result(&ir);
@@ -292,12 +277,7 @@ mod tests {
             .row(Row::new([state.clone(), io], Some(0)))
             .intern(&mut ir)
             .as_type_ref();
-        let block = ir.create_block(BlockData {
-            location,
-            args: vec![],
-            ops: Default::default(),
-            parent_region: None,
-        });
+        let block = ir.create_block(location, []);
         let mut scope = ctx.scope();
         let mut builder = IrBuilder::new(&mut scope, &mut ir, block);
         let entry = FunctionEntry {

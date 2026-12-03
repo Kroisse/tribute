@@ -7,7 +7,7 @@
 use tribute_ir::dialect::adt;
 use tribute_ir::dialect::adt::layout::get_struct_fields;
 use tribute_ir::dialect::list;
-use trunk_ir::context::{BlockData, IrContext, RegionData};
+use trunk_ir::context::IrContext;
 use trunk_ir::dialect::{arith, scf};
 use trunk_ir::ops::{DialectType, VariadicResults};
 use trunk_ir::refs::{BlockRef, TypeRef, ValueRef};
@@ -330,12 +330,7 @@ fn emit_logical_variant_pattern_check<'db>(
     if fields.is_empty() {
         return Some(tag.result(builder.ir));
     }
-    let then_block = builder.ir.create_block(BlockData {
-        location,
-        args: vec![],
-        ops: Default::default(),
-        parent_region: None,
-    });
+    let then_block = builder.ir.create_block(location, []);
     let then_value = {
         let mut nested = IrBuilder::new(builder.ctx, builder.ir, then_block);
         let mut conditions = Vec::with_capacity(fields.len());
@@ -366,17 +361,8 @@ fn emit_logical_variant_pattern_check<'db>(
     };
     let yield_op = scf::Yield::operands([then_value]).build(builder.ir, location);
     builder.ir.push_op(then_block, yield_op.op_ref());
-    let then_region = builder.ir.create_region(RegionData {
-        location,
-        blocks: trunk_ir::smallvec::smallvec![then_block],
-        parent_op: None,
-    });
-    let else_block = builder.ir.create_block(BlockData {
-        location,
-        args: vec![],
-        ops: Default::default(),
-        parent_region: None,
-    });
+    let then_region = builder.ir.create_region(location, [then_block]);
+    let else_block = builder.ir.create_block(location, []);
     let false_value = arith::Constant::operands()
         .value(Attribute::Bool(false))
         .results(bool_ty)
@@ -385,11 +371,7 @@ fn emit_logical_variant_pattern_check<'db>(
     let yield_op =
         scf::Yield::operands([false_value.result(builder.ir)]).build(builder.ir, location);
     builder.ir.push_op(else_block, yield_op.op_ref());
-    let else_region = builder.ir.create_region(RegionData {
-        location,
-        blocks: trunk_ir::smallvec::smallvec![else_block],
-        parent_op: None,
-    });
+    let else_region = builder.ir.create_region(location, [else_block]);
     let checked = scf::If::operands(tag.result(builder.ir))
         .results([bool_ty])
         .regions(then_region, else_region)
@@ -468,12 +450,7 @@ fn emit_logical_list_pattern_suffix<'db>(
     let non_empty = arith::Xori::operands(empty.result(builder.ir), true_value.result(builder.ir))
         .build(builder.ir, location);
     builder.ir.push_op(builder.block, non_empty.op_ref());
-    let then_block = builder.ir.create_block(BlockData {
-        location,
-        args: vec![],
-        ops: Default::default(),
-        parent_region: None,
-    });
+    let then_block = builder.ir.create_block(location, []);
     let then_value = {
         let mut nested = IrBuilder::new(builder.ctx, builder.ir, then_block);
         let head = list::Head::operands(current)
@@ -482,12 +459,7 @@ fn emit_logical_list_pattern_suffix<'db>(
         nested.ir.push_op(nested.block, head.op_ref());
         let head_value = head.result(nested.ir);
         let condition = emit_logical_pattern_check(&mut nested, location, head_value, element)?;
-        let match_block = nested.ir.create_block(BlockData {
-            location,
-            args: vec![],
-            ops: Default::default(),
-            parent_region: None,
-        });
+        let match_block = nested.ir.create_block(location, []);
         let suffix = {
             let mut matched = IrBuilder::new(nested.ctx, nested.ir, match_block);
             let tail = list::Tail::operands(current)
@@ -506,17 +478,8 @@ fn emit_logical_list_pattern_suffix<'db>(
         };
         let yield_op = scf::Yield::operands([suffix]).build(nested.ir, location);
         nested.ir.push_op(match_block, yield_op.op_ref());
-        let match_region = nested.ir.create_region(RegionData {
-            location,
-            blocks: trunk_ir::smallvec::smallvec![match_block],
-            parent_op: None,
-        });
-        let mismatch_block = nested.ir.create_block(BlockData {
-            location,
-            args: vec![],
-            ops: Default::default(),
-            parent_region: None,
-        });
+        let match_region = nested.ir.create_region(location, [match_block]);
+        let mismatch_block = nested.ir.create_block(location, []);
         let false_value = arith::Constant::operands()
             .value(Attribute::Bool(false))
             .results(bool_ty)
@@ -525,11 +488,7 @@ fn emit_logical_list_pattern_suffix<'db>(
         let yield_op =
             scf::Yield::operands([false_value.result(nested.ir)]).build(nested.ir, location);
         nested.ir.push_op(mismatch_block, yield_op.op_ref());
-        let mismatch_region = nested.ir.create_region(RegionData {
-            location,
-            blocks: trunk_ir::smallvec::smallvec![mismatch_block],
-            parent_op: None,
-        });
+        let mismatch_region = nested.ir.create_region(location, [mismatch_block]);
         let guarded = scf::If::operands(condition)
             .results([bool_ty])
             .regions(match_region, mismatch_region)
@@ -539,17 +498,8 @@ fn emit_logical_list_pattern_suffix<'db>(
     };
     let yield_op = scf::Yield::operands([then_value]).build(builder.ir, location);
     builder.ir.push_op(then_block, yield_op.op_ref());
-    let then_region = builder.ir.create_region(RegionData {
-        location,
-        blocks: trunk_ir::smallvec::smallvec![then_block],
-        parent_op: None,
-    });
-    let else_block = builder.ir.create_block(BlockData {
-        location,
-        args: vec![],
-        ops: Default::default(),
-        parent_region: None,
-    });
+    let then_region = builder.ir.create_region(location, [then_block]);
+    let else_block = builder.ir.create_block(location, []);
     let false_value = arith::Constant::operands()
         .value(Attribute::Bool(false))
         .results(bool_ty)
@@ -558,11 +508,7 @@ fn emit_logical_list_pattern_suffix<'db>(
     let yield_op =
         scf::Yield::operands([false_value.result(builder.ir)]).build(builder.ir, location);
     builder.ir.push_op(else_block, yield_op.op_ref());
-    let else_region = builder.ir.create_region(RegionData {
-        location,
-        blocks: trunk_ir::smallvec::smallvec![else_block],
-        parent_op: None,
-    });
+    let else_region = builder.ir.create_region(location, [else_block]);
     let guarded = scf::If::operands(non_empty.result(builder.ir))
         .results([bool_ty])
         .regions(then_region, else_region)
