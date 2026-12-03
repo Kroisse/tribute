@@ -41,9 +41,9 @@ impl RewritePattern for BooleanSignedArithPattern {
         op: OpRef,
         rewriter: &mut PatternRewriter<'_>,
     ) -> Option<()> {
-        let &[lhs, rhs] = ctx.op_operands(op) else {
-            return None;
-        };
+        // Each root declares exactly two operands.
+        let operands = ctx.op_operands(op);
+        let (lhs, rhs) = (operands[0], operands[1]);
         if !core::I1::matches(ctx, ctx.value_ty(lhs)) {
             return None;
         }
