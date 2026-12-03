@@ -199,11 +199,7 @@ fn malformed_callable_bodies_fail_before_ownership_analysis_without_mutation() {
         "core.module @test { func.func @extra() { func.return } }",
     );
     let op = module.ops(&ctx)[0];
-    let extra = ctx.create_region(trunk_ir::RegionData {
-        location: ctx.op(op).location,
-        blocks: Default::default(),
-        parent_op: None,
-    });
+    let extra = ctx.create_region(ctx.op(op).location, []);
     ctx.push_op_region(op, extra);
     let before: trunk_ir::RegionList = ctx.op_regions(op).collect();
     let error = production_plan(&ctx, module).expect_err("multiple bodies");
@@ -220,11 +216,7 @@ fn malformed_callable_bodies_fail_before_ownership_analysis_without_mutation() {
 fn revalidation_rejects_a_declaration_changed_to_an_empty_body() {
     let (mut ctx, module, plan) = build("core.module @test { func.func @external() }");
     let op = module.ops(&ctx)[0];
-    let body = ctx.create_region(trunk_ir::RegionData {
-        location: ctx.op(op).location,
-        blocks: Default::default(),
-        parent_op: None,
-    });
+    let body = ctx.create_region(ctx.op(op).location, []);
     ctx.push_op_region(op, body);
     let before = module.op().display(&ctx).to_string();
     let error = plan
@@ -1530,7 +1522,7 @@ fn a_cell_read_acquires_its_own_unit() {
 
     let (get, old) = first_read(&ctx, &plan, "read_then_replace");
     materialize(&mut ctx, module, &plan).expect("typed RC materialization");
-    let block = ctx.op(get).parent_block.unwrap();
+    let block = get.parent_block(&ctx).unwrap();
     let ops = &ctx.block(block).ops;
     let position = |found: &dyn Fn(OpRef) -> bool| ops.iter().position(|&op| found(op)).unwrap();
     let acquire = position(&|op| {
@@ -1597,7 +1589,7 @@ fn rc_position(ctx: &IrContext, block: BlockRef, retain: bool, value: ValueRef) 
 }
 
 fn op_position(ctx: &IrContext, op: OpRef) -> (BlockRef, usize) {
-    let block = ctx.op(op).parent_block.unwrap();
+    let block = op.parent_block(ctx).unwrap();
     let position = ctx.block(block).ops.iter().position(|&other| other == op);
     (block, position.unwrap())
 }
@@ -3190,7 +3182,7 @@ fn plan_revalidation_requires_the_exact_reachable_function_set() {
     assert_eq!(module.op().display(&ctx).to_string(), before);
 
     let detached = plan.functions[1].operation;
-    let parent = ctx.op(detached).parent_block.expect("module block");
+    let parent = detached.parent_block(&ctx).expect("module block");
     ctx.remove_op_from_block(parent, detached);
     let before = module.op().display(&ctx).to_string();
     let error = plan

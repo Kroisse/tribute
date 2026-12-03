@@ -388,7 +388,6 @@ mod tests {
     use crate::dialect::func;
     use crate::location::Span;
     use crate::*;
-    use smallvec::smallvec;
 
     fn test_ctx() -> (IrContext, Location) {
         let mut ctx = IrContext::new();
@@ -439,19 +438,10 @@ mod tests {
 
     fn simple_func(ctx: &mut IrContext, loc: Location, name: &str) -> OpRef {
         let fn_ty = fn_type(ctx);
-        let entry = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let entry = ctx.create_block(loc, []);
         let ret = func::Return::operands(std::iter::empty()).build(ctx, loc);
         ctx.push_op(entry, ret.op_ref());
-        let body = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![entry],
-            parent_op: None,
-        });
+        let body = ctx.create_region(loc, [entry]);
         func::Func::operands()
             .sym_name(ctx.intern_str(name))
             .r#type(fn_ty)
@@ -463,12 +453,7 @@ mod tests {
     fn func_that_calls(ctx: &mut IrContext, loc: Location, name: &str, callees: &[&str]) -> OpRef {
         let fn_ty = fn_type(ctx);
         let i32_ty = i32_type(ctx);
-        let entry = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let entry = ctx.create_block(loc, []);
         for callee in callees {
             let call = func::Call::operands(std::iter::empty())
                 .callee(SymbolPath::new([*callee]))
@@ -478,11 +463,7 @@ mod tests {
         }
         let ret = func::Return::operands(std::iter::empty()).build(ctx, loc);
         ctx.push_op(entry, ret.op_ref());
-        let body = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![entry],
-            parent_op: None,
-        });
+        let body = ctx.create_region(loc, [entry]);
         func::Func::operands()
             .sym_name(ctx.intern_str(name))
             .r#type(fn_ty)
@@ -497,20 +478,11 @@ mod tests {
     }
 
     fn build_module_op(ctx: &mut IrContext, loc: Location, name: &str, ops: Vec<OpRef>) -> OpRef {
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let block = ctx.create_block(loc, []);
         for op in ops {
             ctx.push_op(block, op);
         }
-        let region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![block],
-            parent_op: None,
-        });
+        let region = ctx.create_region(loc, [block]);
         let module_data = OperationDataBuilder::new(loc, "core.module")
             .attr("sym_name", Attribute::String(ctx.intern_str(name)))
             .region(region)

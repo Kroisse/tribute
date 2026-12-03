@@ -246,11 +246,10 @@ impl OpRewritePattern for FuncSignatureConversionPattern {
 mod tests {
     use super::*;
 
-    use crate::context::{BlockArgData, BlockData, IrContext, OperationDataBuilder, RegionData};
+    use crate::context::{BlockArgData, IrContext, OperationDataBuilder};
     use crate::location::Span;
     use crate::rewrite::{ConversionTarget, Module, PatternApplicator, TypeConverter};
     use crate::types::{Attribute, TypeDataBuilder};
-    use smallvec::smallvec;
     fn test_ctx() -> (IrContext, crate::types::Location) {
         let mut ctx = IrContext::new();
         let path = ctx.intern_path("test.trb");
@@ -271,20 +270,11 @@ mod tests {
     }
 
     fn make_module(ctx: &mut IrContext, loc: crate::types::Location, ops: Vec<OpRef>) -> Module {
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let block = ctx.create_block(loc, []);
         for op in ops {
             ctx.push_op(block, op);
         }
-        let region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![block],
-            parent_op: None,
-        });
+        let region = ctx.create_region(loc, [block]);
         let module_data = OperationDataBuilder::new(loc, "core.module")
             .attr("sym_name", Attribute::String(ctx.intern_str("test")))
             .region(region)
@@ -301,23 +291,14 @@ mod tests {
         func_type: TypeRef,
         param_types: &[TypeRef],
     ) -> OpRef {
-        let entry_block = ctx.create_block(BlockData {
-            location: loc,
-            args: param_types
-                .iter()
-                .map(|&ty| BlockArgData {
-                    ty,
-                    attrs: Default::default(),
-                })
-                .collect(),
-            ops: smallvec![],
-            parent_region: None,
-        });
-        let body = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![entry_block],
-            parent_op: None,
-        });
+        let entry_block = ctx.create_block(
+            loc,
+            param_types.iter().map(|&ty| BlockArgData {
+                ty,
+                attrs: Default::default(),
+            }),
+        );
+        let body = ctx.create_region(loc, [entry_block]);
         let f = func::Func::operands()
             .sym_name(name)
             .r#type(func_type)

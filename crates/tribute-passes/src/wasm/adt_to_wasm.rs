@@ -1158,7 +1158,7 @@ mod tests {
         let fresh = wasm_gc_dialect::ArrayNew::from_op(&ctx, ops[12]).unwrap();
         assert_eq!(returned, fresh.result(&ctx));
         let block_arg = |index| {
-            let func_block = ctx.op(ops[0]).parent_block.unwrap();
+            let func_block = ops[0].parent_block(&ctx).unwrap();
             ctx.block_arg(func_block, index)
         };
         assert_eq!(fresh.init(&ctx), block_arg(3));

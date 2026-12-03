@@ -80,9 +80,8 @@ pub fn inline_single_call(
 
     if is_tail {
         // Replace the tail-call terminator with an equivalent `func.return`.
-        let caller_block = ctx
-            .op(call_op)
-            .parent_block
+        let caller_block = call_op
+            .parent_block(ctx)
             .ok_or(InlineError::CallOpDetached)?;
         let new_ret = func::Return::operands(ret_values).build(ctx, call_loc);
         ctx.insert_op_before(caller_block, call_op, new_ret.op_ref());
@@ -123,9 +122,8 @@ fn splice_callee_body_before(
         return Err(InlineError::NotAFunc);
     }
 
-    let caller_block = ctx
-        .op(call_op)
-        .parent_block
+    let caller_block = call_op
+        .parent_block(ctx)
         .ok_or(InlineError::CallOpDetached)?;
 
     // Callee body & entry block (must be single-block).
@@ -411,7 +409,6 @@ mod mechanics {
     use crate::location::Span;
     use crate::ops::VariadicResults;
     use crate::*;
-    use smallvec::smallvec;
     fn test_ctx() -> (IrContext, Location) {
         let mut ctx = IrContext::new();
         let path = ctx.intern_path("test.trb");
@@ -438,25 +435,16 @@ mod mechanics {
         let fn_ty =
             crate::dialect::func::func_sig(ctx, param_tys.iter().copied(), std::iter::once(ret_ty))
                 .as_type_ref();
-        let entry = ctx.create_block(BlockData {
-            location: loc,
-            args: param_tys
-                .iter()
-                .map(|&ty| BlockArgData {
-                    ty,
-                    attrs: Default::default(),
-                })
-                .collect(),
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let entry = ctx.create_block(
+            loc,
+            param_tys.iter().map(|&ty| BlockArgData {
+                ty,
+                attrs: Default::default(),
+            }),
+        );
         let args: Vec<_> = ctx.block_args(entry).to_vec();
         body_builder(ctx, entry, &args);
-        let body = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![entry],
-            parent_op: None,
-        });
+        let body = ctx.create_region(loc, [entry]);
         func::Func::operands()
             .sym_name(ctx.intern_str(name))
             .r#type(fn_ty)
@@ -466,20 +454,11 @@ mod mechanics {
     }
 
     fn build_simple_module(ctx: &mut IrContext, loc: Location, ops: Vec<OpRef>) -> OpRef {
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let block = ctx.create_block(loc, []);
         for op in ops {
             ctx.push_op(block, op);
         }
-        let region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![block],
-            parent_op: None,
-        });
+        let region = ctx.create_region(loc, [block]);
         let module_data = OperationDataBuilder::new(loc, "core.module")
             .attr("sym_name", Attribute::String(ctx.intern_str("test")))
             .region(region)
@@ -622,18 +601,8 @@ mod mechanics {
             i32_ty,
             |ctx, entry, args| {
                 // then/else blocks
-                let then_b = ctx.create_block(BlockData {
-                    location: loc,
-                    args: vec![],
-                    ops: smallvec![],
-                    parent_region: None,
-                });
-                let else_b = ctx.create_block(BlockData {
-                    location: loc,
-                    args: vec![],
-                    ops: smallvec![],
-                    parent_region: None,
-                });
+                let then_b = ctx.create_block(loc, []);
+                let else_b = ctx.create_block(loc, []);
                 let cond_br = cf::CondBr::operands(args[0])
                     .successors(then_b, else_b)
                     .build(ctx, loc);
@@ -660,10 +629,8 @@ mod mechanics {
         let entry_block = ctx.region(body).blocks[0];
         let then_b = ctx.op_successor(ctx.block(entry_block).ops[0], 0).unwrap();
         let else_b = ctx.op_successor(ctx.block(entry_block).ops[0], 1).unwrap();
-        ctx.region_mut(body).blocks.push(then_b);
-        ctx.region_mut(body).blocks.push(else_b);
-        ctx.block_mut(then_b).parent_region = Some(body);
-        ctx.block_mut(else_b).parent_region = Some(body);
+        ctx.push_block(body, then_b);
+        ctx.push_block(body, else_b);
 
         let caller = build_func(&mut ctx, loc, "caller", &[], i32_ty, |ctx, entry, _args| {
             let c = crate::dialect::arith::Constant::operands()
@@ -804,7 +771,6 @@ mod pass {
     use crate::location::Span;
     use crate::ops::VariadicResults;
     use crate::*;
-    use smallvec::smallvec;
 
     /// The symbol named `name` in the root module of `module`.
     fn root_symbol(ctx: &IrContext, module: Module, name: &str) -> OpRef {
@@ -837,25 +803,16 @@ mod pass {
         let fn_ty =
             crate::dialect::func::func_sig(ctx, param_tys.iter().copied(), std::iter::once(ret_ty))
                 .as_type_ref();
-        let entry = ctx.create_block(BlockData {
-            location: loc,
-            args: param_tys
-                .iter()
-                .map(|&ty| BlockArgData {
-                    ty,
-                    attrs: Default::default(),
-                })
-                .collect(),
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let entry = ctx.create_block(
+            loc,
+            param_tys.iter().map(|&ty| BlockArgData {
+                ty,
+                attrs: Default::default(),
+            }),
+        );
         let args: Vec<_> = ctx.block_args(entry).to_vec();
         body_builder(ctx, entry, &args);
-        let body = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![entry],
-            parent_op: None,
-        });
+        let body = ctx.create_region(loc, [entry]);
         func::Func::operands()
             .sym_name(ctx.intern_str(name))
             .r#type(fn_ty)
@@ -865,20 +822,11 @@ mod pass {
     }
 
     fn build_module(ctx: &mut IrContext, loc: Location, ops: Vec<OpRef>) -> Module {
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let block = ctx.create_block(loc, []);
         for op in ops {
             ctx.push_op(block, op);
         }
-        let region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![block],
-            parent_op: None,
-        });
+        let region = ctx.create_region(loc, [block]);
         let module_data = OperationDataBuilder::new(loc, "core.module")
             .attr("sym_name", Attribute::String(ctx.intern_str("test")))
             .region(region)
@@ -1124,12 +1072,7 @@ mod pass {
         let (mut ctx, loc) = test_ctx();
         let i32_ty = i32_type(&mut ctx);
 
-        let entry = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let entry = ctx.create_block(loc, []);
         let c = crate::dialect::arith::Constant::operands()
             .value(Attribute::Int(1))
             .results(i32_ty)
@@ -1138,11 +1081,7 @@ mod pass {
         ctx.push_op(entry, c.op_ref());
         let ret = func::Return::operands([c_result]).build(&mut ctx, loc);
         ctx.push_op(entry, ret.op_ref());
-        let body = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![entry],
-            parent_op: None,
-        });
+        let body = ctx.create_region(loc, [entry]);
 
         let fn_ty = crate::dialect::func::func_sig(&mut ctx, [], [i32_ty]).as_type_ref();
         let helper_data = OperationDataBuilder::new(loc, "func.func")

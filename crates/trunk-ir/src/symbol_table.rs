@@ -169,14 +169,9 @@ impl InfallibleAnalysis for SymbolTable {}
 /// The table a reference held by `op` is looked up in: `op` itself if it is a
 /// module, and the nearest module enclosing it otherwise.
 pub fn nearest_table(ctx: &IrContext, op: OpRef) -> Option<OpRef> {
-    let mut current = Some(op);
-    while let Some(op) = current {
-        if core::Module::matches(ctx, op) {
-            return Some(op);
-        }
-        current = parent_op(ctx, op);
-    }
-    None
+    std::iter::once(op)
+        .chain(op.ancestors(ctx))
+        .find(|&op| core::Module::matches(ctx, op))
 }
 
 /// The path of the symbol `op` from the root module: the names of the
@@ -185,8 +180,9 @@ pub fn nearest_table(ctx: &IrContext, op: OpRef) -> Option<OpRef> {
 /// its operation.
 pub fn qualified_name(ctx: &IrContext, op: OpRef) -> Option<SymbolPath> {
     let name = ctx.op_attrs(op).get_str(SYM_NAME)?;
-    let module =
-        parent_op(ctx, op).map_or_else(SymbolPath::root, |parent| module_path(ctx, parent));
+    let module = op
+        .parent_op(ctx)
+        .map_or_else(SymbolPath::root, |parent| module_path(ctx, parent));
     Some(module.child(name))
 }
 
@@ -205,22 +201,13 @@ pub fn link_name(ctx: &IrContext, op: OpRef) -> Option<Symbol> {
 /// The root-qualified path of the modules enclosing `op`, including `op`
 /// itself if it is a module.
 fn module_path(ctx: &IrContext, op: OpRef) -> SymbolPath {
-    let mut path = Vec::new();
-    let mut current = Some(op);
-    while let Some(op) = current {
-        let parent = parent_op(ctx, op);
-        // The root module has no parent and contributes nothing.
-        if core::Module::matches(ctx, op) && parent.is_some() {
-            path.extend(ctx.op_attrs(op).get_str(SYM_NAME).map(Symbol::new));
-        }
-        current = parent;
-    }
+    // The root module has no parent and contributes nothing.
+    let path: Vec<_> = std::iter::once(op)
+        .chain(op.ancestors(ctx))
+        .filter(|&op| core::Module::matches(ctx, op) && op.parent_op(ctx).is_some())
+        .filter_map(|op| ctx.op_attrs(op).get_str(SYM_NAME).map(Symbol::new))
+        .collect();
     SymbolPath::new(path.into_iter().rev())
-}
-
-fn parent_op(ctx: &IrContext, op: OpRef) -> Option<OpRef> {
-    let block = ctx.op(op).parent_block?;
-    ctx.region(ctx.block(block).parent_region?).parent_op
 }
 
 #[cfg(test)]

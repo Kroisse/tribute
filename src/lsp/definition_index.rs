@@ -114,7 +114,6 @@ pub enum ResolvedTarget {
     /// Reference to a struct field.
     Field { owner: Symbol, name: Symbol },
     /// Reference to something else (builtin, module, etc.).
-    #[allow(dead_code)]
     Other { name: Symbol },
 }
 

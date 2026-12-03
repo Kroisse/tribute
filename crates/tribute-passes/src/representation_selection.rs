@@ -317,9 +317,8 @@ fn place_box_access(ctx: &mut IrContext, op: OpRef) -> Result<(), SelectionError
     let Some(access) = DynValueAccess::get(ctx, op) else {
         return Ok(());
     };
-    let block = ctx
-        .op(op)
-        .parent_block
+    let block = op
+        .parent_block(ctx)
         .expect("an operation that accesses a value belongs to a block");
     let location = ctx.op(op).location;
     if let Some(index) = access.accessed_operand(ctx) {
@@ -377,7 +376,7 @@ fn cast_boxes(ctx: &mut IrContext, op: OpRef) {
         ctx.remove_op(replacement.op_ref());
         return;
     }
-    let block = ctx.op(op).parent_block.expect("a cast belongs to a block");
+    let block = op.parent_block(ctx).expect("a cast belongs to a block");
     ctx.insert_op_before(block, op, replacement.op_ref());
     ctx.replace_all_uses(output, replacement.result(ctx));
     trunk_ir::rewrite::erase_op(ctx, op);

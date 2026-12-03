@@ -87,12 +87,11 @@ mod tests {
     use super::*;
 
     use trunk_ir::SymbolPath;
-    use trunk_ir::context::{BlockArgData, BlockData, RegionData};
+    use trunk_ir::context::BlockArgData;
     use trunk_ir::dialect::core;
     use trunk_ir::location::Span;
     use trunk_ir::ops::DialectOp;
     use trunk_ir::rewrite::{ConversionTarget, Module, PatternApplicator, TypeConverter};
-    use trunk_ir::smallvec::smallvec;
     use trunk_ir::types::TypeDataBuilder;
 
     fn test_ctx() -> (IrContext, trunk_ir::types::Location) {
@@ -103,20 +102,11 @@ mod tests {
     }
 
     fn make_module(ctx: &mut IrContext, loc: trunk_ir::types::Location, ops: Vec<OpRef>) -> Module {
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let block = ctx.create_block(loc, []);
         for op in ops {
             ctx.push_op(block, op);
         }
-        let region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![block],
-            parent_op: None,
-        });
+        let region = ctx.create_region(loc, [block]);
         let module = OperationDataBuilder::new(loc, "core.module")
             .attr("sym_name", Attribute::String(ctx.intern_str("test")))
             .region(region)
@@ -132,23 +122,14 @@ mod tests {
         signature: TypeRef,
         inputs: &[TypeRef],
     ) -> OpRef {
-        let entry = ctx.create_block(BlockData {
-            location: loc,
-            args: inputs
-                .iter()
-                .map(|&ty| BlockArgData {
-                    ty,
-                    attrs: Default::default(),
-                })
-                .collect(),
-            ops: smallvec![],
-            parent_region: None,
-        });
-        let body = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![entry],
-            parent_op: None,
-        });
+        let entry = ctx.create_block(
+            loc,
+            inputs.iter().map(|&ty| BlockArgData {
+                ty,
+                attrs: Default::default(),
+            }),
+        );
+        let body = ctx.create_region(loc, [entry]);
         wasm::Func::operands()
             .sym_name(name)
             .r#type(signature)

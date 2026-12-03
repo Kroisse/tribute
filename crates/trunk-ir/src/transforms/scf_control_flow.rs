@@ -86,7 +86,7 @@ impl InfallibleAnalysis for StructuredControlAnalysis {}
 /// all leave the callable (`design/ir.md`, "Interface와 flag"). A block never
 /// ends in such an operation itself.
 pub fn ends_its_block(ctx: &IrContext, op: OpRef) -> bool {
-    let Some(block) = ctx.op(op).parent_block else {
+    let Some(block) = op.parent_block(ctx) else {
         return false;
     };
     match ctx.block(block).ops.as_slice() {

@@ -407,7 +407,12 @@ continue after its enclosing structured region. It is not a generic
 terminator marker: `scf.yield`, `scf.break`, and `scf.continue` transfer within
 structured control flow and do not satisfy it. Dialects register only their
 verified callable exits, including ordinary `func.return`, proper tail
-transfers, traps, and unreachable control flow. An arm of a result-producing
+transfers, traps, and unreachable control flow. The model also states whether
+the exit returns to the callable's caller, as `func.return` does, or never
+returns there, as a proper tail transfer, a trap, or an unreachable point
+does. A consumer that requires a non-returning exit, such as a delimiter body
+that must end in a proper tail transfer, asks the interface rather than listing
+operation names. An arm of a result-producing
 operation that selects one region may end with a verified `CallableExit`
 instead of `scf.yield`; such an arm produces no value and the operation's
 results come from its yielding arms. Source `become` ends a tail-position arm

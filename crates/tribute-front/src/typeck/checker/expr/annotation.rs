@@ -1,11 +1,46 @@
 //! Type annotations written in a function body, converted with the body's
 //! inference variables.
 
-use trunk_ir::SymbolPath;
+use trunk_ir::Symbol;
 
-use crate::ast::{AbilityRow, Type};
+use crate::ast::{AbilityRow, NodeId, Type, TypeAnnotation};
 use crate::typeck::checker::TypeChecker;
+use crate::typeck::checker::annotation_lowering::AnnotationLowering;
+use crate::typeck::context::ModuleTypeEnv;
 use crate::typeck::func_context::FunctionInferenceContext;
+
+/// Annotations in a function body: type parameters and row names come from
+/// the body's scope, `_` is a fresh inference variable, and each annotation
+/// is lowered once.
+struct BodyLowering<'c, 'a, 'db> {
+    ctx: &'c mut FunctionInferenceContext<'a, 'db>,
+}
+
+impl<'db> AnnotationLowering<'db> for BodyLowering<'_, '_, 'db> {
+    fn env(&self) -> &ModuleTypeEnv<'db> {
+        self.ctx.env()
+    }
+
+    fn type_parameter(&mut self, name: &Symbol) -> Option<Type<'db>> {
+        self.ctx.annotation_type_parameter(name)
+    }
+
+    fn infer(&mut self) -> Type<'db> {
+        self.ctx.fresh_type_var()
+    }
+
+    fn row(&mut self, checker: &TypeChecker<'db>, abilities: &[TypeAnnotation]) -> AbilityRow<'db> {
+        checker.ability_annotations_to_row_with_ctx(self.ctx, abilities)
+    }
+
+    fn memoized(&self, node: NodeId) -> Option<Type<'db>> {
+        self.ctx.annotation_type(node)
+    }
+
+    fn memoize(&mut self, node: NodeId, ty: Type<'db>) {
+        self.ctx.record_annotation_type(node, ty);
+    }
+}
 
 impl<'db> TypeChecker<'db> {
     /// Convert a type annotation to a Type within a function body.
@@ -14,78 +49,9 @@ impl<'db> TypeChecker<'db> {
     pub(super) fn annotation_to_type_with_ctx(
         &self,
         ctx: &mut FunctionInferenceContext<'_, 'db>,
-        ann: &crate::ast::TypeAnnotation,
+        ann: &TypeAnnotation,
     ) -> Type<'db> {
-        use crate::ast::TypeAnnotationKind;
-
-        if let Some(ty) = ctx.annotation_type(ann.id) {
-            return ty;
-        }
-        let ty = match &ann.kind {
-            TypeAnnotationKind::Named(name) if ctx.annotation_type_parameter(name).is_some() => ctx
-                .annotation_type_parameter(name)
-                .expect("known signature parameter"),
-            TypeAnnotationKind::Named(name) => {
-                if let Some(ty) = ctx.primitive_type(name) {
-                    ty
-                } else {
-                    let ty = ctx.named_type_in_scope(
-                        SymbolPath::new([name.clone()]),
-                        vec![],
-                        self.current_prefix(),
-                    );
-                    self.check_nominal_arity(ann, ty, false)
-                }
-            }
-            TypeAnnotationKind::Path(parts) => {
-                let ty = ctx.path_type(parts);
-                self.check_nominal_arity(ann, ty, false)
-            }
-            TypeAnnotationKind::App {
-                ctor,
-                row_args,
-                args,
-            } => {
-                if let Some((id, name)) = self.applied_nominal(ctor) {
-                    let row_args = row_args
-                        .iter()
-                        .map(|row| self.ability_annotations_to_row_with_ctx(ctx, row))
-                        .collect();
-                    let arg_types: Vec<Type<'db>> = args
-                        .iter()
-                        .map(|a| self.annotation_to_type_with_ctx(ctx, a))
-                        .collect();
-                    let ty = ctx.named_type_with_id(id, name, row_args, arg_types);
-                    self.check_nominal_arity(ann, ty, true)
-                } else {
-                    ctx.error_type()
-                }
-            }
-            TypeAnnotationKind::Func {
-                params,
-                result,
-                abilities,
-            } => {
-                let param_types: Vec<Type<'db>> = params
-                    .iter()
-                    .map(|p| self.annotation_to_type_with_ctx(ctx, p))
-                    .collect();
-                let result_ty = self.annotation_to_type_with_ctx(ctx, result);
-                let effect = self.ability_annotations_to_row_with_ctx(ctx, abilities);
-                ctx.func_type(param_types, result_ty, effect)
-            }
-            TypeAnnotationKind::Tuple(elems) => {
-                let elem_types: Vec<Type<'db>> = elems
-                    .iter()
-                    .map(|e| self.annotation_to_type_with_ctx(ctx, e))
-                    .collect();
-                ctx.tuple_type(elem_types)
-            }
-            TypeAnnotationKind::Infer => ctx.fresh_type_var(),
-            TypeAnnotationKind::Error => ctx.error_type(),
-        };
-        ctx.record_annotation_type(ann.id, ty);
-        ty
+        self.lower_annotation(&mut BodyLowering { ctx }, ann)
     }
 
     /// Convert the ability row written in a function type or a lambda's

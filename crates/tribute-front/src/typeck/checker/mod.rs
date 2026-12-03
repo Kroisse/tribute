@@ -23,6 +23,7 @@
 //! - `diagnostics`: Source-oriented rendering of inference failures
 //! - `expr`: Expression type checking - uses FunctionInferenceContext
 
+mod annotation_lowering;
 mod become_check;
 mod collect;
 mod diagnostics;
@@ -138,7 +139,6 @@ pub(crate) struct FunctionCheck<'db> {
 
 /// Type checking mode.
 #[derive(Clone, Debug)]
-#[allow(dead_code)]
 pub enum Mode<'db> {
     /// Infer the type of an expression.
     Infer,

@@ -3,111 +3,26 @@
 //! This pass transforms `func.call @"std::Int::(+)"(a, b)` → `arith.addi(a, b)`, etc.
 //! It runs in the shared pipeline before backend-specific lowering, handling
 //! arithmetic and comparison intrinsics declared in the prelude for Int, Nat, and Float.
-
-use rustc_hash::FxHashMap as HashMap;
-use rustc_hash::FxHashSet as HashSet;
-use std::ops::ControlFlow;
+//!
+//! A declaration is selected by its verified compiler intrinsic identity and
+//! complete signature. An operator may also be a first-class value, so a
+//! declaration referenced other than as the callee of a lowered call keeps
+//! its `abi = "intrinsic"` binding without the identity. A declaration
+//! nothing else references is removed.
 
 use tribute_ir::dialect::tribute_control::COMPILER_INTRINSIC_ATTR;
 use trunk_ir::analysis::AnalysisCache;
-use trunk_ir::context::{BlockArgData, BlockData, IrContext, RegionData};
-use trunk_ir::dialect::arith;
-use trunk_ir::dialect::core;
-use trunk_ir::dialect::func;
-use trunk_ir::ops::{DialectOp, DialectType};
+use trunk_ir::context::IrContext;
+use trunk_ir::dialect::{arith, core, func};
+use trunk_ir::ops::DialectType;
 use trunk_ir::pass::{Pass, PassRunResult};
 use trunk_ir::refs::{OpRef, TypeRef, ValueRef};
-use trunk_ir::rewrite::{
-    Module, OpRewritePattern, PatternApplicator, PatternRewriter, TypeConverter,
-};
-use trunk_ir::symbol_table::SymbolTable;
-use trunk_ir::types::{Attribute, Location};
-use trunk_ir::walk::{WalkAction, walk_op};
-use trunk_ir::{Symbol, SymbolPath};
+use trunk_ir::rewrite::PatternRewriter;
+use trunk_ir::types::Location;
 
-/// Lower intrinsic arithmetic/comparison calls to arith dialect operations.
-///
-/// Direct calls are rewritten inline (e.g. `func.call @"std::Int::+"(a,b)` →
-/// `arith.addi`). Intrinsic `func.func` declarations — which originally
-/// contain only `func.unreachable` — are given a real body so they remain
-/// valid when used as first-class values (closures, `func.constant`, etc.).
-pub(crate) fn lower_intrinsic_to_arith(ctx: &mut IrContext, module: Module) {
-    let intrinsic_map = arith_intrinsic_map();
-    let eligible: HashSet<SymbolPath> = module
-        .ops(ctx)
-        .iter()
-        .copied()
-        .filter_map(|op| {
-            let function = func::Func::from_op(ctx, op).ok()?;
-            let symbol = SymbolPath::new([function.sym_name(ctx)]);
-            (ctx.op_attrs(op)
-                .get_str(COMPILER_INTRINSIC_ATTR)
-                .is_some_and(|identity| symbol == [identity])
-                && intrinsic_map.get(&symbol).is_some_and(|mapping| {
-                    exact_signature(ctx, function.r#type(ctx), &symbol, mapping)
-                }))
-            .then_some(symbol)
-        })
-        .collect();
+use crate::intrinsic_lowering::{IntrinsicLowering, lower_intrinsics};
 
-    let mut applicator = PatternApplicator::new(TypeConverter::new());
-    applicator = applicator
-        .add_pattern(ArithIntrinsicPattern {
-            map: &intrinsic_map,
-            eligible: &eligible,
-        })
-        .add_pattern(ArithIntrinsicFuncDeclPattern {
-            intrinsic_map: &intrinsic_map,
-            eligible: &eligible,
-        });
-    applicator.apply_partial(ctx, module);
-
-    // Every call was rewritten against the authenticated identity, so this
-    // pass is its last reader. A bodyless declaration nothing references any
-    // more is removed; one still referenced as a value keeps only its
-    // `abi = "intrinsic"` binding. A declaration given a body above is an
-    // ordinary definition now.
-    let declarations: Vec<OpRef> = module
-        .ops(ctx)
-        .iter()
-        .copied()
-        .filter(|&op| {
-            func::Func::from_op(ctx, op).is_ok_and(|function| {
-                eligible.contains(&SymbolPath::new([
-                    Symbol::new(function.sym_name(ctx)).clone()
-                ]))
-            })
-        })
-        .collect();
-    if declarations.is_empty() {
-        return;
-    }
-    let symbols = SymbolTable::collect(ctx, module);
-    let mut referenced = HashSet::default();
-    let _ = walk_op::<()>(ctx, module.op(), &mut |op| {
-        for value in ctx.op(op).attributes.values() {
-            if let Attribute::SymbolRef(reference) = value
-                && let Some(target) = symbols.resolve(ctx, op, reference)
-                && target != op
-            {
-                referenced.insert(target);
-            }
-        }
-        ControlFlow::Continue(WalkAction::Advance)
-    });
-    for declaration in declarations {
-        if ctx.op_has_regions(declaration) || referenced.contains(&declaration) {
-            ctx.op_attrs_mut(declaration)
-                .remove(COMPILER_INTRINSIC_ATTR);
-        } else {
-            ctx.detach_op(declaration);
-            ctx.remove_op(declaration);
-        }
-    }
-}
-
-/// Lowers intrinsic arithmetic and comparison calls to `arith` operations and
-/// gives intrinsic declarations a body.
+/// Lowers intrinsic arithmetic and comparison calls to `arith` operations.
 pub struct LowerIntrinsicToArith;
 
 impl Pass for LowerIntrinsicToArith {
@@ -123,387 +38,229 @@ impl Pass for LowerIntrinsicToArith {
         target: core::Module,
         _analyses: &mut AnalysisCache,
     ) -> PassRunResult {
-        lower_intrinsic_to_arith(ctx, target.into());
+        lower_intrinsics(self, ctx, target.into())?;
         Ok(())
     }
 }
 
+/// A binary `arith` operation.
+#[derive(Clone, Copy)]
+pub(crate) enum BinaryOp {
+    Addi,
+    Subi,
+    Muli,
+    Divsi,
+    Remsi,
+    Divui,
+    Remui,
+    Addf,
+    Subf,
+    Mulf,
+    Divf,
+}
+
 /// What kind of arith operation to emit.
-enum ArithMapping {
+#[derive(Clone, Copy)]
+pub(crate) enum ArithMapping {
     /// Binary arithmetic: addi, addf, subi, etc.
-    BinaryOp(fn(&mut IrContext, Location, ValueRef, ValueRef) -> OpRef),
+    Binary(BinaryOp),
     /// Integer comparison with predicate.
     CmpI(arith::CmpiPredicate),
     /// Float comparison with predicate.
     CmpF(arith::CmpfPredicate),
 }
 
-/// The `arith` lowering of each arithmetic intrinsic, keyed by its path.
-fn arith_intrinsic_map() -> HashMap<SymbolPath, ArithMapping> {
-    let mut map = HashMap::default();
+impl ArithMapping {
+    /// The `arith` lowering of the arithmetic intrinsic `identity`.
+    fn from_identity(identity: &str) -> Option<Self> {
+        use arith::CmpfPredicate as F;
+        use arith::CmpiPredicate as I;
+        let (owner, operator) = identity.strip_prefix("std::")?.split_once("::")?;
+        Some(match (owner, operator) {
+            ("Int" | "Nat", "+") => Self::Binary(BinaryOp::Addi),
+            ("Int" | "Nat", "-") => Self::Binary(BinaryOp::Subi),
+            ("Int" | "Nat", "*") => Self::Binary(BinaryOp::Muli),
+            ("Int", "/") => Self::Binary(BinaryOp::Divsi),
+            ("Int", "%") => Self::Binary(BinaryOp::Remsi),
+            ("Nat", "/") => Self::Binary(BinaryOp::Divui),
+            ("Nat", "%") => Self::Binary(BinaryOp::Remui),
+            ("Int" | "Nat", "==") => Self::CmpI(I::Eq),
+            ("Int" | "Nat", "!=") => Self::CmpI(I::Ne),
+            ("Int", "<") => Self::CmpI(I::Slt),
+            ("Int", "<=") => Self::CmpI(I::Sle),
+            ("Int", ">") => Self::CmpI(I::Sgt),
+            ("Int", ">=") => Self::CmpI(I::Sge),
+            ("Nat", "<") => Self::CmpI(I::Ult),
+            ("Nat", "<=") => Self::CmpI(I::Ule),
+            ("Nat", ">") => Self::CmpI(I::Ugt),
+            ("Nat", ">=") => Self::CmpI(I::Uge),
+            ("Float", "+") => Self::Binary(BinaryOp::Addf),
+            ("Float", "-") => Self::Binary(BinaryOp::Subf),
+            ("Float", "*") => Self::Binary(BinaryOp::Mulf),
+            ("Float", "/") => Self::Binary(BinaryOp::Divf),
+            ("Float", "==") => Self::CmpF(F::Oeq),
+            ("Float", "!=") => Self::CmpF(F::Une),
+            ("Float", "<") => Self::CmpF(F::Olt),
+            ("Float", "<=") => Self::CmpF(F::Ole),
+            ("Float", ">") => Self::CmpF(F::Ogt),
+            ("Float", ">=") => Self::CmpF(F::Oge),
+            _ => return None,
+        })
+    }
 
-    macro_rules! binary {
-        ($name:expr, $op_fn:expr) => {
-            map.insert(SymbolPath::new([$name]), ArithMapping::BinaryOp($op_fn));
+    fn is_float(self) -> bool {
+        matches!(
+            self,
+            Self::Binary(BinaryOp::Addf | BinaryOp::Subf | BinaryOp::Mulf | BinaryOp::Divf)
+                | Self::CmpF(_)
+        )
+    }
+
+    /// Whether `ty` is the complete signature of this operation:
+    /// `(core.i32, core.i32)` or `(core.f64, core.f64)` to the operand type
+    /// or, for a comparison, `core.i1`.
+    fn exact_signature(self, ctx: &IrContext, ty: TypeRef) -> bool {
+        let Some(function) = func::FuncSig::from_type_ref(ctx, ty) else {
+            return false;
         };
-    }
-    macro_rules! cmpi {
-        ($name:expr, $pred:expr) => {
-            map.insert(SymbolPath::new([$name]), ArithMapping::CmpI($pred));
+        let (&[left, right], Some(result)) = (function.inputs(ctx), function.single_result(ctx))
+        else {
+            return false;
         };
-    }
-    macro_rules! cmpf {
-        ($name:expr, $pred:expr) => {
-            map.insert(SymbolPath::new([$name]), ArithMapping::CmpF($pred));
+        let operand = if self.is_float() {
+            core::F64::matches(ctx, left)
+        } else {
+            core::I32::matches(ctx, left)
         };
+        let result = match self {
+            Self::Binary(_) => result == left,
+            Self::CmpI(_) | Self::CmpF(_) => core::I1::matches(ctx, result),
+        };
+        left == right && operand && result
     }
 
-    // --- Int (signed) ---
-    binary!("std::Int::+", |ctx, loc, l, r| arith::Addi::operands(l, r)
-        .build(ctx, loc)
-        .op_ref());
-    binary!("std::Int::-", |ctx, loc, l, r| arith::Subi::operands(l, r)
-        .build(ctx, loc)
-        .op_ref());
-    binary!("std::Int::*", |ctx, loc, l, r| arith::Muli::operands(l, r)
-        .build(ctx, loc)
-        .op_ref());
-    binary!("std::Int::/", |ctx, loc, l, r| arith::Divsi::operands(l, r)
-        .build(ctx, loc)
-        .op_ref());
-    binary!("std::Int::%", |ctx, loc, l, r| arith::Remsi::operands(l, r)
-        .build(ctx, loc)
-        .op_ref());
-    cmpi!("std::Int::==", arith::CmpiPredicate::Eq);
-    cmpi!("std::Int::!=", arith::CmpiPredicate::Ne);
-    cmpi!("std::Int::<", arith::CmpiPredicate::Slt);
-    cmpi!("std::Int::<=", arith::CmpiPredicate::Sle);
-    cmpi!("std::Int::>", arith::CmpiPredicate::Sgt);
-    cmpi!("std::Int::>=", arith::CmpiPredicate::Sge);
-
-    // --- Nat (unsigned) ---
-    binary!("std::Nat::+", |ctx, loc, l, r| arith::Addi::operands(l, r)
-        .build(ctx, loc)
-        .op_ref());
-    binary!("std::Nat::-", |ctx, loc, l, r| arith::Subi::operands(l, r)
-        .build(ctx, loc)
-        .op_ref());
-    binary!("std::Nat::*", |ctx, loc, l, r| arith::Muli::operands(l, r)
-        .build(ctx, loc)
-        .op_ref());
-    binary!("std::Nat::/", |ctx, loc, l, r| arith::Divui::operands(l, r)
-        .build(ctx, loc)
-        .op_ref());
-    binary!("std::Nat::%", |ctx, loc, l, r| arith::Remui::operands(l, r)
-        .build(ctx, loc)
-        .op_ref());
-    cmpi!("std::Nat::==", arith::CmpiPredicate::Eq);
-    cmpi!("std::Nat::!=", arith::CmpiPredicate::Ne);
-    cmpi!("std::Nat::<", arith::CmpiPredicate::Ult);
-    cmpi!("std::Nat::<=", arith::CmpiPredicate::Ule);
-    cmpi!("std::Nat::>", arith::CmpiPredicate::Ugt);
-    cmpi!("std::Nat::>=", arith::CmpiPredicate::Uge);
-
-    // --- Float ---
-    binary!("std::Float::+", |ctx, loc, l, r| arith::Addf::operands(
-        l, r
-    )
-    .build(ctx, loc)
-    .op_ref());
-    binary!("std::Float::-", |ctx, loc, l, r| arith::Subf::operands(
-        l, r
-    )
-    .build(ctx, loc)
-    .op_ref());
-    binary!("std::Float::*", |ctx, loc, l, r| arith::Mulf::operands(
-        l, r
-    )
-    .build(ctx, loc)
-    .op_ref());
-    binary!("std::Float::/", |ctx, loc, l, r| arith::Divf::operands(
-        l, r
-    )
-    .build(ctx, loc)
-    .op_ref());
-    cmpf!("std::Float::==", arith::CmpfPredicate::Oeq);
-    cmpf!("std::Float::!=", arith::CmpfPredicate::Une);
-    cmpf!("std::Float::<", arith::CmpfPredicate::Olt);
-    cmpf!("std::Float::<=", arith::CmpfPredicate::Ole);
-    cmpf!("std::Float::>", arith::CmpfPredicate::Ogt);
-    cmpf!("std::Float::>=", arith::CmpfPredicate::Oge);
-
-    map
-}
-
-/// Pattern that matches `func.call` to known arithmetic intrinsics and
-/// rewrites them to the corresponding `arith.*` dialect operations.
-struct ArithIntrinsicPattern<'a> {
-    map: &'a HashMap<SymbolPath, ArithMapping>,
-    eligible: &'a HashSet<SymbolPath>,
-}
-
-impl OpRewritePattern for ArithIntrinsicPattern<'_> {
-    type Op = func::Call;
-
-    fn match_and_rewrite(
-        &self,
-        ctx: &mut IrContext,
-        call_op: Self::Op,
-        rewriter: &mut PatternRewriter<'_>,
-    ) -> Option<()> {
-        let op = call_op.op_ref();
-        let callee = call_op.callee(ctx);
-
-        if !self.eligible.contains(callee) {
-            return None;
-        }
-        let mapping = self.map.get(callee)?;
-
-        let loc = ctx.op(op).location;
-        let operands = ctx.op_operands(op).to_vec();
-        let lhs = operands[0];
-        let rhs = operands[1];
-
-        match mapping {
-            ArithMapping::BinaryOp(op_fn) => {
-                let new_op = op_fn(ctx, loc, lhs, rhs);
-                rewriter.replace_op(new_op);
-            }
-            ArithMapping::CmpI(predicate) => {
-                let cmp = arith::Cmpi::operands(lhs, rhs)
-                    .predicate(*predicate)
-                    .build(ctx, loc);
-                rewriter.replace_op(cmp.op_ref());
-            }
-            ArithMapping::CmpF(predicate) => {
-                let cmp = arith::Cmpf::operands(lhs, rhs)
-                    .predicate(*predicate)
-                    .build(ctx, loc);
-                rewriter.replace_op(cmp.op_ref());
-            }
-        }
-
-        Some(())
-    }
-}
-
-/// Pattern that replaces `func.unreachable` bodies in intrinsic operator
-/// declarations with real arith-dialect implementations.
-///
-/// This allows intrinsic operators to work as first-class values (closures,
-/// `func.constant` references) while also removing the `abi = "intrinsic"`
-/// marker so the backend treats them as normal functions.
-struct ArithIntrinsicFuncDeclPattern<'a> {
-    intrinsic_map: &'a HashMap<SymbolPath, ArithMapping>,
-    eligible: &'a HashSet<SymbolPath>,
-}
-
-impl OpRewritePattern for ArithIntrinsicFuncDeclPattern<'_> {
-    type Op = func::Func;
-
-    fn match_and_rewrite(
-        &self,
-        ctx: &mut IrContext,
-        func_op: Self::Op,
-        rewriter: &mut PatternRewriter<'_>,
-    ) -> Option<()> {
-        let op = func_op.op_ref();
-        // Check if this is one of our known arithmetic intrinsics
-        let sym_name = Symbol::new(func_op.sym_name(ctx));
-        if !self.eligible.contains(&SymbolPath::new([sym_name.clone()])) {
-            return None;
-        }
-        let mapping = self
-            .intrinsic_map
-            .get(&SymbolPath::new([sym_name.clone()]))?;
-
-        // External declarations have no body region and must remain
-        // untouched. `Func::body` asserts that the region exists.
-        let old_body = ctx.op_region(op, 0)?;
-
-        let loc = ctx.op(op).location;
-        let func_ty = func_op.r#type(ctx);
-
-        // All mapped intrinsics are binary (lhs, rhs) -> result.
-        // This will panic if a non-binary intrinsic is ever added to the map.
-        let function = func::FuncSig::from_type_ref(ctx, func_ty)
-            .expect("mapped intrinsic declaration must have a valid func.func_sig type");
-        function.single_result(ctx)?;
-        let param_tys: Vec<TypeRef> = function.inputs(ctx).to_vec();
-
-        // Build a new body: entry block with params → arith op → func.return
-        let block_args: Vec<BlockArgData> = param_tys
-            .iter()
-            .map(|&ty| BlockArgData {
-                ty,
-                attrs: Default::default(),
-            })
-            .collect();
-        let body_block = ctx.create_block(BlockData {
-            location: loc,
-            args: block_args,
-            ops: Default::default(),
-            parent_region: None,
-        });
-        let lhs = ctx.block_args(body_block)[0];
-        let rhs = ctx.block_args(body_block)[1];
-
-        let result_op = match mapping {
-            ArithMapping::BinaryOp(op_fn) => op_fn(ctx, loc, lhs, rhs),
-            ArithMapping::CmpI(predicate) => arith::Cmpi::operands(lhs, rhs)
-                .predicate(*predicate)
+    fn build(self, ctx: &mut IrContext, loc: Location, lhs: ValueRef, rhs: ValueRef) -> OpRef {
+        match self {
+            Self::Binary(op) => match op {
+                BinaryOp::Addi => arith::Addi::operands(lhs, rhs).build(ctx, loc).op_ref(),
+                BinaryOp::Subi => arith::Subi::operands(lhs, rhs).build(ctx, loc).op_ref(),
+                BinaryOp::Muli => arith::Muli::operands(lhs, rhs).build(ctx, loc).op_ref(),
+                BinaryOp::Divsi => arith::Divsi::operands(lhs, rhs).build(ctx, loc).op_ref(),
+                BinaryOp::Remsi => arith::Remsi::operands(lhs, rhs).build(ctx, loc).op_ref(),
+                BinaryOp::Divui => arith::Divui::operands(lhs, rhs).build(ctx, loc).op_ref(),
+                BinaryOp::Remui => arith::Remui::operands(lhs, rhs).build(ctx, loc).op_ref(),
+                BinaryOp::Addf => arith::Addf::operands(lhs, rhs).build(ctx, loc).op_ref(),
+                BinaryOp::Subf => arith::Subf::operands(lhs, rhs).build(ctx, loc).op_ref(),
+                BinaryOp::Mulf => arith::Mulf::operands(lhs, rhs).build(ctx, loc).op_ref(),
+                BinaryOp::Divf => arith::Divf::operands(lhs, rhs).build(ctx, loc).op_ref(),
+            },
+            Self::CmpI(predicate) => arith::Cmpi::operands(lhs, rhs)
+                .predicate(predicate)
                 .build(ctx, loc)
                 .op_ref(),
-            ArithMapping::CmpF(predicate) => arith::Cmpf::operands(lhs, rhs)
-                .predicate(*predicate)
+            Self::CmpF(predicate) => arith::Cmpf::operands(lhs, rhs)
+                .predicate(predicate)
                 .build(ctx, loc)
                 .op_ref(),
-        };
-        ctx.push_op(body_block, result_op);
-
-        let result_val = ctx.op_results(result_op)[0];
-        let ret_op = func::Return::operands([result_val]).build(ctx, loc);
-        ctx.push_op(body_block, ret_op.op_ref());
-
-        let body = ctx.create_region(RegionData {
-            location: loc,
-            blocks: trunk_ir::smallvec::smallvec![body_block],
-            parent_op: None,
-        });
-
-        // Detach old body region before replacing
-        ctx.detach_region(old_body);
-
-        let new_func = func::Func::operands()
-            .sym_name(ctx.intern_symbol_text(&sym_name))
-            .r#type(func_ty)
-            .regions(body)
-            .build(ctx, loc)
-            .op_ref();
-        // Do NOT copy the "intrinsic" abi — this is now a real function
-        rewriter.replace_op(new_func);
-        Some(())
+        }
     }
 }
 
-fn exact_signature(
-    ctx: &IrContext,
-    ty: TypeRef,
-    symbol: &SymbolPath,
-    mapping: &ArithMapping,
-) -> bool {
-    let Some(function) = func::FuncSig::from_type_ref(ctx, ty) else {
-        return false;
-    };
-    let [left, right] = function.inputs(ctx) else {
-        return false;
-    };
-    let Some(result) = function.single_result(ctx) else {
-        return false;
-    };
-    if left != right {
-        return false;
+impl IntrinsicLowering for LowerIntrinsicToArith {
+    type Intrinsic = ArithMapping;
+
+    const FAMILY: &'static str = "arithmetic";
+
+    const KEEPS_OTHER_REFERENCES: bool = true;
+
+    fn classify(
+        &self,
+        ctx: &IrContext,
+        function: func::Func,
+        identity: &str,
+    ) -> Option<ArithMapping> {
+        let mapping = ArithMapping::from_identity(identity)?;
+        mapping
+            .exact_signature(ctx, function.r#type(ctx))
+            .then_some(mapping)
     }
-    let operand = ctx.get_type(*left);
-    let result = ctx.get_type(result);
-    let operand_is_i32 = operand.name.is(ctx, "core.i32");
-    let operand_is_f64 = operand.name.is(ctx, "core.f64");
-    match mapping {
-        ArithMapping::BinaryOp(_) => {
-            result.name == operand.name
-                && if symbol
-                    .as_simple()
-                    .is_some_and(|name| name.as_str().starts_with("std::Float::"))
-                {
-                    operand_is_f64
-                } else {
-                    operand_is_i32
-                }
+
+    fn accepts_call(&self, ctx: &IrContext, call: func::Call, _: ArithMapping) -> bool {
+        let op = call.op_ref();
+        ctx.op_operands(op).len() == 2 && ctx.op_results(op).len() == 1
+    }
+
+    fn lower_call(
+        &self,
+        ctx: &mut IrContext,
+        call: func::Call,
+        mapping: ArithMapping,
+        rewriter: &mut PatternRewriter<'_>,
+    ) {
+        let op = call.op_ref();
+        let &[lhs, rhs] = ctx.op_operands(op) else {
+            unreachable!("`accepts_call` checked the operands");
+        };
+        let lowered = mapping.build(ctx, ctx.op(op).location, lhs, rhs);
+        rewriter.replace_op(lowered);
+    }
+
+    /// A declaration still referenced, as a first-class value, keeps its
+    /// binding without the identity, of which this pass is the last reader;
+    /// an unreferenced one is removed. Only a bodyless declaration claims an
+    /// identity, which pre-CPS validation checks.
+    fn lower_declaration(
+        &self,
+        ctx: &mut IrContext,
+        function: func::Func,
+        referenced: bool,
+        rewriter: &mut PatternRewriter<'_>,
+    ) {
+        if !referenced {
+            rewriter.erase_op(vec![]);
+            return;
         }
-        ArithMapping::CmpI(_) => operand_is_i32 && result.name.is(ctx, "core.i1"),
-        ArithMapping::CmpF(_) => operand_is_f64 && result.name.is(ctx, "core.i1"),
+        let op = function.op_ref();
+        let mut attributes = ctx.op(op).attributes.clone();
+        attributes.view_mut(ctx).remove(COMPILER_INTRINSIC_ATTR);
+        let declaration = func::Func::operands()
+            .sym_name(function.sym_name_ref(ctx))
+            .r#type(function.r#type(ctx))
+            .regions(None)
+            .build(ctx, ctx.op(op).location);
+        ctx.op_mut(declaration.op_ref()).attributes = attributes;
+        rewriter.replace_op(declaration.op_ref());
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use trunk_ir::ops::DialectOp;
     use trunk_ir::parser::parse_test_module;
 
-    #[test]
-    fn intrinsic_decl_gets_real_body() {
+    fn lower(input: &str) -> String {
         let mut ctx = IrContext::new();
-        let module = parse_test_module(
-            &mut ctx,
-            r#"
-            core.module @test {
-                func.func @"std::Nat::+"(%0: core.i32, %1: core.i32) -> core.i32
-                    attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::Nat::+"} {
-                ^bb0:
-                    func.unreachable
-                }
-            }
-        "#,
-        );
-
-        lower_intrinsic_to_arith(&mut ctx, module);
-
-        let output = module.op().display(&ctx).to_string();
-        // The declaration should still exist with a real body (not erased)
-        assert!(
-            output.contains(r#"@"std::Nat::+""#),
-            "func decl should not be erased:\n{output}"
-        );
-        // Body should contain arith.addi, not func.unreachable
-        assert!(
-            output.contains("arith.addi"),
-            "body should have arith.addi:\n{output}"
-        );
-        assert!(
-            !output.contains("func.unreachable"),
-            "func.unreachable should be gone:\n{output}"
-        );
-        // The intrinsic abi attribute should be removed
-        assert!(
-            !output.contains(r#"abi = "intrinsic""#),
-            "intrinsic abi attribute should be removed:\n{output}"
-        );
+        let module = parse_test_module(&mut ctx, input);
+        let core = core::Module::from_op(&ctx, module.op()).expect("core.module");
+        LowerIntrinsicToArith
+            .run(&mut ctx, core, &mut Default::default())
+            .unwrap();
+        module.op().display(&ctx).to_string()
     }
 
-    #[test]
-    fn intrinsic_cmpi_gets_real_body() {
+    fn assert_unchanged(input: &str) {
         let mut ctx = IrContext::new();
-        let module = parse_test_module(
-            &mut ctx,
-            r#"
-            core.module @test {
-                func.func @"std::Int::=="(%0: core.i32, %1: core.i32) -> core.i1
-                    attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::Int::=="} {
-                ^bb0:
-                    func.unreachable
-                }
-            }
-        "#,
-        );
-
-        lower_intrinsic_to_arith(&mut ctx, module);
-
-        let output = module.op().display(&ctx).to_string();
-        assert!(
-            output.contains("arith.cmpi"),
-            "body should have arith.cmpi:\n{output}"
-        );
-        assert!(
-            !output.contains("func.unreachable"),
-            "func.unreachable should be gone:\n{output}"
-        );
+        let before = parse_test_module(&mut ctx, input)
+            .op()
+            .display(&ctx)
+            .to_string();
+        assert_eq!(lower(input), before);
     }
 
     #[test]
     fn unreferenced_bodyless_intrinsic_decl_is_removed() {
-        let mut ctx = IrContext::new();
-        let module = parse_test_module(
-            &mut ctx,
+        let output = lower(
             r#"
             core.module @test {
                 func.func @"std::Nat::+"(%0: core.i32, %1: core.i32) -> core.i32
@@ -516,19 +273,19 @@ mod tests {
             }
         "#,
         );
-
-        lower_intrinsic_to_arith(&mut ctx, module);
-        let after = module.op().display(&ctx).to_string();
-
-        assert!(after.contains("arith.addi"), "{after}");
-        assert!(!after.contains(r#"@"std::Nat::+""#), "{after}");
+        insta::assert_snapshot!(output, @"
+        core.module @test {
+          func.func @caller(%0: core.i32, %1: core.i32) -> core.i32 {
+              %2 = arith.addi %0, %1 : core.i32
+              func.return %2
+          }
+        }
+        ");
     }
 
     #[test]
     fn referenced_bodyless_intrinsic_decl_keeps_binding_and_consumes_identity() {
-        let mut ctx = IrContext::new();
-        let module = parse_test_module(
-            &mut ctx,
+        let output = lower(
             r#"
             core.module @test {
                 func.func @"std::Nat::+"(%0: core.i32, %1: core.i32) -> core.i32
@@ -541,43 +298,32 @@ mod tests {
             }
         "#,
         );
-
-        lower_intrinsic_to_arith(&mut ctx, module);
-        let after = module.op().display(&ctx).to_string();
-
-        assert!(
-            after.contains(r#"func.func @"std::Nat::+"(%arg0: core.i32, %arg1: core.i32) -> core.i32 attributes {abi = "intrinsic"}"#)
-                && !after.contains(COMPILER_INTRINSIC_ATTR),
-            "a declaration referenced as a value keeps its binding without the identity:\n{after}"
-        );
+        insta::assert_snapshot!(output, @r#"
+        core.module @test {
+          func.func @"std::Nat::+"(%arg0: core.i32, %arg1: core.i32) -> core.i32 attributes {abi = "intrinsic"}
+          func.func @user() -> func.func_sig<(core.i32, core.i32) -> core.i32> {
+              %0 = func.constant @"std::Nat::+" : (core.i32, core.i32) -> core.i32
+              func.return %0
+          }
+        }
+        "#);
     }
 
     #[test]
     fn same_identity_with_wrong_complete_signature_is_not_lowered() {
-        let mut ctx = IrContext::new();
-        let module = parse_test_module(
-            &mut ctx,
+        assert_unchanged(
             r#"
             core.module @test {
                 func.func @"std::Nat::+"(%0: core.f64, %1: core.f64) -> core.f64
-                    attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::Nat::+"} {
-                ^bb0:
-                    func.unreachable
-                }
+                    attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::Nat::+"}
             }
         "#,
         );
-
-        let before = module.op().display(&ctx).to_string();
-        lower_intrinsic_to_arith(&mut ctx, module);
-        assert_eq!(module.op().display(&ctx).to_string(), before);
     }
 
     #[test]
     fn same_spelled_unregistered_declaration_is_not_lowered() {
-        let mut ctx = IrContext::new();
-        let module = parse_test_module(
-            &mut ctx,
+        assert_unchanged(
             r#"
             core.module @test {
                 func.func @"std::Nat::+"(%0: core.i32, %1: core.i32) -> core.i32
@@ -593,24 +339,15 @@ mod tests {
             }
         "#,
         );
-
-        let before = module.op().display(&ctx).to_string();
-        lower_intrinsic_to_arith(&mut ctx, module);
-        assert_eq!(module.op().display(&ctx).to_string(), before);
     }
 
     #[test]
     fn direct_calls_still_rewritten() {
-        let mut ctx = IrContext::new();
-        let module = parse_test_module(
-            &mut ctx,
+        let output = lower(
             r#"
             core.module @test {
                 func.func @"std::Nat::+"(%0: core.i32, %1: core.i32) -> core.i32
-                    attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::Nat::+"} {
-                ^bb0:
-                    func.unreachable
-                }
+                    attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::Nat::+"}
                 func.func @caller(%0: core.i32, %1: core.i32) -> core.i32 {
                 ^bb0:
                     %2 = func.call @"std::Nat::+"(%0, %1) : (core.i32, core.i32) -> core.i32
@@ -619,19 +356,44 @@ mod tests {
             }
         "#,
         );
+        insta::assert_snapshot!(output, @r#"
+        core.module @test {
+          func.func @caller(%0: core.i32, %1: core.i32) -> core.i32 {
+              %2 = arith.addi %0, %1 : core.i32
+              func.return %2
+          }
+        }
+        "#);
+    }
 
-        lower_intrinsic_to_arith(&mut ctx, module);
-
-        let output = module.op().display(&ctx).to_string();
-        // Direct call should be replaced by arith.addi in @caller
-        assert!(
-            output.contains("arith.addi"),
-            "direct call should be rewritten to arith.addi:\n{output}"
-        );
-        // The intrinsic decl should still exist (for first-class usage)
-        assert!(
-            output.contains(r#"@"std::Nat::+""#),
-            "intrinsic decl should still exist:\n{output}"
-        );
+    #[test]
+    fn maps_signedness_and_float_operators() {
+        for (identity, expected) in [
+            ("std::Int::/", "arith.divsi"),
+            ("std::Nat::/", "arith.divui"),
+            ("std::Int::<", "arith.cmpi slt"),
+            ("std::Nat::<", "arith.cmpi ult"),
+            ("std::Float::!=", "arith.cmpf une"),
+        ] {
+            let float = identity.starts_with("std::Float");
+            let operand = if float { "core.f64" } else { "core.i32" };
+            let result = if expected.contains("cmp") {
+                "core.i1"
+            } else {
+                operand
+            };
+            let output = lower(&format!(
+                r#"core.module @test {{
+  func.func @"{identity}"(%0: {operand}, %1: {operand}) -> {result} attributes {{abi = "intrinsic", tribute.compiler_intrinsic = "{identity}"}}
+  func.func @caller(%0: {operand}, %1: {operand}) -> {result} {{
+    %2 = func.call @"{identity}"(%0, %1) : ({operand}, {operand}) -> {result}
+    func.return %2
+  }}
+}}"#
+            ));
+            assert!(output.contains(expected), "{identity}: {output}");
+        }
+        assert!(ArithMapping::from_identity("std::Float::%").is_none());
+        assert!(ArithMapping::from_identity("std::String::+").is_none());
     }
 }

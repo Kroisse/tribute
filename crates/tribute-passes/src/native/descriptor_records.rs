@@ -14,10 +14,9 @@ use crate::collections;
 use tribute_ir::dialect::adt;
 use tribute_ir::dialect::adt::NominalDecls;
 use tribute_ir::dialect::tribute_rtti::FieldKind;
-use trunk_ir::context::{BlockData, IrContext, RegionData};
+use trunk_ir::context::IrContext;
 use trunk_ir::dialect::clif;
 use trunk_ir::ops::DialectType;
-use trunk_ir::smallvec::smallvec;
 use trunk_ir::types::Location;
 use trunk_ir::{BlockRef, OpRef, SymbolPath, TypeRef};
 
@@ -378,12 +377,7 @@ fn reloc_region(
     if relocs.is_empty() {
         return None;
     }
-    let block = ctx.create_block(BlockData {
-        location: loc,
-        args: vec![],
-        ops: smallvec![],
-        parent_region: None,
-    });
+    let block = ctx.create_block(loc, []);
     for (offset, func) in relocs {
         let reloc: OpRef = clif::FuncReloc::operands()
             .offset(u32::try_from(offset).expect("record offset fits u32"))
@@ -392,11 +386,7 @@ fn reloc_region(
             .op_ref();
         ctx.push_op(block, reloc);
     }
-    Some(ctx.create_region(RegionData {
-        location: loc,
-        blocks: smallvec![block],
-        parent_op: None,
-    }))
+    Some(ctx.create_region(loc, [block]))
 }
 
 fn put_offset(bytes: &mut [u8], at: usize, offset: usize) {

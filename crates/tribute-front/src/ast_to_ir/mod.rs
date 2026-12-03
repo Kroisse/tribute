@@ -415,21 +415,19 @@ mod tests {
 
     /// Create a dummy ValueRef for testing by creating a block with an arg.
     fn dummy_value(ir: &mut IrContext, path: trunk_ir::refs::PathRef) -> trunk_ir::refs::ValueRef {
-        use trunk_ir::context::{BlockArgData, BlockData};
+        use trunk_ir::context::BlockArgData;
         use trunk_ir::types::Location;
         let location = Location::new(path, Default::default());
         let nil_ty = trunk_ir::dialect::core::Nil::params()
             .intern(ir)
             .as_type_ref();
-        let block = ir.create_block(BlockData {
+        let block = ir.create_block(
             location,
-            args: vec![BlockArgData {
+            [BlockArgData {
                 ty: nil_ty,
                 attrs: Default::default(),
             }],
-            ops: Default::default(),
-            parent_region: None,
-        });
+        );
         ir.block_arg(block, 0)
     }
 

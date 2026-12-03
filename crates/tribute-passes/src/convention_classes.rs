@@ -721,15 +721,7 @@ impl Reader<'_> {
 /// tail reads it narrowed to the body's convention (`design/tribute-dialects.md`,
 /// "Convention entry").
 fn narrowed(ctx: &IrContext, tail: u32, at: OpRef, mut class: Class) -> Class {
-    let mut current = at;
-    while let Some(region) = ctx
-        .op(current)
-        .parent_block
-        .and_then(|block| ctx.block(block).parent_region)
-    {
-        let Some(parent) = ctx.region(region).parent_op else {
-            break;
-        };
+    for (region, parent) in at.ancestors_with_regions(ctx) {
         if let Some(conventions) = tribute_cps::body_conventions(ctx, parent)
             && FuncSig::from_type_ref(ctx, ctx.op_result_types(parent)[0])
                 .is_some_and(|signature| signature.row(ctx).tail == Some(tail))
@@ -740,7 +732,6 @@ fn narrowed(ctx: &IrContext, tail: u32, at: OpRef, mut class: Class) -> Class {
         {
             class = class.narrow(convention);
         }
-        current = parent;
     }
     class
 }
