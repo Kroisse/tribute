@@ -946,6 +946,10 @@ nested in it, and `is_proper_ancestor` excludes `a` itself, as MLIR's
 new query in this form; the context's `op_*`,
 `block_*`, and `value_*` accessors predate it.
 
+The context keeps the parent links. Attach operations and blocks through
+its methods (`push_op`, `push_block`, ..) rather than by editing a
+block's `ops` or a region's `blocks`, which would leave the links behind.
+
 An operation's regions and successors are read through the context, not
 through `OperationData`: `ctx.op_regions(op)` and `ctx.op_successors(op)`
 iterate `RegionRef`/`BlockRef`, `ctx.op_region(op, i)` and

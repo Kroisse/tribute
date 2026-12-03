@@ -4,7 +4,7 @@
 use tribute_ir::dialect::tribute_control;
 use tribute_ir::dialect::tribute_control::{OperationDeclaration, Row, RowBinder};
 use trunk_ir::SymbolPath;
-use trunk_ir::context::{BlockArgData, BlockData, IrContext, OperationDataBuilder, RegionData};
+use trunk_ir::context::{BlockArgData, IrContext, OperationDataBuilder};
 use trunk_ir::op_interface::DynCallableExit;
 use trunk_ir::ops::{DialectOp, DialectType};
 use trunk_ir::refs::{BlockRef, OpRef, TypeRef, ValueRef};
@@ -174,18 +174,13 @@ pub(in crate::ast_to_ir::lower) fn function_entry(
     let output = callable.result(builder.ir);
     let signature = FuncSignature::lookup_logical(builder.ctx, builder.ir, &entry.name)
         .unwrap_or_else(|| panic!("missing logical signature for function {}", entry.name));
-    let block = builder.ir.create_block(BlockData {
+    let block = builder.ir.create_block(
         location,
-        args: inputs
-            .iter()
-            .map(|ty| BlockArgData {
-                ty: *ty,
-                attrs: Default::default(),
-            })
-            .collect(),
-        ops: Default::default(),
-        parent_region: None,
-    });
+        inputs.iter().map(|ty| BlockArgData {
+            ty: *ty,
+            attrs: Default::default(),
+        }),
+    );
     let params = builder.ir.block_args(block).to_vec();
     let mut body = IrBuilder::new(builder.ctx, builder.ir, block);
     let call = named_call(
@@ -211,11 +206,7 @@ pub(in crate::ast_to_ir::lower) fn function_entry(
         tribute_control::Return::DEF,
         |builder| builder.operand(value),
     );
-    let region = builder.ir.create_region(RegionData {
-        location,
-        blocks: trunk_ir::smallvec::smallvec![block],
-        parent_op: None,
-    });
+    let region = builder.ir.create_region(location, [block]);
     let lambda = op(
         builder.ir,
         builder.block,
@@ -472,7 +463,7 @@ pub(super) fn lower_function<'db>(
     let callable = signature.callable_type(ir);
     let root_entry = crate::is_root_main(&function.name, ctx.module_path());
     let inferred_row = function.effects.is_none() || root_entry;
-    let args = function
+    let args: Vec<_> = function
         .params
         .iter()
         .zip(signature.param_types.iter())
@@ -483,12 +474,7 @@ pub(super) fn lower_function<'db>(
             BlockArgData { ty: *ty, attrs }
         })
         .collect();
-    let entry = ir.create_block(BlockData {
-        location,
-        args,
-        ops: Default::default(),
-        parent_region: None,
-    });
+    let entry = ir.create_block(location, args);
     {
         let mut scope = ctx.scope();
         for (index, parameter) in function.params.iter().enumerate() {
@@ -523,11 +509,7 @@ pub(super) fn lower_function<'db>(
             );
         }
     }
-    let body = ir.create_region(RegionData {
-        location,
-        blocks: trunk_ir::smallvec::smallvec![entry],
-        parent_op: None,
-    });
+    let body = ir.create_region(location, [entry]);
     let name = ctx.qualify_name(&function.name).to_symbol();
     if root_entry {
         declarations.root_entry = Some(name.clone());
@@ -1056,18 +1038,13 @@ pub(super) fn lower_lambda<'db>(
                 .then_some(row)
         })
         .unwrap_or(own_row);
-    let entry = builder.ir.create_block(BlockData {
+    let entry = builder.ir.create_block(
         location,
-        args: param_types
-            .iter()
-            .map(|ty| BlockArgData {
-                ty: *ty,
-                attrs: Default::default(),
-            })
-            .collect(),
-        ops: Default::default(),
-        parent_region: None,
-    });
+        param_types.iter().map(|ty| BlockArgData {
+            ty: *ty,
+            attrs: Default::default(),
+        }),
+    );
     {
         let mut scope = builder.ctx.scope();
         for (index, parameter) in params.iter().enumerate() {
@@ -1099,11 +1076,7 @@ pub(super) fn lower_lambda<'db>(
             );
         }
     }
-    let region = builder.ir.create_region(RegionData {
-        location,
-        blocks: trunk_ir::smallvec::smallvec![entry],
-        parent_op: None,
-    });
+    let region = builder.ir.create_region(location, [entry]);
     let callable = tribute_control::FuncSig::params(param_types, result_type)
         .row(row)
         .intern(builder.ir)
@@ -1128,12 +1101,7 @@ pub(super) fn lower_handle<'db>(
     declarations: &mut Declarations<'db>,
 ) -> Option<ValueRef> {
     let body_ty = expr_type(builder, &body);
-    let body_block = builder.ir.create_block(BlockData {
-        location,
-        args: vec![],
-        ops: Default::default(),
-        parent_region: None,
-    });
+    let body_block = builder.ir.create_block(location, []);
     let body_value = lower_expr(
         &mut IrBuilder::new(builder.ctx, builder.ir, body_block),
         body,
@@ -1149,20 +1117,14 @@ pub(super) fn lower_handle<'db>(
         |builder| builder.operand(body_value),
     );
     let _ = body_yield;
-    let body_region = builder.ir.create_region(RegionData {
+    let body_region = builder.ir.create_region(location, [body_block]);
+    let completion_block = builder.ir.create_block(
         location,
-        blocks: trunk_ir::smallvec::smallvec![body_block],
-        parent_op: None,
-    });
-    let completion_block = builder.ir.create_block(BlockData {
-        location,
-        args: vec![BlockArgData {
+        [BlockArgData {
             ty: body_ty,
             attrs: Default::default(),
         }],
-        ops: Default::default(),
-        parent_region: None,
-    });
+    );
     let complete = builder.ir.block_arg(completion_block, 0);
     let do_arm = handlers
         .iter()
@@ -1201,11 +1163,7 @@ pub(super) fn lower_handle<'db>(
             |builder| builder.operand(completion_value),
         );
     }
-    let completion_region = builder.ir.create_region(RegionData {
-        location,
-        blocks: trunk_ir::smallvec::smallvec![completion_block],
-        parent_op: None,
-    });
+    let completion_region = builder.ir.create_region(location, [completion_block]);
     let mut bindings = Vec::new();
     let mut arms = Vec::new();
     for arm in handlers
@@ -1371,12 +1329,7 @@ pub(super) fn lower_handler<'db>(
             attrs: Default::default(),
         })
         .collect();
-    let block = ir.create_block(BlockData {
-        location,
-        args: block_args,
-        ops: Default::default(),
-        parent_region: None,
-    });
+    let block = ir.create_block(location, block_args);
     {
         let mut scope = ctx.scope();
         for (index, pattern) in params.iter().enumerate() {
@@ -1408,10 +1361,6 @@ pub(super) fn lower_handler<'db>(
             );
         }
     }
-    let region = ir.create_region(RegionData {
-        location,
-        blocks: trunk_ir::smallvec::smallvec![block],
-        parent_op: None,
-    });
+    let region = ir.create_region(location, [block]);
     Some((binding, region))
 }

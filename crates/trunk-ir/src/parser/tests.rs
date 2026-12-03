@@ -1,7 +1,6 @@
 //! Tests of the text format parser.
 
 use rustc_hash::FxHashMap as HashMap;
-use smallvec::smallvec;
 
 use super::{parse_module, parse_test_module};
 use crate::context::{IrContext, OperationDataBuilder};
@@ -11,7 +10,7 @@ use crate::refs::*;
 use crate::rewrite::Module;
 use crate::types::*;
 use crate::validation;
-use crate::{BlockArgData, BlockData, RegionData, Symbol, SymbolPath};
+use crate::{BlockArgData, Symbol, SymbolPath};
 
 /// Build IR → print → parse → print, verify texts match.
 fn assert_roundtrip(ctx: &IrContext, module_op: OpRef) {
@@ -41,20 +40,11 @@ fn make_func_type(ctx: &mut IrContext, params: &[TypeRef], ret: TypeRef) -> Type
 }
 
 fn wrap_in_module(ctx: &mut IrContext, loc: Location, func_ops: Vec<OpRef>) -> OpRef {
-    let mod_block = ctx.create_block(BlockData {
-        location: loc,
-        args: vec![],
-        ops: smallvec![],
-        parent_region: None,
-    });
+    let mod_block = ctx.create_block(loc, []);
     for op in func_ops {
         ctx.push_op(mod_block, op);
     }
-    let mod_region = ctx.create_region(RegionData {
-        location: loc,
-        blocks: smallvec![mod_block],
-        parent_op: None,
-    });
+    let mod_region = ctx.create_region(loc, [mod_block]);
     core::Module::operands()
         .sym_name("test")
         .regions(mod_region)
@@ -73,12 +63,7 @@ fn test_roundtrip_simple_module() {
     let i32_ty = make_i32_type(&mut ctx);
     let func_ty = make_func_type(&mut ctx, &[], i32_ty);
 
-    let entry = ctx.create_block(BlockData {
-        location: loc,
-        args: vec![],
-        ops: smallvec![],
-        parent_region: None,
-    });
+    let entry = ctx.create_block(loc, []);
     let c = arith::Constant::operands()
         .value(Attribute::Int(42))
         .results(i32_ty)
@@ -87,11 +72,7 @@ fn test_roundtrip_simple_module() {
     let c_val = c.result(&ctx);
     let ret = func::Return::operands([c_val]).build(&mut ctx, loc);
     ctx.push_op(entry, ret.op_ref());
-    let body = ctx.create_region(RegionData {
-        location: loc,
-        blocks: smallvec![entry],
-        parent_op: None,
-    });
+    let body = ctx.create_region(loc, [entry]);
     let f = func::Func::operands()
         .sym_name("main")
         .r#type(func_ty)
@@ -282,9 +263,9 @@ fn test_roundtrip_with_params() {
     let i32_ty = make_i32_type(&mut ctx);
     let func_ty = make_func_type(&mut ctx, &[i32_ty, i32_ty], i32_ty);
 
-    let entry = ctx.create_block(BlockData {
-        location: loc,
-        args: vec![
+    let entry = ctx.create_block(
+        loc,
+        [
             BlockArgData {
                 ty: i32_ty,
                 attrs: Default::default(),
@@ -294,9 +275,7 @@ fn test_roundtrip_with_params() {
                 attrs: Default::default(),
             },
         ],
-        ops: smallvec![],
-        parent_region: None,
-    });
+    );
     let x = ctx.block_arg(entry, 0);
     let y = ctx.block_arg(entry, 1);
     let add = arith::Addi::operands(x, y).build(&mut ctx, loc);
@@ -304,11 +283,7 @@ fn test_roundtrip_with_params() {
     let add_val = add.result(&ctx);
     let ret = func::Return::operands([add_val]).build(&mut ctx, loc);
     ctx.push_op(entry, ret.op_ref());
-    let body = ctx.create_region(RegionData {
-        location: loc,
-        blocks: smallvec![entry],
-        parent_op: None,
-    });
+    let body = ctx.create_region(loc, [entry]);
     let f = func::Func::operands()
         .sym_name("add")
         .r#type(func_ty)
@@ -328,15 +303,13 @@ fn test_roundtrip_nested_regions() {
     let func_ty = make_func_type(&mut ctx, &[i32_ty], i32_ty);
 
     // Entry block with param
-    let entry = ctx.create_block(BlockData {
-        location: loc,
-        args: vec![BlockArgData {
+    let entry = ctx.create_block(
+        loc,
+        [BlockArgData {
             ty: i32_ty,
             attrs: Default::default(),
         }],
-        ops: smallvec![],
-        parent_region: None,
-    });
+    );
     let param = ctx.block_arg(entry, 0);
 
     // Condition
@@ -348,30 +321,16 @@ fn test_roundtrip_nested_regions() {
     let cond_val = cond.result(&ctx);
 
     // Then region: scf.yield %param
-    let then_block = ctx.create_block(BlockData {
-        location: loc,
-        args: vec![],
-        ops: smallvec![],
-        parent_region: None,
-    });
+    let then_block = ctx.create_block(loc, []);
     let yield_then = OperationDataBuilder::new(loc, "scf.yield")
         .operand(param)
         .build(&mut ctx);
     let yield_then = ctx.create_op(yield_then);
     ctx.push_op(then_block, yield_then);
-    let then_region = ctx.create_region(RegionData {
-        location: loc,
-        blocks: smallvec![then_block],
-        parent_op: None,
-    });
+    let then_region = ctx.create_region(loc, [then_block]);
 
     // Else region: const 1, add param+1, yield
-    let else_block = ctx.create_block(BlockData {
-        location: loc,
-        args: vec![],
-        ops: smallvec![],
-        parent_region: None,
-    });
+    let else_block = ctx.create_block(loc, []);
     let c1 = arith::Constant::operands()
         .value(Attribute::Int(1))
         .results(i32_ty)
@@ -386,11 +345,7 @@ fn test_roundtrip_nested_regions() {
         .build(&mut ctx);
     let yield_else = ctx.create_op(yield_else);
     ctx.push_op(else_block, yield_else);
-    let else_region = ctx.create_region(RegionData {
-        location: loc,
-        blocks: smallvec![else_block],
-        parent_op: None,
-    });
+    let else_region = ctx.create_region(loc, [else_block]);
 
     // scf.if
     let if_op = OperationDataBuilder::new(loc, "scf.if")
@@ -406,11 +361,7 @@ fn test_roundtrip_nested_regions() {
     let ret = func::Return::operands([if_result]).build(&mut ctx, loc);
     ctx.push_op(entry, ret.op_ref());
 
-    let body = ctx.create_region(RegionData {
-        location: loc,
-        blocks: smallvec![entry],
-        parent_op: None,
-    });
+    let body = ctx.create_region(loc, [entry]);
     let f = func::Func::operands()
         .sym_name("choose")
         .r#type(func_ty)
@@ -428,12 +379,7 @@ fn test_roundtrip_effects() {
     let i32_ty = make_i32_type(&mut ctx);
     let func_ty = make_func_type(&mut ctx, &[], i32_ty);
 
-    let entry = ctx.create_block(BlockData {
-        location: loc,
-        args: vec![],
-        ops: smallvec![],
-        parent_region: None,
-    });
+    let entry = ctx.create_block(loc, []);
     let c = arith::Constant::operands()
         .value(Attribute::Int(7))
         .results(i32_ty)
@@ -442,11 +388,7 @@ fn test_roundtrip_effects() {
     let c_val = c.result(&ctx);
     let ret = func::Return::operands([c_val]).build(&mut ctx, loc);
     ctx.push_op(entry, ret.op_ref());
-    let body = ctx.create_region(RegionData {
-        location: loc,
-        blocks: smallvec![entry],
-        parent_op: None,
-    });
+    let body = ctx.create_region(loc, [entry]);
     let f = func::Func::operands()
         .sym_name("pure")
         .r#type(func_ty)
@@ -466,12 +408,7 @@ fn test_roundtrip_multiple_functions() {
 
     let mut funcs = vec![];
     for (name, val) in &[("foo", 1i128), ("bar", 2)] {
-        let entry = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let entry = ctx.create_block(loc, []);
         let c = arith::Constant::operands()
             .value(Attribute::Int(*val))
             .results(i32_ty)
@@ -480,11 +417,7 @@ fn test_roundtrip_multiple_functions() {
         let c_val = c.result(&ctx);
         let ret = func::Return::operands([c_val]).build(&mut ctx, loc);
         ctx.push_op(entry, ret.op_ref());
-        let body = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![entry],
-            parent_op: None,
-        });
+        let body = ctx.create_region(loc, [entry]);
         let f = func::Func::operands()
             .sym_name(*name)
             .r#type(func_ty)
@@ -505,12 +438,7 @@ fn test_roundtrip_func_call() {
 
     // fn callee() -> i32 { return 42 }
     let callee_ty = make_func_type(&mut ctx, &[], i32_ty);
-    let entry1 = ctx.create_block(BlockData {
-        location: loc,
-        args: vec![],
-        ops: smallvec![],
-        parent_region: None,
-    });
+    let entry1 = ctx.create_block(loc, []);
     let c = arith::Constant::operands()
         .value(Attribute::Int(42))
         .results(i32_ty)
@@ -519,11 +447,7 @@ fn test_roundtrip_func_call() {
     let c_val = c.result(&ctx);
     let ret1 = func::Return::operands([c_val]).build(&mut ctx, loc);
     ctx.push_op(entry1, ret1.op_ref());
-    let body1 = ctx.create_region(RegionData {
-        location: loc,
-        blocks: smallvec![entry1],
-        parent_op: None,
-    });
+    let body1 = ctx.create_region(loc, [entry1]);
     let callee = func::Func::operands()
         .sym_name("callee")
         .r#type(callee_ty)
@@ -532,12 +456,7 @@ fn test_roundtrip_func_call() {
 
     // fn main() -> i32 { call @callee, return result }
     let main_ty = make_func_type(&mut ctx, &[], i32_ty);
-    let entry2 = ctx.create_block(BlockData {
-        location: loc,
-        args: vec![],
-        ops: smallvec![],
-        parent_region: None,
-    });
+    let entry2 = ctx.create_block(loc, []);
     let call = func::Call::operands([])
         .callee(SymbolPath::new(["callee"]))
         .results([i32_ty])
@@ -546,11 +465,7 @@ fn test_roundtrip_func_call() {
     let call_val = call.result(&ctx);
     let ret2 = func::Return::operands([call_val]).build(&mut ctx, loc);
     ctx.push_op(entry2, ret2.op_ref());
-    let body2 = ctx.create_region(RegionData {
-        location: loc,
-        blocks: smallvec![entry2],
-        parent_op: None,
-    });
+    let body2 = ctx.create_region(loc, [entry2]);
     let main_fn = func::Func::operands()
         .sym_name("main")
         .r#type(main_ty)
@@ -1114,23 +1029,17 @@ fn test_programmatic_type_alias() {
 
     // Build a function using that type
     let func_ty = make_func_type(&mut ctx, &[tuple_ty], tuple_ty);
-    let entry = ctx.create_block(BlockData {
-        location: loc,
-        args: vec![BlockArgData {
+    let entry = ctx.create_block(
+        loc,
+        [BlockArgData {
             ty: tuple_ty,
             attrs: Default::default(),
         }],
-        ops: smallvec![],
-        parent_region: None,
-    });
+    );
     let x = ctx.block_arg(entry, 0);
     let ret = func::Return::operands([x]).build(&mut ctx, loc);
     ctx.push_op(entry, ret.op_ref());
-    let body = ctx.create_region(RegionData {
-        location: loc,
-        blocks: smallvec![entry],
-        parent_op: None,
-    });
+    let body = ctx.create_region(loc, [entry]);
     let f = func::Func::operands()
         .sym_name("identity")
         .r#type(func_ty)

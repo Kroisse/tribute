@@ -23,6 +23,7 @@
 //! - `diagnostics`: Source-oriented rendering of inference failures
 //! - `expr`: Expression type checking - uses FunctionInferenceContext
 
+mod annotation_lowering;
 mod become_check;
 mod collect;
 mod diagnostics;

@@ -5,7 +5,7 @@ use tribute_ir::calling_convention::cps_closure_function_type;
 use tribute_ir::calling_convention::{CallingConvention, ConventionBearing};
 use tribute_ir::dialect::{closure, tribute_control};
 use trunk_ir::Symbol;
-use trunk_ir::context::{BlockArgData, BlockData, IrContext, RegionData};
+use trunk_ir::context::{BlockArgData, IrContext};
 use trunk_ir::dialect::{core, func};
 use trunk_ir::ops::DialectType;
 use trunk_ir::refs::{BlockRef, OpRef, RegionRef, TypeRef, ValueRef};
@@ -50,12 +50,7 @@ impl ClosureEntryBlock {
                 attrs: environment_attrs,
             },
         );
-        let block = ctx.create_block(BlockData {
-            location,
-            args,
-            ops: Default::default(),
-            parent_region: None,
-        });
+        let block = ctx.create_block(location, args);
         let mut formals = ctx.block_args(block).to_vec();
         let environment = formals.remove(environment_index);
         let captures = if capture_types.is_empty() {
@@ -103,19 +98,13 @@ pub(crate) fn set_evidence_plan(ctx: &mut IrContext, target: OpRef, plan: Option
 }
 
 pub(crate) fn make_block(ctx: &mut IrContext, location: Location, types: &[TypeRef]) -> BlockRef {
-    ctx.create_block(BlockData {
+    ctx.create_block(
         location,
-        args: types
-            .iter()
-            .copied()
-            .map(|ty| BlockArgData {
-                ty,
-                attrs: AttributeMap::new(),
-            })
-            .collect(),
-        ops: Default::default(),
-        parent_region: None,
-    })
+        types.iter().copied().map(|ty| BlockArgData {
+            ty,
+            attrs: AttributeMap::new(),
+        }),
+    )
 }
 
 pub(crate) fn single_block_region(
@@ -123,11 +112,7 @@ pub(crate) fn single_block_region(
     location: Location,
     block: BlockRef,
 ) -> RegionRef {
-    ctx.create_region(RegionData {
-        location,
-        blocks: trunk_ir::smallvec::smallvec![block],
-        parent_op: None,
-    })
+    ctx.create_region(location, [block])
 }
 
 /// The name of the `index`th helper function of kind `prefix`.

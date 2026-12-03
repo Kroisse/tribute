@@ -627,6 +627,26 @@ mod tests {
     }
 
     #[test]
+    fn handle_dispatch_leaves_its_callable_without_returning() {
+        let mut ctx = IrContext::new();
+        let module = trunk_ir::parser::parse_test_module(
+            &mut ctx,
+            r#"core.module @test {
+  func.func @main(%0: core.ptr, %1: core.i32, %2: core.ptr) {
+      ability.handle_dispatch %0, %1 [@State: %2] {
+          func.unreachable
+      }
+  }
+}"#,
+        );
+        let function =
+            trunk_ir::dialect::func::Func::from_op(&ctx, module.ops(&ctx)[0]).expect("function");
+        let handle = ctx.block(ctx.region(function.body(&ctx)).blocks[0]).ops[0];
+
+        assert_eq!(DynCallableExit::prove_without_return(&ctx, handle), Ok(()));
+    }
+
+    #[test]
     fn handle_dispatch_writes_each_ability_with_its_dispatcher() {
         let input = r#"core.module @test {
   func.func @main(%0: core.ptr, %1: core.i32, %2: core.ptr, %3: core.ptr) {

@@ -800,7 +800,11 @@ impl IndirectCallLike for TailCallIndirect {
 
 impl TailCallLike for TailCallIndirect {}
 
-impl CallableExit for Return {}
+impl CallableExit for Return {
+    fn returns_to_caller(&self, _ctx: &crate::IrContext) -> bool {
+        true
+    }
+}
 
 impl CallableExit for TailCall {
     fn verify_callable_exit(
@@ -1209,6 +1213,61 @@ mod tests {
             .insert("signature", Attribute::Int(0));
 
         assert!(DynCallableExit::prove(&ctx, tail).is_err());
+    }
+
+    #[test]
+    fn only_exits_that_do_not_return_prove_without_return() {
+        let mut ctx = crate::IrContext::new();
+        let module = parse_test_module(
+            &mut ctx,
+            r#"core.module @test {
+  func.func @tail() {
+    func.tail_call @tail() : () -> ()
+  }
+  func.func @indirect(%k: func.func_sig<() -> ()>) {
+    func.tail_call_indirect %k() : () -> ()
+  }
+  func.func @trap() {
+    func.trap "oob"
+  }
+  func.func @unreachable() {
+    func.unreachable
+  }
+  func.func @ret() {
+    func.return
+  }
+  func.func @other() {
+    "test.exit"()
+  }
+}"#,
+        );
+        let answers: Vec<_> = module
+            .ops(&ctx)
+            .iter()
+            .map(|&op| {
+                let function = Func::from_op(&ctx, op).expect("function");
+                let exit = *ctx
+                    .block(ctx.region(function.body(&ctx)).blocks[0])
+                    .ops
+                    .last()
+                    .expect("exit");
+                (
+                    DynCallableExit::prove(&ctx, exit).is_ok(),
+                    DynCallableExit::prove_without_return(&ctx, exit).is_ok(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            answers,
+            [
+                (true, true),
+                (true, true),
+                (true, true),
+                (true, true),
+                (true, false),
+                (false, false),
+            ]
+        );
     }
 }
 

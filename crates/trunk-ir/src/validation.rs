@@ -1001,21 +1001,10 @@ fn validate_region_branch_terminator_interface(
     ));
 }
 
-/// Return whether `op` is a resultless transfer that may terminate a
-/// structured `core.never` region without an `scf.yield`.
+/// Return whether `op` is a verified `CallableExit` that does not return to
+/// the caller: a proper tail transfer, a trap, or an unreachable point.
 pub fn is_proper_tail_terminator(ctx: &IrContext, op: OpRef) -> bool {
-    use crate::dialect::func;
-    let name = ctx.op(op).name;
-    func::TailCall::matches(ctx, op)
-        || func::TailCallIndirect::matches(ctx, op)
-        || func::Unreachable::matches(ctx, op)
-        || func::Trap::matches(ctx, op)
-        || (name.dialect(ctx) == "ability"
-            && matches!(
-                name.strip_dialect(ctx),
-                "perform" | "handle_dispatch" | "exit" | "handle" | "abort"
-            ))
-        || name.is(ctx, "effect.dispatch_cps")
+    crate::op_interface::DynCallableExit::prove_without_return(ctx, op).is_ok()
 }
 
 // ============================================================================
@@ -1215,8 +1204,7 @@ mod tests {
     use crate::location::Span;
     use crate::refs::{RegionRef, ValueRef};
     use crate::types::{Attribute, Location};
-    use crate::{BlockArgData, BlockData, IrContext, RegionData, TypeDataBuilder};
-    use smallvec::smallvec;
+    use crate::{BlockArgData, IrContext, TypeDataBuilder};
     fn test_location(ctx: &mut IrContext) -> Location {
         let path = ctx.intern_path("test.trb");
         Location::new(path, Span::new(0, 0))
@@ -1414,12 +1402,7 @@ mod tests {
         loc: Location,
         values: impl IntoIterator<Item = ValueRef>,
     ) -> RegionRef {
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let block = ctx.create_block(loc, []);
         let mut yield_builder = OperationDataBuilder::new(loc, "scf.yield");
         for value in values {
             yield_builder = yield_builder.operand(value);
@@ -1427,11 +1410,7 @@ mod tests {
         let yield_data = yield_builder.build(ctx);
         let yield_op = ctx.create_op(yield_data);
         ctx.push_op(block, yield_op);
-        ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![block],
-            parent_op: None,
-        })
+        ctx.create_region(loc, [block])
     }
 
     fn wrap_if_in_module(
@@ -1450,11 +1429,7 @@ mod tests {
         let ret = func::Return::operands([zero.result(ctx)]).build(ctx, loc);
         ctx.push_op(entry, ret.op_ref());
 
-        let body = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![entry],
-            parent_op: None,
-        });
+        let body = ctx.create_region(loc, [entry]);
         let func_ty = make_func_type(ctx, &[], i32_ty);
         let func_op = func::Func::operands()
             .sym_name("bad_if")
@@ -1462,18 +1437,9 @@ mod tests {
             .regions(body)
             .build(ctx, loc);
 
-        let mod_block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let mod_block = ctx.create_block(loc, []);
         ctx.push_op(mod_block, func_op.op_ref());
-        let mod_region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![mod_block],
-            parent_op: None,
-        });
+        let mod_region = ctx.create_region(loc, [mod_block]);
         let module_op = core::Module::operands()
             .sym_name("test")
             .regions(mod_region)
@@ -1486,12 +1452,7 @@ mod tests {
         let loc = test_location(ctx);
         let i32_ty = make_i32_type(ctx);
 
-        let entry_block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let entry_block = ctx.create_block(loc, []);
 
         let c0 = arith::Constant::operands()
             .value(Attribute::Int(40))
@@ -1514,11 +1475,7 @@ mod tests {
         let ret = func::Return::operands([sum]).build(ctx, loc);
         ctx.push_op(entry_block, ret.op_ref());
 
-        let body_region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![entry_block],
-            parent_op: None,
-        });
+        let body_region = ctx.create_region(loc, [entry_block]);
 
         let func_ty = make_func_type(ctx, &[], i32_ty);
         let func_op = func::Func::operands()
@@ -1527,19 +1484,10 @@ mod tests {
             .regions(body_region)
             .build(ctx, loc);
 
-        let mod_block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let mod_block = ctx.create_block(loc, []);
         ctx.push_op(mod_block, func_op.op_ref());
 
-        let mod_region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![mod_block],
-            parent_op: None,
-        });
+        let mod_region = ctx.create_region(loc, [mod_block]);
         let module = core::Module::operands()
             .sym_name("test")
             .regions(mod_region)
@@ -1563,12 +1511,7 @@ mod tests {
         let i32_ty = make_i32_type(&mut ctx);
 
         // func_a with a constant
-        let entry_a = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let entry_a = ctx.create_block(loc, []);
         let const_a = arith::Constant::operands()
             .value(Attribute::Int(99))
             .results(i32_ty)
@@ -1578,11 +1521,7 @@ mod tests {
         let ret_a = func::Return::operands([stale_value]).build(&mut ctx, loc);
         ctx.push_op(entry_a, ret_a.op_ref());
 
-        let body_a = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![entry_a],
-            parent_op: None,
-        });
+        let body_a = ctx.create_region(loc, [entry_a]);
         let func_ty = make_func_type(&mut ctx, &[], i32_ty);
         let func_a = func::Func::operands()
             .sym_name("func_a")
@@ -1591,20 +1530,11 @@ mod tests {
             .build(&mut ctx, loc);
 
         // func_b uses stale_value from func_a
-        let entry_b = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let entry_b = ctx.create_block(loc, []);
         let ret_b = func::Return::operands([stale_value]).build(&mut ctx, loc);
         ctx.push_op(entry_b, ret_b.op_ref());
 
-        let body_b = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![entry_b],
-            parent_op: None,
-        });
+        let body_b = ctx.create_region(loc, [entry_b]);
         let func_b = func::Func::operands()
             .sym_name("func_b")
             .r#type(func_ty)
@@ -1612,19 +1542,10 @@ mod tests {
             .build(&mut ctx, loc);
 
         // module
-        let mod_block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let mod_block = ctx.create_block(loc, []);
         ctx.push_op(mod_block, func_a.op_ref());
         ctx.push_op(mod_block, func_b.op_ref());
-        let mod_region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![mod_block],
-            parent_op: None,
-        });
+        let mod_region = ctx.create_region(loc, [mod_block]);
         let module_op = core::Module::operands()
             .sym_name("test")
             .regions(mod_region)
@@ -1659,24 +1580,18 @@ mod tests {
         let i32_ty = make_i32_type(&mut ctx);
 
         // func_a with a parameter
-        let entry_a = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![BlockArgData {
+        let entry_a = ctx.create_block(
+            loc,
+            [BlockArgData {
                 ty: i32_ty,
                 attrs: Default::default(),
             }],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        );
         let stale_block_arg = ctx.block_arg(entry_a, 0);
         let ret_a = func::Return::operands([stale_block_arg]).build(&mut ctx, loc);
         ctx.push_op(entry_a, ret_a.op_ref());
 
-        let body_a = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![entry_a],
-            parent_op: None,
-        });
+        let body_a = ctx.create_region(loc, [entry_a]);
         let func_ty = make_func_type(&mut ctx, &[i32_ty], i32_ty);
         let func_a = func::Func::operands()
             .sym_name("func_a")
@@ -1685,20 +1600,11 @@ mod tests {
             .build(&mut ctx, loc);
 
         // func_b uses the block arg from func_a
-        let entry_b = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let entry_b = ctx.create_block(loc, []);
         let ret_b = func::Return::operands([stale_block_arg]).build(&mut ctx, loc);
         ctx.push_op(entry_b, ret_b.op_ref());
 
-        let body_b = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![entry_b],
-            parent_op: None,
-        });
+        let body_b = ctx.create_region(loc, [entry_b]);
         let func_ty_b = make_func_type(&mut ctx, &[], i32_ty);
         let func_b = func::Func::operands()
             .sym_name("func_b")
@@ -1706,19 +1612,10 @@ mod tests {
             .regions(body_b)
             .build(&mut ctx, loc);
 
-        let mod_block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let mod_block = ctx.create_block(loc, []);
         ctx.push_op(mod_block, func_a.op_ref());
         ctx.push_op(mod_block, func_b.op_ref());
-        let mod_region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![mod_block],
-            parent_op: None,
-        });
+        let mod_region = ctx.create_region(loc, [mod_block]);
         let module_op = core::Module::operands()
             .sym_name("test")
             .regions(mod_region)
@@ -1740,42 +1637,26 @@ mod tests {
         let i32_ty = make_i32_type(&mut ctx);
 
         // func with a param, scf.if that references param from outer scope
-        let entry = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![BlockArgData {
+        let entry = ctx.create_block(
+            loc,
+            [BlockArgData {
                 ty: i32_ty,
                 attrs: Default::default(),
             }],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        );
         let param = ctx.block_arg(entry, 0);
 
         // then branch: yield param
-        let then_block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let then_block = ctx.create_block(loc, []);
         let yield_then = OperationDataBuilder::new(loc, "scf.yield")
             .operand(param)
             .build(&mut ctx);
         let yield_then = ctx.create_op(yield_then);
         ctx.push_op(then_block, yield_then);
-        let then_region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![then_block],
-            parent_op: None,
-        });
+        let then_region = ctx.create_region(loc, [then_block]);
 
         // else branch: const 1, add param+1, yield
-        let else_block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let else_block = ctx.create_block(loc, []);
         let c1 = arith::Constant::operands()
             .value(Attribute::Int(1))
             .results(i32_ty)
@@ -1790,11 +1671,7 @@ mod tests {
             .build(&mut ctx);
         let yield_else = ctx.create_op(yield_else);
         ctx.push_op(else_block, yield_else);
-        let else_region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![else_block],
-            parent_op: None,
-        });
+        let else_region = ctx.create_region(loc, [else_block]);
 
         // Create a bool condition
         let i1_ty = TypeDataBuilder::new("core.i1").intern(&mut ctx);
@@ -1819,11 +1696,7 @@ mod tests {
         let ret = func::Return::operands([if_result]).build(&mut ctx, loc);
         ctx.push_op(entry, ret.op_ref());
 
-        let body = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![entry],
-            parent_op: None,
-        });
+        let body = ctx.create_region(loc, [entry]);
         let func_ty = make_func_type(&mut ctx, &[i32_ty], i32_ty);
         let func_op = func::Func::operands()
             .sym_name("nested_fn")
@@ -1831,18 +1704,9 @@ mod tests {
             .regions(body)
             .build(&mut ctx, loc);
 
-        let mod_block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let mod_block = ctx.create_block(loc, []);
         ctx.push_op(mod_block, func_op.op_ref());
-        let mod_region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![mod_block],
-            parent_op: None,
-        });
+        let mod_region = ctx.create_region(loc, [mod_block]);
         let module_op = core::Module::operands()
             .sym_name("test")
             .regions(mod_region)
@@ -1864,12 +1728,7 @@ mod tests {
         let i32_ty = make_i32_type(&mut ctx);
 
         // func_a
-        let entry_a = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let entry_a = ctx.create_block(loc, []);
         let const_a = arith::Constant::operands()
             .value(Attribute::Int(42))
             .results(i32_ty)
@@ -1878,11 +1737,7 @@ mod tests {
         let value_from_a = const_a.result(&ctx);
         let ret_a = func::Return::operands([value_from_a]).build(&mut ctx, loc);
         ctx.push_op(entry_a, ret_a.op_ref());
-        let body_a = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![entry_a],
-            parent_op: None,
-        });
+        let body_a = ctx.create_region(loc, [entry_a]);
         let func_ty = make_func_type(&mut ctx, &[], i32_ty);
         let func_a = func::Func::operands()
             .sym_name("func_a")
@@ -1891,12 +1746,7 @@ mod tests {
             .build(&mut ctx, loc);
 
         // func_b uses value_from_a (stale!)
-        let entry_b = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let entry_b = ctx.create_block(loc, []);
         let local = arith::Constant::operands()
             .value(Attribute::Int(1))
             .results(i32_ty)
@@ -1907,30 +1757,17 @@ mod tests {
         ctx.push_op(entry_b, add_op.op_ref());
         let ret_b = func::Return::operands([value_from_a]).build(&mut ctx, loc);
         ctx.push_op(entry_b, ret_b.op_ref());
-        let body_b = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![entry_b],
-            parent_op: None,
-        });
+        let body_b = ctx.create_region(loc, [entry_b]);
         let func_b = func::Func::operands()
             .sym_name("func_b")
             .r#type(func_ty)
             .regions(body_b)
             .build(&mut ctx, loc);
 
-        let mod_block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let mod_block = ctx.create_block(loc, []);
         ctx.push_op(mod_block, func_a.op_ref());
         ctx.push_op(mod_block, func_b.op_ref());
-        let mod_region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![mod_block],
-            parent_op: None,
-        });
+        let mod_region = ctx.create_region(loc, [mod_block]);
         let module_op = core::Module::operands()
             .sym_name("test")
             .regions(mod_region)
@@ -1957,12 +1794,7 @@ mod tests {
         let wasm_func_ty = make_func_type(&mut ctx, &[], i32_ty);
 
         // func_a (func.func) with a constant
-        let entry_a = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let entry_a = ctx.create_block(loc, []);
         let const_a = arith::Constant::operands()
             .value(Attribute::Int(99))
             .results(i32_ty)
@@ -1971,11 +1803,7 @@ mod tests {
         let stale_value = const_a.result(&ctx);
         let ret_a = func::Return::operands([stale_value]).build(&mut ctx, loc);
         ctx.push_op(entry_a, ret_a.op_ref());
-        let body_a = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![entry_a],
-            parent_op: None,
-        });
+        let body_a = ctx.create_region(loc, [entry_a]);
         let func_ty = make_func_type(&mut ctx, &[], i32_ty);
         let func_a = func::Func::operands()
             .sym_name("func_a")
@@ -1984,19 +1812,10 @@ mod tests {
             .build(&mut ctx, loc);
 
         // func_b (wasm.func) uses stale_value from func_a
-        let entry_b = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let entry_b = ctx.create_block(loc, []);
         let ret_b = func::Return::operands([stale_value]).build(&mut ctx, loc);
         ctx.push_op(entry_b, ret_b.op_ref());
-        let body_b = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![entry_b],
-            parent_op: None,
-        });
+        let body_b = ctx.create_region(loc, [entry_b]);
         // Build wasm.func manually
         let wasm_func_data = OperationDataBuilder::new(loc, "wasm.func")
             .attr("sym_name", Attribute::String(ctx.intern_str("func_b")))
@@ -2006,19 +1825,10 @@ mod tests {
         let wasm_func_op = ctx.create_op(wasm_func_data);
 
         // module
-        let mod_block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let mod_block = ctx.create_block(loc, []);
         ctx.push_op(mod_block, func_a.op_ref());
         ctx.push_op(mod_block, wasm_func_op);
-        let mod_region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![mod_block],
-            parent_op: None,
-        });
+        let mod_region = ctx.create_region(loc, [mod_block]);
         let module_op = core::Module::operands()
             .sym_name("test")
             .regions(mod_region)
@@ -2042,20 +1852,10 @@ mod tests {
         let i32_ty = make_i32_type(&mut ctx);
         let i1_ty = TypeDataBuilder::new("core.i1").intern(&mut ctx);
 
-        let entry = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let entry = ctx.create_block(loc, []);
 
         // then region: defines %inner_val
-        let then_block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let then_block = ctx.create_block(loc, []);
         let inner_const = arith::Constant::operands()
             .value(Attribute::Int(42))
             .results(i32_ty)
@@ -2067,19 +1867,10 @@ mod tests {
             .build(&mut ctx);
         let yield_then_op = ctx.create_op(yield_then);
         ctx.push_op(then_block, yield_then_op);
-        let then_region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![then_block],
-            parent_op: None,
-        });
+        let then_region = ctx.create_region(loc, [then_block]);
 
         // else region: trivial
-        let else_block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let else_block = ctx.create_block(loc, []);
         let else_const = arith::Constant::operands()
             .value(Attribute::Int(0))
             .results(i32_ty)
@@ -2091,11 +1882,7 @@ mod tests {
             .build(&mut ctx);
         let yield_else_op = ctx.create_op(yield_else);
         ctx.push_op(else_block, yield_else_op);
-        let else_region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![else_block],
-            parent_op: None,
-        });
+        let else_region = ctx.create_region(loc, [else_block]);
 
         // Condition
         let cond_op = arith::Constant::operands()
@@ -2119,11 +1906,7 @@ mod tests {
         let ret = func::Return::operands([inner_val]).build(&mut ctx, loc);
         ctx.push_op(entry, ret.op_ref());
 
-        let body = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![entry],
-            parent_op: None,
-        });
+        let body = ctx.create_region(loc, [entry]);
         let func_ty = make_func_type(&mut ctx, &[], i32_ty);
         let func_op = func::Func::operands()
             .sym_name("bad_scope")
@@ -2131,18 +1914,9 @@ mod tests {
             .regions(body)
             .build(&mut ctx, loc);
 
-        let mod_block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let mod_block = ctx.create_block(loc, []);
         ctx.push_op(mod_block, func_op.op_ref());
-        let mod_region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![mod_block],
-            parent_op: None,
-        });
+        let mod_region = ctx.create_region(loc, [mod_block]);
         let module_op = core::Module::operands()
             .sym_name("test")
             .regions(mod_region)
@@ -2394,16 +2168,16 @@ mod tests {
     }
 
     #[test]
-    fn scf_never_regions_accept_every_proper_tail_surface() {
+    fn scf_never_regions_end_in_proven_callable_exits() {
         let input = r#"core.module @test {
-  func.func @main(%cond: core.i1) -> core.never {
+  func.func @main(%cond: core.i1, %k: func.func_sig<() -> core.never>) -> core.never {
     %outer = scf.if %cond -> (core.never) {
-      "ability.perform"()
+      func.tail_call @main(%cond, %k) : (core.i1, func.func_sig<() -> core.never>) -> ()
     } else {
       %nested = scf.if %cond -> (core.never) {
-        func.unreachable
+        func.tail_call_indirect %k() : () -> core.never
       } else {
-        "ability.handle_dispatch"()
+        func.trap "oob"
       }
       func.unreachable
     }
@@ -2414,6 +2188,23 @@ mod tests {
         let module = crate::parser::parse_test_module(&mut ctx, input);
         let result = validate_operation_verifiers(&ctx, module);
         assert!(result.is_ok(), "{result}");
+
+        // A name alone proves nothing: an operation without a
+        // `CallableExit` registration does not end the arm.
+        let unregistered = input.replace(r#"func.trap "oob""#, r#""test.exit"()"#);
+        let mut ctx = IrContext::new();
+        let module = crate::parser::parse_test_module(&mut ctx, &unregistered);
+        let result = validate_operation_verifiers(&ctx, module);
+        let errors: Vec<_> = result
+            .errors
+            .iter()
+            .map(ToString::to_string)
+            .filter(|error| error.contains("must terminate with scf.yield"))
+            .collect();
+        let [error] = errors.as_slice() else {
+            panic!("{result}");
+        };
+        assert!(error.contains("else_region must terminate"), "{error}");
     }
 
     #[test]
@@ -3342,24 +3133,13 @@ mod tests {
             single_block_yield_region(ctx, loc, [])
         }
         fn multiblock_yield_region(ctx: &mut IrContext, loc: Location) -> RegionRef {
-            let empty_block = |ctx: &mut IrContext| {
-                ctx.create_block(BlockData {
-                    location: loc,
-                    args: vec![],
-                    ops: smallvec![],
-                    parent_region: None,
-                })
-            };
+            let empty_block = |ctx: &mut IrContext| ctx.create_block(loc, []);
             let first = empty_block(ctx);
             let second = empty_block(ctx);
             let yield_op = OperationDataBuilder::new(loc, "scf.yield").build(ctx);
             let yield_op = ctx.create_op(yield_op);
             ctx.push_op(first, yield_op);
-            ctx.create_region(RegionData {
-                location: loc,
-                blocks: smallvec![first, second],
-                parent_op: None,
-            })
+            ctx.create_region(loc, [first, second])
         }
 
         // (case, condition operand count, regions, expected error fragment)
@@ -3390,12 +3170,7 @@ mod tests {
             let i32_ty = make_i32_type(&mut ctx);
             let i1_ty = TypeDataBuilder::new("core.i1").intern(&mut ctx);
 
-            let entry = ctx.create_block(BlockData {
-                location: loc,
-                args: vec![],
-                ops: smallvec![],
-                parent_region: None,
-            });
+            let entry = ctx.create_block(loc, []);
             let mut if_op = OperationDataBuilder::new(loc, "scf.if");
             for index in 0..condition_count {
                 let cond = arith::Constant::operands()
@@ -3433,24 +3208,10 @@ mod tests {
         let mut ctx = IrContext::new();
         let loc = test_location(&mut ctx);
         let i32_ty = make_i32_type(&mut ctx);
-        let entry = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let entry = ctx.create_block(loc, []);
 
-        let loop_body = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
-        let loop_region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![loop_body],
-            parent_op: None,
-        });
+        let loop_body = ctx.create_block(loc, []);
+        let loop_region = ctx.create_region(loc, [loop_body]);
         let loop_data = OperationDataBuilder::new(loc, "scf.loop")
             .result(i32_ty)
             .result(i32_ty)
@@ -3461,28 +3222,16 @@ mod tests {
 
         let ret = func::Return::operands(std::iter::empty()).build(&mut ctx, loc);
         ctx.push_op(entry, ret.op_ref());
-        let body = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![entry],
-            parent_op: None,
-        });
+        let body = ctx.create_region(loc, [entry]);
         let func_ty = make_func_type(&mut ctx, &[], i32_ty);
         let func_op = func::Func::operands()
             .sym_name("malformed")
             .r#type(func_ty)
             .regions(body)
             .build(&mut ctx, loc);
-        let module_block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![func_op.op_ref()],
-            parent_region: None,
-        });
-        let module_region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![module_block],
-            parent_op: None,
-        });
+        let module_block = ctx.create_block(loc, []);
+        ctx.push_op(module_block, func_op.op_ref());
+        let module_region = ctx.create_region(loc, [module_block]);
         let module_op = core::Module::operands()
             .sym_name("test")
             .regions(module_region)

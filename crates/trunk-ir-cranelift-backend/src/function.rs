@@ -241,7 +241,7 @@ impl<'a> FunctionTranslator<'a> {
             let def_info = match val_def {
                 trunk_ir::refs::ValueDef::OpResult(op, idx) => {
                     let op_data = self.ctx.op(op);
-                    let parent_block = op_data.parent_block;
+                    let parent_block = op.parent_block(self.ctx);
                     let in_block_map = parent_block.map(|b| self.block_map.contains_key(&b)).unwrap_or(false);
                     format!("op={:?} idx={} name={} parent_block={:?} in_block_map={}",
                         op, idx, op_data.name.display(self.ctx), parent_block, in_block_map)
