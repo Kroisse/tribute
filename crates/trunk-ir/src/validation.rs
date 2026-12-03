@@ -1001,21 +1001,10 @@ fn validate_region_branch_terminator_interface(
     ));
 }
 
-/// Return whether `op` is a resultless transfer that may terminate a
-/// structured `core.never` region without an `scf.yield`.
+/// Return whether `op` is a verified `CallableExit` that does not return to
+/// the caller: a proper tail transfer, a trap, or an unreachable point.
 pub fn is_proper_tail_terminator(ctx: &IrContext, op: OpRef) -> bool {
-    use crate::dialect::func;
-    let name = ctx.op(op).name;
-    func::TailCall::matches(ctx, op)
-        || func::TailCallIndirect::matches(ctx, op)
-        || func::Unreachable::matches(ctx, op)
-        || func::Trap::matches(ctx, op)
-        || (name.dialect(ctx) == "ability"
-            && matches!(
-                name.strip_dialect(ctx),
-                "perform" | "handle_dispatch" | "exit" | "handle" | "abort"
-            ))
-        || name.is(ctx, "effect.dispatch_cps")
+    crate::op_interface::DynCallableExit::prove_without_return(ctx, op).is_ok()
 }
 
 // ============================================================================
@@ -2394,16 +2383,16 @@ mod tests {
     }
 
     #[test]
-    fn scf_never_regions_accept_every_proper_tail_surface() {
+    fn scf_never_regions_end_in_proven_callable_exits() {
         let input = r#"core.module @test {
-  func.func @main(%cond: core.i1) -> core.never {
+  func.func @main(%cond: core.i1, %k: func.func_sig<() -> core.never>) -> core.never {
     %outer = scf.if %cond -> (core.never) {
-      "ability.perform"()
+      func.tail_call @main(%cond, %k) : (core.i1, func.func_sig<() -> core.never>) -> ()
     } else {
       %nested = scf.if %cond -> (core.never) {
-        func.unreachable
+        func.tail_call_indirect %k() : () -> core.never
       } else {
-        "ability.handle_dispatch"()
+        func.trap "oob"
       }
       func.unreachable
     }
@@ -2414,6 +2403,23 @@ mod tests {
         let module = crate::parser::parse_test_module(&mut ctx, input);
         let result = validate_operation_verifiers(&ctx, module);
         assert!(result.is_ok(), "{result}");
+
+        // A name alone proves nothing: an operation without a
+        // `CallableExit` registration does not end the arm.
+        let unregistered = input.replace(r#"func.trap "oob""#, r#""test.exit"()"#);
+        let mut ctx = IrContext::new();
+        let module = crate::parser::parse_test_module(&mut ctx, &unregistered);
+        let result = validate_operation_verifiers(&ctx, module);
+        let errors: Vec<_> = result
+            .errors
+            .iter()
+            .map(ToString::to_string)
+            .filter(|error| error.contains("must terminate with scf.yield"))
+            .collect();
+        let [error] = errors.as_slice() else {
+            panic!("{result}");
+        };
+        assert!(error.contains("else_region must terminate"), "{error}");
     }
 
     #[test]
