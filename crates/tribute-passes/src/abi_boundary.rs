@@ -59,7 +59,6 @@ const LANGUAGE_ATTRIBUTE_PREFIX: &str = "tribute.";
 const PRESERVED_ATTRIBUTES: &[&str] = &[
     "tribute.definition",
     tribute_ir::metadata::PRELUDE_TYPES_ATTR,
-    tribute_ir::metadata::BOXED_TYPES_ATTR,
     crate::target_abi::OWNERSHIP_ATTR,
 ];
 

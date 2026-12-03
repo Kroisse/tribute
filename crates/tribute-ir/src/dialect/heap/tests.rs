@@ -404,6 +404,35 @@ fn a_value_of_another_type_is_rejected() {
     }
 }
 
+#[test]
+fn a_boxed_layout_record_names_a_struct_layout() {
+    let text = r#"core.module @test {
+  !Point = adt.struct<"Point", (core.i32, core.i32)>
+  !Shape = adt.enum<"Shape", [(), (core.i32)]>
+
+  heap.boxed_layout !Point
+  heap.boxed_layout !Shape
+}
+"#;
+    let (ctx, module) = parse(text);
+    assert_eq!(module.op().display(&ctx).to_string(), text);
+    let [point, shape] = module.ops(&ctx)[..] else {
+        panic!("two records");
+    };
+    assert!(
+        OpDef::of(&ctx, point)
+            .unwrap()
+            .verify(&ctx, point)
+            .is_empty()
+    );
+    assert!(
+        !OpDef::of(&ctx, shape)
+            .unwrap()
+            .verify(&ctx, shape)
+            .is_empty()
+    );
+}
+
 /// Canonicalize `text`, remove what is left dead, and print the result.
 fn canonicalize(text: &str) -> String {
     use trunk_ir::pass::PassManager;

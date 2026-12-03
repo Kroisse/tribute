@@ -13,6 +13,7 @@ use std::fmt::{self, Write as _};
 use trunk_ir::asm_format::{
     TypeAliasHint, TypeAsmFormat, parse_dict_tail, suggest_type_alias_name,
 };
+use trunk_ir::attr_kind::Type;
 use trunk_ir::context::IrContext;
 use trunk_ir::dialect::core::I1;
 use trunk_ir::op_flag::Pure;
@@ -186,6 +187,30 @@ mod heap {
     #[verify]
     #[asm_format(r#ref attr_dict_bare ":" type(r#ref) "to" type(result))]
     fn cast(r#ref: Value<impl Box>) -> Value<impl Box> {}
+
+    /// Representation selection's record that it chose the struct layout
+    /// `layout` boxed.
+    ///
+    /// ```text
+    /// heap.boxed_layout !Point
+    /// ```
+    ///
+    /// - **Shape:** a module-level operation. `layout` is an `adt.struct`
+    ///   layout: a nominal key or a literal layout.
+    /// - **Meaning:** a value of `layout`'s type is held in its box wherever
+    ///   it is not inside box access, so ownership planning and target
+    ///   lowering treat it as the object its box refers to
+    ///   (`design/abi-boundary.md` § "표현 선택"). Enum, array, closure,
+    ///   and frame layouts are always boxed and need no record.
+    /// - **Ownership and value flow:** no value depends on it. A pass that
+    ///   converts layouts converts `layout` as it converts the types in
+    ///   operation attributes.
+    /// - **Location:** representation selection emits one for each struct
+    ///   layout it boxes; the target pass that lowers `heap` operations
+    ///   erases it.
+    #[verify]
+    #[asm_format(layout attr_dict)]
+    fn boxed_layout(layout: Attr<Type>) {}
 
     /// A new cell holding `value`.
     ///
@@ -428,6 +453,35 @@ fn nullable_box(ctx: &IrContext, ty: TypeRef) -> Result<Box, BoxError> {
         return Err(BoxError::NotNullable);
     }
     Ok(boxed)
+}
+
+impl Verify for BoxedLayout {
+    fn verify(&self, ctx: &IrContext) -> Result<(), VerificationError> {
+        if Struct::from_type_ref(ctx, self.layout(ctx)).is_none() {
+            return Err(BoxError::Layout.into());
+        }
+        Ok(())
+    }
+}
+
+/// Erases `heap.boxed_layout`, for the target pass that lowers `heap`
+/// operations.
+pub struct EraseBoxedLayouts;
+
+impl trunk_ir::rewrite::RewritePattern for EraseBoxedLayouts {
+    fn roots(&self) -> Option<&[trunk_ir::OpName]> {
+        Some(&[BoxedLayout::NAME])
+    }
+
+    fn match_and_rewrite(
+        &self,
+        _ctx: &mut IrContext,
+        _op: trunk_ir::OpRef,
+        rewriter: &mut trunk_ir::rewrite::PatternRewriter<'_>,
+    ) -> Option<()> {
+        rewriter.erase_op(vec![]);
+        Some(())
+    }
 }
 
 impl Verify for Cast {

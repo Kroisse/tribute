@@ -53,6 +53,7 @@ fn lower(
         .add_pattern(RefNullPattern::<tribute_rt::Null>(PhantomData))
         .add_pattern(IsNullPattern)
         .add_pattern(adt::EraseNominalDecls)
+        .add_pattern(heap::EraseBoxedLayouts)
         .with_target(adt_to_clif_target());
     applicator.apply_partial_conversion(ctx, module, "adt-to-clif")?;
     Ok(())

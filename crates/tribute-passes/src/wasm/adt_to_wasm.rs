@@ -156,6 +156,7 @@ pub(crate) fn lower_references(ctx: &mut IrContext, module: Module) {
         .add_pattern(ReferenceCastPattern::<heap::Cast>(PhantomData))
         .add_pattern(ReferenceCastPattern::<heap::BoxValue>(PhantomData))
         .add_pattern(ReferenceCastPattern::<heap::UnboxValue>(PhantomData))
+        .add_pattern(heap::EraseBoxedLayouts)
         .apply_partial(ctx, module);
 }
 

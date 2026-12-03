@@ -382,7 +382,8 @@ fn cast_boxes(ctx: &mut IrContext, op: OpRef) {
     trunk_ir::rewrite::erase_op(ctx, op);
 }
 
-/// Record the struct layouts of the module's boxes.
+/// Record each struct layout of the module's boxes with a
+/// `heap.boxed_layout` at the end of the module.
 fn record_boxed_structs(ctx: &mut IrContext, module: Module) {
     let mut seen = HashSet::default();
     let mut boxed = Vec::new();
@@ -398,7 +399,16 @@ fn record_boxed_structs(ctx: &mut IrContext, module: Module) {
             boxed.push(layout);
         }
     }
-    tribute_ir::metadata::record_boxed_types(ctx, module.op(), boxed);
+    let Some(body) = module.first_block(ctx) else {
+        return;
+    };
+    let location = ctx.op(module.op()).location;
+    for layout in boxed {
+        let record = heap::BoxedLayout::operands()
+            .layout(layout)
+            .build(ctx, location);
+        ctx.push_op(body, record.op_ref());
+    }
 }
 
 #[cfg(test)]
@@ -432,7 +442,7 @@ mod tests {
         );
         assert_eq!(
             output,
-            r#"core.module @test {tribute.boxed_types = [adt.struct<"Point", (core.i32, core.i32)>]} {
+            r#"core.module @test {
   !Point = adt.struct<"Point", (core.i32, core.i32)>
   !Point_box = heap.box<!Point>
 
@@ -445,6 +455,7 @@ mod tests {
       %6 = heap.box_value %5 : !Point_box
       func.return %6
   }
+  heap.boxed_layout !Point
 }
 "#
         );
@@ -465,7 +476,7 @@ mod tests {
         );
         assert_eq!(
             output,
-            r#"core.module @test {tribute.boxed_types = [adt.struct<"Node$box", (core.i32, heap.box<adt.struct<"Node$box">>)>]} {
+            r#"core.module @test {
   !Node = adt.struct<"Node$box", (core.i32, heap.box<adt.struct<"Node$box">>)>
   !"Node$box_box" = heap.box<!Node>
 
@@ -475,6 +486,7 @@ mod tests {
       %3 = heap.box_value %2 : !"Node$box_box"
       func.return %3
   }
+  heap.boxed_layout !Node
 }
 "#
         );
@@ -498,7 +510,7 @@ mod tests {
         );
         assert_eq!(
             output,
-            r#"core.module @test {tribute.boxed_types = [adt.struct<"Point", (core.i32, core.i32)>]} {
+            r#"core.module @test {
   !Point = adt.struct<"Point", (core.i32, core.i32)>
   !Points = adt.array<heap.box<!Point>>
   !Shape = adt.enum<"Shape$box", [(), (heap.box<adt.struct<"Point">>)]>
@@ -509,6 +521,7 @@ mod tests {
       %5 = core.unrealized_conversion_cast %4 : heap.box<!Point> to tribute_rt.anyref
       func.return %5
   }
+  heap.boxed_layout !Point
 }
 "#
         );

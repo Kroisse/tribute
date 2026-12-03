@@ -259,7 +259,8 @@ func_to_wasm
 `heap` is a Tribute dialect, so its Wasm lowering belongs to `tribute-passes`,
 not to this pass group. `heap_references_to_wasm` lowers `heap.null` and
 `heap.is_null` to GC reference operations, and `heap.cast` and the boundary
-conversions to casts. `convert_builtin_layouts` then turns each `heap.box` into
+conversions to casts, and erases the `heap.boxed_layout` records.
+`convert_builtin_layouts` then turns each `heap.box` into
 the GC reference of its layout, which makes those casts identities apart from
 a closure capture cast, and each `heap.cell` into the one-field struct that
 holds its value. `adt_to_wasm` lowers the rest, including `adt` operations on

@@ -1341,8 +1341,9 @@ cell을 다루며, 참조 operation은 box 참조를 판별하고 바꾼다. Obj
   값은 그 필드의 저장 표현이다. Block 인자, region 결과, 호출 인자와 결과, 다른
   object의 필드, `tribute_rt.anyref`로 지워지는 자리는 box가 지난다.
   `adt.array_const`도 그렇다.
-- 표현 선택은 boxed로 고른 struct 타입을 root module의 `tribute.boxed_types` 목록에
-  기록한다. Enum, 배열, closure,
+- 표현 선택은 boxed로 고른 struct 타입마다 module 최상위에 `heap.boxed_layout` 선언
+  하나를 둔다. 선택은 operation 속성이 아니라 선언된 operation으로 다음 단계에
+  전한다. Enum, 배열, closure,
   continuation frame 타입과 재귀하는 struct 타입은 언제나 boxed다. Ownership 계획의
   분류와 operand 역할, 그리고 target lowering이 `adt` operation을 object 접근으로
   내릴지 leaf 선택으로 내릴지가 이 기록에 기댄다.
