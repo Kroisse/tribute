@@ -297,7 +297,7 @@ fn apply_splice(
     if ctx.op_results(op).len() != results.len() {
         return None;
     }
-    let parent_block = ctx.op(op).parent_block?;
+    let parent_block = op.parent_block(ctx)?;
     for body_op in body {
         ctx.detach_op(body_op);
         ctx.insert_op_before(parent_block, op, body_op);

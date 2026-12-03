@@ -178,7 +178,7 @@ fn lower_terminal_never_if(
     else_region: RegionRef,
 ) {
     let loc = ctx.op(scf_op).location;
-    let parent_region = ctx.block(block).parent_region.unwrap();
+    let parent_region = block.parent_region(ctx).unwrap();
     let blocks = &ctx.region(parent_region).blocks;
     let insert_before = blocks
         .iter()
@@ -250,7 +250,7 @@ fn lower_scf_if(
     ctx.detach_op(scf_op);
 
     // Inline then/else regions into the parent region
-    let parent_region = ctx.block(block).parent_region.unwrap();
+    let parent_region = block.parent_region(ctx).unwrap();
     let then_blocks = inline_region_blocks(ctx, then_region, parent_region, Some(merge_block));
     let else_blocks = inline_region_blocks(ctx, else_region, parent_region, Some(merge_block));
     ctx.remove_op(scf_op);
@@ -300,7 +300,7 @@ fn lower_scf_loop(
     add_merge_args(ctx, exit_block, &results);
 
     // Inline body region blocks into parent region (before exit block)
-    let parent_region = ctx.block(block).parent_region.unwrap();
+    let parent_region = block.parent_region(ctx).unwrap();
     let body_blocks = inline_region_blocks(ctx, body_region, parent_region, Some(exit_block));
     ctx.remove_op(scf_op);
 
@@ -376,7 +376,7 @@ fn lower_terminal_switch(
     default_region: RegionRef,
 ) {
     let loc = ctx.op(scf_op).location;
-    let parent_region = ctx.block(block).parent_region.unwrap();
+    let parent_region = block.parent_region(ctx).unwrap();
     let blocks = &ctx.region(parent_region).blocks;
     let insert_before = blocks
         .iter()
@@ -455,7 +455,7 @@ fn lower_scf_switch(
     // Remove the scf op (split_block moved it to merge_block)
     ctx.detach_op(scf_op);
 
-    let parent_region = ctx.block(block).parent_region.unwrap();
+    let parent_region = block.parent_region(ctx).unwrap();
 
     // Inline and transform case regions
     let mut case_entries: Vec<BlockRef> = Vec::new();

@@ -80,11 +80,14 @@ pub(super) fn validate_local_quantification(
             continue;
         };
         let mut owners = HashSet::default();
-        walk_region_ops(ctx, body, &mut |op| {
+        for op in preorder_region(ctx, body) {
             if SourceLambda::is_set(ctx, op) {
                 let quantified = match quantified_rows(ctx, op) {
                     Ok(quantified) => quantified,
-                    Err(message) => return push_op_error(ctx, op, errors, message),
+                    Err(message) => {
+                        push_op_error(ctx, op, errors, message);
+                        continue;
+                    }
                 };
                 for binder in &quantified {
                     let kind = usize::try_from(*binder)
@@ -124,7 +127,7 @@ pub(super) fn validate_local_quantification(
             } else if Instantiate::matches(ctx, op) {
                 validate_instantiate(ctx, op, errors);
             }
-        });
+        }
         for (binder, kind) in (0u32..).zip(&binders) {
             if *kind == RowBinder::Local && !owners.contains(&binder) {
                 push_op_error(
@@ -218,7 +221,7 @@ pub(super) fn validate_row_scopes(
         }
         let mut rows = Vec::new();
         if let Some(body) = ctx.op_region(op, 0) {
-            walk_region_ops(ctx, body, &mut |inner| {
+            for inner in preorder_region(ctx, body) {
                 types.extend(ctx.op_result_types(inner).iter().copied());
                 for attr in ctx.op(inner).attributes.values() {
                     attr.visit_types(&mut |ty| {
@@ -233,7 +236,7 @@ pub(super) fn validate_row_scopes(
                 if let Ok(args) = row_args(ctx, inner) {
                     rows.extend(args.into_iter().map(|row| (inner, row)));
                 }
-            });
+            }
             for &block in &ctx.region(body).blocks {
                 types.extend(block_arg_types(ctx, block));
             }
@@ -251,10 +254,8 @@ pub(super) fn validate_row_scopes(
 /// The row tail of the callable whose body holds `op`, and the function
 /// that declares the binders it names.
 fn enclosing_row_tail(ctx: &IrContext, op: OpRef) -> Option<(Option<u32>, OpRef)> {
-    let mut current = op;
     let mut tail = None;
-    loop {
-        let owner = parent_op(ctx, current)?;
+    for owner in op.ancestors(ctx) {
         let signature_tail = || {
             let ty = DynSourceCallable::get(ctx, owner)?.callable_signature(ctx)?;
             Some(FuncSig::from_type_ref(ctx, ty)?.row(ctx).tail)
@@ -269,8 +270,8 @@ fn enclosing_row_tail(ctx: &IrContext, op: OpRef) -> Option<(Option<u32>, OpRef)
             };
             return Some((tail, owner));
         }
-        current = owner;
     }
+    None
 }
 
 /// The sources of the union `func` declares for `tail`.
@@ -315,26 +316,26 @@ pub(super) fn validate_evidence_tails(
     symbols: &SymbolTable,
     errors: &mut Vec<ValidationError>,
 ) {
-    walk_region_ops(ctx, body, &mut |op| {
+    for op in preorder_region(ctx, body) {
         let Some(Attribute::List(items)) = ctx.op_attrs(op).get(EVIDENCE_PLAN_ATTR) else {
-            return;
+            continue;
         };
         let Ok(steps) = items
             .iter()
             .map(|step| EvidenceStep::from_attribute(ctx, step))
             .collect::<Result<Vec<_>, _>>()
         else {
-            return;
+            continue;
         };
         let Some((tail, func)) = enclosing_row_tail(ctx, op) else {
-            return;
+            continue;
         };
         let sources = union_sources(ctx, func, tail);
         if let Err(message) = check_selects(&steps, sources.as_deref()) {
             push_op_error(ctx, op, errors, message);
         }
         let Some(EvidenceStep::Tails(plans)) = steps.last() else {
-            return;
+            continue;
         };
         let callee = ctx
             .op_attrs(op)
@@ -342,7 +343,7 @@ pub(super) fn validate_evidence_tails(
             .and_then(|symbol| symbols.definitions(ctx, op, symbol).first().copied())
             .filter(|&callee| SourceFunc::is_set(ctx, callee));
         let Some(callee) = callee else {
-            return;
+            continue;
         };
         let callee_tail = ctx
             .op_attrs(callee)
@@ -359,5 +360,5 @@ pub(super) fn validate_evidence_tails(
                  tail union",
             );
         }
-    });
+    }
 }

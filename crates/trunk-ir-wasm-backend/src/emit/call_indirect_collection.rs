@@ -3,6 +3,8 @@
 //! This module handles the collection of function types used in call_indirect
 //! operations and ref_func declarations.
 
+use std::ops::ControlFlow;
+
 use rustc_hash::FxHashMap as HashMap;
 use rustc_hash::FxHashSet as HashSet;
 
@@ -10,6 +12,7 @@ use trunk_ir::dialect::wasm as wasm_dialect;
 use trunk_ir::ops::{DialectOp, DialectType};
 use trunk_ir::refs::{RegionRef, TypeRef};
 use trunk_ir::smallvec::SmallVec;
+use trunk_ir::walk::{WalkAction, preorder_region, walk_region};
 use trunk_ir::{IrContext, Module, SymbolPath};
 
 use crate::errors::CompilationResult;
@@ -113,56 +116,29 @@ pub(crate) fn collect_call_indirect_types(
 ///
 /// These functions need to be declared in a declarative elem segment.
 pub(crate) fn collect_ref_funcs(ctx: &IrContext, module: Module) -> HashSet<SymbolPath> {
-    fn collect_from_region(
-        ctx: &IrContext,
-        region_ref: RegionRef,
-        ref_funcs: &mut HashSet<SymbolPath>,
-    ) {
-        for &block_ref in &ctx.region(region_ref).blocks {
-            for &op in &ctx.block(block_ref).ops {
-                // Recursively process nested regions
-                for nested in ctx.op_regions(op) {
-                    collect_from_region(ctx, nested, ref_funcs);
-                }
-
-                // Check if this is a ref_func
-                if let Ok(ref_func_op) = wasm_dialect::RefFunc::from_op(ctx, op) {
-                    ref_funcs.insert(ref_func_op.func_name(ctx).clone());
-                }
-            }
-        }
-    }
-
     let mut ref_funcs = HashSet::default();
     let body = module.body(ctx).unwrap();
-    collect_from_region(ctx, body, &mut ref_funcs);
+    for op in preorder_region(ctx, body) {
+        if let Ok(ref_func_op) = wasm_dialect::RefFunc::from_op(ctx, op) {
+            ref_funcs.insert(ref_func_op.func_name(ctx).clone());
+        }
+    }
     ref_funcs
 }
 
 /// Check if the module contains any table-based indirect transfer.
 pub(crate) fn has_call_indirect(ctx: &IrContext, module: Module) -> bool {
-    fn check_region(ctx: &IrContext, region_ref: RegionRef) -> bool {
-        for &block_ref in &ctx.region(region_ref).blocks {
-            for &op in &ctx.block(block_ref).ops {
-                // Check nested regions first
-                for nested in ctx.op_regions(op) {
-                    if check_region(ctx, nested) {
-                        return true;
-                    }
-                }
-
-                if wasm_dialect::CallIndirect::matches(ctx, op)
-                    || wasm_dialect::ReturnCallIndirect::matches(ctx, op)
-                {
-                    return true;
-                }
-            }
-        }
-        false
-    }
-
     let body = module.body(ctx).unwrap();
-    check_region(ctx, body)
+    walk_region(ctx, body, &mut |op| {
+        if wasm_dialect::CallIndirect::matches(ctx, op)
+            || wasm_dialect::ReturnCallIndirect::matches(ctx, op)
+        {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(WalkAction::Advance)
+        }
+    })
+    .is_break()
 }
 
 #[cfg(test)]

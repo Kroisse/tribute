@@ -62,13 +62,11 @@ fn lower_observation(
 ) {
     let location = ctx.op(op).location;
     let result_ty = ctx.op_result_types(op)[0];
-    let block = ctx
-        .op(op)
-        .parent_block
+    let block = op
+        .parent_block(ctx)
         .expect("list observation must belong to a block");
-    let region = ctx
-        .block(block)
-        .parent_region
+    let region = block
+        .parent_region(ctx)
         .expect("list observation block must belong to a region");
     let continuation = split_block(ctx, block, op);
     let result = ctx.add_block_arg(

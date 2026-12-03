@@ -6,8 +6,9 @@
 use std::ops::ControlFlow;
 
 use rustc_hash::FxHashSet as HashSet;
+use smallvec::SmallVec;
 
-use super::context::IrContext;
+use super::context::{IrContext, RegionList};
 use super::ops::DialectOp;
 use super::refs::{BlockRef, OpRef, RegionRef, TypeRef};
 
@@ -59,6 +60,66 @@ pub fn walk_op<B>(
         walk_region(ctx, region, f)?;
     }
     ControlFlow::Continue(())
+}
+
+/// Call `f` on each operation [`preorder_region`] yields.
+pub fn for_each_op(ctx: &IrContext, region: RegionRef, f: &mut impl FnMut(OpRef)) {
+    preorder_region(ctx, region).for_each(f);
+}
+
+/// `op` and the operations nested in it, each before its nested operations,
+/// in the order [`walk_op`] visits them.
+///
+/// The iterator borrows the context; collect it first to change the IR
+/// while going through the operations.
+pub fn preorder(ctx: &IrContext, op: OpRef) -> Preorder<'_> {
+    Preorder {
+        ctx,
+        stack: smallvec::smallvec![op],
+    }
+}
+
+/// The operations in `region` and in the regions nested in them, each
+/// before its nested operations, in the order [`walk_region`] visits them.
+pub fn preorder_region(ctx: &IrContext, region: RegionRef) -> Preorder<'_> {
+    let mut preorder = Preorder {
+        ctx,
+        stack: SmallVec::new(),
+    };
+    preorder.push_region(region);
+    preorder
+}
+
+/// The iterator [`preorder`] returns.
+#[derive(Clone)]
+pub struct Preorder<'a> {
+    ctx: &'a IrContext,
+    /// The operations still to visit, the next one last. Typical IR keeps
+    /// it inline; only a wide or deep region moves it to the heap.
+    stack: SmallVec<[OpRef; 16]>,
+}
+
+impl Preorder<'_> {
+    /// Stack the operations of `region` so that its first one pops first.
+    fn push_region(&mut self, region: RegionRef) {
+        for &block in self.ctx.region(region).blocks.iter().rev() {
+            self.stack
+                .extend(self.ctx.block(block).ops.iter().rev().copied());
+        }
+    }
+}
+
+impl Iterator for Preorder<'_> {
+    type Item = OpRef;
+
+    fn next(&mut self) -> Option<OpRef> {
+        let op = self.stack.pop()?;
+        let regions: RegionList = self.ctx.op_regions(op).collect();
+        for &region in regions.iter().rev() {
+            self.push_region(region);
+        }
+        Some(op)
+    }
 }
 
 /// Walk operations of a specific dialect type in a region.
@@ -204,6 +265,63 @@ mod tests {
             ControlFlow::Continue(WalkAction::Advance)
         });
         assert_eq!(count, 2);
+    }
+
+    #[test]
+    fn preorder_visits_in_walk_order() {
+        use crate::parser::parse_test_module;
+
+        let mut ctx = IrContext::new();
+        let module = parse_test_module(
+            &mut ctx,
+            r#"core.module @test {
+  func.func @f(%c: core.i1) -> core.i32 {
+    %a = arith.constant 1 : core.i32
+    %b = arith.constant 2 : core.i32
+    %r = scf.if %c -> (core.i32) {
+      scf.yield %a
+    } else {
+      scf.yield %b
+    }
+    func.return %r
+  }
+  func.func @g() -> core.i32 {
+    %0 = arith.constant 3 : core.i32
+    func.return %0
+  }
+}"#,
+        );
+        let names = |ctx: &IrContext, ops: &[OpRef]| {
+            ops.iter()
+                .map(|&op| ctx.op(op).name.display(ctx).to_string())
+                .collect::<Vec<_>>()
+        };
+        let nested = [
+            "func.func",
+            "arith.constant",
+            "arith.constant",
+            "scf.if",
+            "scf.yield",
+            "scf.yield",
+            "func.return",
+            "func.func",
+            "arith.constant",
+            "func.return",
+        ];
+
+        let mut walked = Vec::new();
+        let _ = walk_op::<()>(&ctx, module.op(), &mut |op| {
+            walked.push(op);
+            ControlFlow::Continue(WalkAction::Advance)
+        });
+        let ops: Vec<_> = preorder(&ctx, module.op()).collect();
+        assert_eq!(ops, walked);
+        assert_eq!(ops[0], module.op());
+        assert_eq!(names(&ctx, &ops[1..]), nested);
+
+        let body = module.body(&ctx).expect("module has a body");
+        let region_ops: Vec<_> = preorder_region(&ctx, body).collect();
+        assert_eq!(region_ops, ops[1..]);
     }
 
     #[test]

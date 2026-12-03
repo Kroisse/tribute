@@ -35,28 +35,19 @@ pub fn values_defined_above(ctx: &IrContext, regions: &[RegionRef]) -> Vec<Value
 /// one of them.
 fn is_defined_in(ctx: &IrContext, value: ValueRef, regions: &[RegionRef]) -> bool {
     let block = match ctx.value_def(value) {
-        ValueDef::OpResult(op, _) => ctx.op(op).parent_block,
+        ValueDef::OpResult(op, _) => op.parent_block(ctx),
         ValueDef::BlockArg(block, _) => Some(block),
     };
     block
-        .and_then(|block| ctx.block(block).parent_region)
+        .and_then(|block| block.parent_region(ctx))
         .is_some_and(|region| region_is_within(ctx, region, regions))
 }
 
 /// Whether `region` is one of `regions` or nested in one of them.
 pub fn region_is_within(ctx: &IrContext, region: RegionRef, regions: &[RegionRef]) -> bool {
-    let mut region = Some(region);
-    while let Some(current) = region {
-        if regions.contains(&current) {
-            return true;
-        }
-        region = ctx
-            .region(current)
-            .parent_op
-            .and_then(|op| ctx.op(op).parent_block)
-            .and_then(|block| ctx.block(block).parent_region);
-    }
-    false
+    regions
+        .iter()
+        .any(|ancestor| ancestor.is_ancestor(ctx, region))
 }
 
 #[cfg(test)]

@@ -141,7 +141,7 @@ fn outline_moving_releases(ctx: &mut IrContext, module_block: BlockRef) {
             }
         };
         let location = ctx.op(op).location;
-        let block = ctx.op(op).parent_block.expect("moving release in a block");
+        let block = op.parent_block(ctx).expect("moving release in a block");
         let call = clif::Call::operands(operands)
             .callee(callee)
             .results([nil_ty])

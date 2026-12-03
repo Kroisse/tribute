@@ -68,9 +68,8 @@ pub fn split_block(ctx: &mut IrContext, block: BlockRef, before_op: OpRef) -> Bl
     ctx.block_mut(new_block).ops = tail_ops;
 
     // Insert new block into the same region after the original block
-    let region = ctx
-        .block(block)
-        .parent_region
+    let region = block
+        .parent_region(ctx)
         .expect("split_block: block must belong to a region");
     let region_blocks = &ctx.region(region).blocks;
     let block_pos = region_blocks
@@ -198,13 +197,13 @@ mod tests {
         assert_eq!(ctx.block(new_block).ops.as_slice(), &[op_b, op_c]);
 
         // Parent block links are correct
-        assert_eq!(ctx.op(op_a).parent_block, Some(block));
-        assert_eq!(ctx.op(op_b).parent_block, Some(new_block));
-        assert_eq!(ctx.op(op_c).parent_block, Some(new_block));
+        assert_eq!(op_a.parent_block(&ctx), Some(block));
+        assert_eq!(op_b.parent_block(&ctx), Some(new_block));
+        assert_eq!(op_c.parent_block(&ctx), Some(new_block));
 
         // New block is in the region after the original
         assert_eq!(ctx.region(region).blocks.as_slice(), &[block, new_block]);
-        assert_eq!(ctx.block(new_block).parent_region, Some(region));
+        assert_eq!(new_block.parent_region(&ctx), Some(region));
     }
 
     #[test]
@@ -281,8 +280,8 @@ mod tests {
             &[block_a, block_b, block_c]
         );
         assert!(ctx.region(src_region).blocks.is_empty());
-        assert_eq!(ctx.block(block_b).parent_region, Some(dest_region));
-        assert_eq!(ctx.block(block_c).parent_region, Some(dest_region));
+        assert_eq!(block_b.parent_region(&ctx), Some(dest_region));
+        assert_eq!(block_c.parent_region(&ctx), Some(dest_region));
     }
 
     #[test]
