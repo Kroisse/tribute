@@ -168,8 +168,8 @@ impl DynResumptionRegions {
     pub fn enclosing(ctx: &IrContext, op: OpRef) -> Option<Resumption> {
         let mut current = op;
         loop {
-            let region = parent_region(ctx, current)?;
-            let owner = ctx.region(region).parent_op?;
+            let region = current.parent_region(ctx)?;
+            let owner = region.parent_op(ctx)?;
             if let Some(regions) = Self::get(ctx, owner) {
                 match regions.resumption_scope(ctx, region) {
                     ResumptionScope::Provides { input, result } => {
@@ -199,10 +199,10 @@ impl DynResumptionRegions {
         let enclosing = Self::enclosing(ctx, lambda)?;
         let mut consumed = false;
         for body in ctx.op_regions(lambda) {
-            walk_region_ops(ctx, body, &mut |op| {
+            for op in preorder_region(ctx, body) {
                 consumed |= Resume::matches(ctx, op)
                     && Self::enclosing(ctx, op).is_some_and(|r| r.arm == enclosing.arm);
-            });
+            }
         }
         consumed.then_some(enclosing)
     }
@@ -307,7 +307,11 @@ impl CallableExit for TailCall {}
 impl CallableExit for TailCallIndirect {}
 
 // A `return` ends its callable with the callable's result.
-impl CallableExit for Return {}
+impl CallableExit for Return {
+    fn returns_to_caller(&self, _ctx: &IrContext) -> bool {
+        true
+    }
+}
 
 // A trap ends the execution, and with it the callable.
 impl CallableExit for Trap {}
@@ -315,7 +319,7 @@ impl CallableExit for Trap {}
 impl LocalValidation for Trap {
     fn validate(&self, ctx: &IrContext, errors: &mut Vec<ValidationError>) {
         let op = self.op_ref();
-        let valid_owner = parent_op(ctx, op).is_some_and(|owner| {
+        let valid_owner = op.parent_op(ctx).is_some_and(|owner| {
             DynSourceCallable::is_implemented(ctx, owner)
                 || DynRegionBranch::selects_one_region(ctx, owner)
         });

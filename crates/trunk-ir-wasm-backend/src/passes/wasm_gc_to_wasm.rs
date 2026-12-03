@@ -277,9 +277,8 @@ fn lower_typed_op(
 
 /// Replace `old` with `new` in `old`'s block, forwarding its results.
 fn replace_op(ctx: &mut IrContext, old: OpRef, new: OpRef) {
-    let block = ctx
-        .op(old)
-        .parent_block
+    let block = old
+        .parent_block(ctx)
         .expect("a typed GC operation is attached");
     ctx.insert_op_before(block, old, new);
     let results: SmallVec<[ValueRef; 1]> = ctx.op_results(old).into();

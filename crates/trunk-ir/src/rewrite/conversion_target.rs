@@ -595,23 +595,11 @@ mod tests {
     }
 
     fn make_region(ctx: &mut IrContext, loc: Location, ops: Vec<OpRef>) -> crate::refs::RegionRef {
-        use crate::context::{BlockData, RegionData};
-        use crate::smallvec::smallvec;
-
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let block = ctx.create_block(loc, []);
         for op in ops {
             ctx.push_op(block, op);
         }
-        ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![block],
-            parent_op: None,
-        })
+        ctx.create_region(loc, [block])
     }
 
     fn make_container_op(

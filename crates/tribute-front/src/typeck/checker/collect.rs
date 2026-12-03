@@ -14,10 +14,11 @@ use crate::ast::{
     AbilityDecl, AbilityId, AbilityRow, CtorId, Decl, DeclTable, EnumDecl, FuncDecl, ResolvedRef,
     RowVar, StructDecl, Type, TypeKind, TypeParam, TypeScheme, collect_row_vars, is_type_variable,
 };
-use crate::typeck::context::{AbilityInfo, AbilityOpInfo};
+use crate::typeck::context::{AbilityInfo, AbilityOpInfo, ModuleTypeEnv};
 
 use super::NodeDiagnostic;
 use super::TypeChecker;
+use super::annotation_lowering::AnnotationLowering;
 use std::sync::Arc;
 
 /// Declared field names in order, if every field is named. A constructor
@@ -82,6 +83,94 @@ fn row_param_binders(params: &[crate::ast::RowParamDecl]) -> Vec<(Symbol, RowVar
         .zip(1..)
         .map(|(param, id)| (param.name.clone(), RowVar { id }))
         .collect()
+}
+
+/// Annotations in a signature: a type variable name is a BoundVar of the
+/// signature's scheme, allocated at its first mention, and `_` is a fresh
+/// one. Its rows may end in a row variable.
+struct SignatureLowering<'c, 'v, 'db> {
+    checker: &'c TypeChecker<'db>,
+    vars: &'v mut SignatureVariables<'db>,
+}
+
+impl<'db> AnnotationLowering<'db> for SignatureLowering<'_, '_, 'db> {
+    fn env(&self) -> &ModuleTypeEnv<'db> {
+        &self.checker.env
+    }
+
+    fn type_parameter(&mut self, name: &Symbol) -> Option<Type<'db>> {
+        if !is_type_variable(name) {
+            return None;
+        }
+        let index = match self.vars.types.get(name) {
+            Some(&index) => index,
+            None => {
+                let index = self.vars.next_type;
+                self.vars.next_type += 1;
+                self.vars.types.insert(name.clone(), index);
+                index
+            }
+        };
+        Some(Type::new(self.checker.db(), TypeKind::BoundVar { index }))
+    }
+
+    fn infer(&mut self) -> Type<'db> {
+        let index = self.vars.next_type;
+        self.vars.next_type += 1;
+        Type::new(self.checker.db(), TypeKind::BoundVar { index })
+    }
+
+    fn row(
+        &mut self,
+        checker: &TypeChecker<'db>,
+        abilities: &[crate::ast::TypeAnnotation],
+    ) -> AbilityRow<'db> {
+        checker.effects_for_signature(abilities, self.vars).row
+    }
+}
+
+/// Annotations in a struct, enum, or ability declaration: a name is a type
+/// parameter of the declaration, and `_` is an error. Its rows end only in
+/// the declaration's row parameters.
+struct DeclarationLowering<'c, 'a, 'db> {
+    checker: &'c TypeChecker<'db>,
+    scope: DeclarationScope<'a>,
+}
+
+impl<'db> AnnotationLowering<'db> for DeclarationLowering<'_, '_, 'db> {
+    fn env(&self) -> &ModuleTypeEnv<'db> {
+        &self.checker.env
+    }
+
+    fn type_parameter(&mut self, name: &Symbol) -> Option<Type<'db>> {
+        let &(_, index) = self.scope.type_params.iter().find(|(n, _)| n == name)?;
+        Some(Type::new(self.checker.db(), TypeKind::BoundVar { index }))
+    }
+
+    fn infer(&mut self) -> Type<'db> {
+        self.checker.env.error_type()
+    }
+
+    fn row(
+        &mut self,
+        checker: &TypeChecker<'db>,
+        abilities: &[crate::ast::TypeAnnotation],
+    ) -> AbilityRow<'db> {
+        checker.declaration_row(abilities, self.scope)
+    }
+
+    /// A row parameter inside a type argument would make the argument an
+    /// open row the declaration cannot specialize.
+    fn type_arguments(
+        &mut self,
+        lower: impl FnOnce(&mut Self) -> Vec<Type<'db>>,
+    ) -> Vec<Type<'db>> {
+        let outer = self.scope;
+        self.scope = outer.without_row_tails();
+        let types = lower(self);
+        self.scope = outer;
+        types
+    }
 }
 
 impl<'db> TypeChecker<'db> {
@@ -597,76 +686,13 @@ impl<'db> TypeChecker<'db> {
         ann: &crate::ast::TypeAnnotation,
         vars: &mut SignatureVariables<'db>,
     ) -> Type<'db> {
-        use crate::ast::TypeAnnotationKind;
-
-        match &ann.kind {
-            TypeAnnotationKind::Named(name) if is_type_variable(name) => {
-                // Lowercase name → BoundVar
-                if let Some(&index) = vars.types.get(name) {
-                    Type::new(self.db(), TypeKind::BoundVar { index })
-                } else {
-                    let index = vars.next_type;
-                    vars.next_type += 1;
-                    vars.types.insert(name.clone(), index);
-                    Type::new(self.db(), TypeKind::BoundVar { index })
-                }
-            }
-            TypeAnnotationKind::Named(name) => {
-                let ty = self.primitive_or_named_type(name.clone());
-                self.check_nominal_arity(ann, ty, false)
-            }
-            TypeAnnotationKind::Path(parts) => {
-                let ty = self.env.path_type(parts);
-                self.check_nominal_arity(ann, ty, false)
-            }
-            TypeAnnotationKind::App {
-                ctor,
-                row_args,
-                args,
-            } => {
-                if let Some((id, name)) = self.applied_nominal(ctor) {
-                    let row_args = row_args
-                        .iter()
-                        .map(|row| self.effects_for_signature(row, vars).row)
-                        .collect();
-                    let arg_types: Vec<Type<'db>> = args
-                        .iter()
-                        .map(|a| self.annotation_to_type_for_sig(a, vars))
-                        .collect();
-                    let ty = self.env.named_type_with_id(id, name, row_args, arg_types);
-                    self.check_nominal_arity(ann, ty, true)
-                } else {
-                    self.env.error_type()
-                }
-            }
-            TypeAnnotationKind::Func {
-                params,
-                result,
-                abilities,
-            } => {
-                let param_types: Vec<Type<'db>> = params
-                    .iter()
-                    .map(|p| self.annotation_to_type_for_sig(p, vars))
-                    .collect();
-                let result_ty = self.annotation_to_type_for_sig(result, vars);
-                let effect = self.effects_for_signature(abilities, vars).row;
-                self.env.func_type(param_types, result_ty, effect)
-            }
-            TypeAnnotationKind::Tuple(elems) => {
-                let elem_types: Vec<Type<'db>> = elems
-                    .iter()
-                    .map(|e| self.annotation_to_type_for_sig(e, vars))
-                    .collect();
-                self.env.tuple_type(elem_types)
-            }
-            TypeAnnotationKind::Infer => {
-                // Infer: use a fresh BoundVar
-                let index = vars.next_type;
-                vars.next_type += 1;
-                Type::new(self.db(), TypeKind::BoundVar { index })
-            }
-            TypeAnnotationKind::Error => self.env.error_type(),
-        }
+        self.lower_annotation(
+            &mut SignatureLowering {
+                checker: self,
+                vars,
+            },
+            ann,
+        )
     }
 
     fn effects_for_signature(
@@ -730,66 +756,13 @@ impl<'db> TypeChecker<'db> {
         ann: &crate::ast::TypeAnnotation,
         scope: DeclarationScope<'_>,
     ) -> Type<'db> {
-        use crate::ast::TypeAnnotationKind;
-
-        match &ann.kind {
-            TypeAnnotationKind::Named(name) => {
-                // Check if this name is a type parameter
-                if let Some(&(_, index)) = scope.type_params.iter().find(|(n, _)| n == name) {
-                    return Type::new(self.db(), TypeKind::BoundVar { index });
-                }
-                let ty = self.primitive_or_named_type(name.clone());
-                self.check_nominal_arity(ann, ty, false)
-            }
-            TypeAnnotationKind::App {
-                ctor,
-                row_args,
-                args,
-            } => {
-                if let Some((id, name)) = self.applied_nominal(ctor) {
-                    let row_args = row_args
-                        .iter()
-                        .map(|row| self.declaration_row(row, scope))
-                        .collect();
-                    // A row parameter inside a type argument would make the
-                    // argument an open row the declaration cannot specialize.
-                    let arg_scope = scope.without_row_tails();
-                    let arg_types: Vec<Type<'db>> = args
-                        .iter()
-                        .map(|a| self.annotation_to_type_for_ctor(a, arg_scope))
-                        .collect();
-                    let ty = self.env.named_type_with_id(id, name, row_args, arg_types);
-                    self.check_nominal_arity(ann, ty, true)
-                } else {
-                    self.env.error_type()
-                }
-            }
-            TypeAnnotationKind::Func {
-                params,
-                result,
-                abilities,
-            } => {
-                let param_types: Vec<Type<'db>> = params
-                    .iter()
-                    .map(|p| self.annotation_to_type_for_ctor(p, scope))
-                    .collect();
-                let result_ty = self.annotation_to_type_for_ctor(result, scope);
-                let effect = self.declaration_row(abilities, scope);
-                self.env.func_type(param_types, result_ty, effect)
-            }
-            TypeAnnotationKind::Tuple(elems) => {
-                let elem_types: Vec<Type<'db>> = elems
-                    .iter()
-                    .map(|e| self.annotation_to_type_for_ctor(e, scope))
-                    .collect();
-                self.env.tuple_type(elem_types)
-            }
-            TypeAnnotationKind::Path(parts) => {
-                let ty = self.env.path_type(parts);
-                self.check_nominal_arity(ann, ty, false)
-            }
-            TypeAnnotationKind::Infer | TypeAnnotationKind::Error => self.env.error_type(),
-        }
+        self.lower_annotation(
+            &mut DeclarationLowering {
+                checker: self,
+                scope,
+            },
+            ann,
+        )
     }
 
     /// Convert an ability row written in a declaration. A declaration

@@ -19,7 +19,7 @@ use tribute_ir::dialect::tribute_control::DynResumptionRegions;
 use tribute_ir::dialect::{ability, adt, closure, effect, tribute_control, tribute_cps};
 use trunk_ir::OpList;
 use trunk_ir::analysis::AnalysisCache;
-use trunk_ir::context::{BlockData, IrContext, RegionData};
+use trunk_ir::context::IrContext;
 use trunk_ir::dialect::{core, func, scf};
 use trunk_ir::op_interface::DynRegionBranch;
 use trunk_ir::ops::{DialectOp, DialectType};
@@ -262,12 +262,7 @@ impl<'a> Converter<'a> {
             let name = self.ctx.op(source).name;
             if name == scf::Yield::NAME {
                 if let Some(join) = &flow.tail_join
-                    && self.ctx.op(source).parent_block.and_then(|block| {
-                        self.ctx
-                            .block(block)
-                            .parent_region
-                            .and_then(|region| self.ctx.region(region).parent_op)
-                    }) == Some(join.structured)
+                    && source.parent_op(self.ctx) == Some(join.structured)
                 {
                     let join = join.clone();
                     let values = self.ctx.op_operands(source).to_vec();
@@ -580,12 +575,7 @@ pub fn tribute_control_to_cps(
     let source_aliases = ctx.type_aliases().to_vec();
     let mut converted_aliases = Vec::with_capacity(source_aliases.len());
     let mut converted_module_attrs = Vec::new();
-    let new_block = ctx.create_block(BlockData {
-        location: ctx.block(source_blocks[0]).location,
-        args: vec![],
-        ops: Default::default(),
-        parent_region: None,
-    });
+    let new_block = ctx.create_block(ctx.block(source_blocks[0]).location, []);
     let layout_roots: Vec<_> = trunk_ir::walk::reachable_types(ctx, module.op())
         .into_iter()
         .chain(source_aliases.iter().map(|&(_, ty)| ty))
@@ -641,11 +631,7 @@ pub fn tribute_control_to_cps(
                 .map(|(name, value)| (name, converter.convert_attribute(&value))),
         );
     }
-    let new_region = ctx.create_region(RegionData {
-        location: ctx.region(source_region).location,
-        blocks: trunk_ir::smallvec::smallvec![new_block],
-        parent_op: None,
-    });
+    let new_region = ctx.create_region(ctx.region(source_region).location, [new_block]);
     let temp_module = core::Module::operands()
         .sym_name("__tribute_control_to_cps_candidate")
         .regions(new_region)

@@ -301,11 +301,7 @@ fn verify_final_handle_dispatch_types(ctx: &IrContext, module: Module) -> Vec<Bo
 /// The result of the `func.func` whose body directly holds `op`, if a
 /// structured operation is all that lies between them.
 fn enclosing_func_result(ctx: &IrContext, op: OpRef) -> Option<TypeRef> {
-    let mut current = op;
-    loop {
-        let block = ctx.op(current).parent_block?;
-        let region = ctx.block(block).parent_region?;
-        let owner = ctx.region(region).parent_op?;
+    for owner in op.ancestors(ctx) {
         if let Ok(function) = func::Func::from_op(ctx, owner) {
             let ty = function.r#type(ctx);
             return func::FuncSig::from_type_ref(ctx, ty)?.single_result(ctx);
@@ -313,8 +309,8 @@ fn enclosing_func_result(ctx: &IrContext, op: OpRef) -> Option<TypeRef> {
         if ctx.op(owner).name.dialect(ctx) != scf::DIALECT_NAME {
             return None;
         }
-        current = owner;
     }
+    None
 }
 
 fn verify_physical_callable_graph(

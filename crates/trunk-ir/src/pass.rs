@@ -267,7 +267,7 @@ fn target_still_alive<T: DialectOp>(ctx: &IrContext, op: OpRef, pre_attached: bo
     if !T::matches(ctx, op) {
         return false;
     }
-    !pre_attached || ctx.op(op).parent_block.is_some()
+    !pre_attached || op.parent_block(ctx).is_some()
 }
 
 fn collect_targets<T: DialectOp>(ctx: &IrContext, root: OpRef) -> Vec<T> {
@@ -325,15 +325,10 @@ fn verify_ir_invariants(
 }
 
 /// The innermost `core.module` enclosing `op`, including `op` itself.
-fn enclosing_module(ctx: &IrContext, mut op: OpRef) -> Option<Module> {
-    loop {
-        if let Some(module) = Module::new(ctx, op) {
-            return Some(module);
-        }
-        let block = ctx.op(op).parent_block?;
-        let region = ctx.block(block).parent_region?;
-        op = ctx.region(region).parent_op?;
-    }
+fn enclosing_module(ctx: &IrContext, op: OpRef) -> Option<Module> {
+    std::iter::once(op)
+        .chain(op.ancestors(ctx))
+        .find_map(|op| Module::new(ctx, op))
 }
 
 /// One registered step of a [`PassManager`]: a pass on the root, or a nested
@@ -525,7 +520,7 @@ impl<Root: DialectOp + 'static> PassManager<Root> {
         // A top-level root op (e.g. `core.module`) has no parent block by
         // design, so we only enforce the post-attached invariant when the
         // target was attached on entry.
-        let pre_attached = ctx.op(target.op_ref()).parent_block.is_some();
+        let pre_attached = target.op_ref().parent_block(ctx).is_some();
         for entry in entries.iter_mut() {
             let pass = match entry {
                 Entry::Pass(pass) => pass,
@@ -569,12 +564,11 @@ mod tests {
     use std::rc::Rc;
 
     use super::*;
-    use crate::context::{BlockData, OperationDataBuilder, RegionData};
+    use crate::context::OperationDataBuilder;
     use crate::dialect::{arith, core, func};
     use crate::location::Span;
 
     use crate::types::{Attribute, Location};
-    use smallvec::smallvec;
 
     #[derive(Debug)]
     struct TestFailure(&'static str);
@@ -596,17 +590,8 @@ mod tests {
 
     /// Build an empty `core.module` with no body.
     fn empty_module(ctx: &mut IrContext, loc: Location) -> core::Module {
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
-        let region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![block],
-            parent_op: None,
-        });
+        let block = ctx.create_block(loc, []);
+        let region = ctx.create_region(loc, [block]);
         core::Module::operands()
             .sym_name("test")
             .regions(region)
@@ -812,10 +797,7 @@ mod tests {
                 target: func::Func,
                 analyses: &mut AnalysisCache,
             ) -> PassRunResult {
-                let module = ctx
-                    .op(target.op_ref())
-                    .parent_block
-                    .and_then(|block| ctx.region(ctx.block(block).parent_region?).parent_op);
+                let module = target.op_ref().parent_op(ctx);
                 let cached = analyses.get_cached::<SymbolTable>(ctx, module.expect("module"));
                 assert!(cached.is_some(), "unchanged IR keeps the earlier analysis");
                 self.observed.set(self.observed.get() + 1);
