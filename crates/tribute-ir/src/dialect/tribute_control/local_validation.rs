@@ -56,7 +56,7 @@ pub(crate) fn validate_lambda(ctx: &IrContext, op: OpRef, errors: &mut Vec<Valid
 }
 
 pub(super) fn validate_return(ctx: &IrContext, op: OpRef, errors: &mut Vec<ValidationError>) {
-    let Some(owner) = parent_op(ctx, op) else {
+    let Some(owner) = op.parent_op(ctx) else {
         push_op_error(
             ctx,
             op,
@@ -98,7 +98,7 @@ pub(super) fn tail_call_owner(
 ) -> Result<(OpRef, TypeRef), &'static str> {
     let mut exit = op;
     loop {
-        let Some(owner) = parent_op(ctx, exit) else {
+        let Some(owner) = exit.parent_op(ctx) else {
             return Err("must be inside a tribute_control.func or lambda body");
         };
         if let Some(callable) = DynSourceCallable::get(ctx, owner) {
@@ -158,10 +158,10 @@ pub fn body_result_handle(ctx: &IrContext, op: OpRef) -> Option<Handle> {
     let mut source = op;
     loop {
         let terminator = result_terminator(ctx, source, false)?;
-        let owner = parent_op(ctx, terminator)?;
+        let owner = terminator.parent_op(ctx)?;
         if Yield::matches(ctx, terminator) {
             let handle = Handle::from_op(ctx, owner).ok()?;
-            return (parent_region(ctx, terminator) == Some(handle.body(ctx))).then_some(handle);
+            return (terminator.parent_region(ctx) == Some(handle.body(ctx))).then_some(handle);
         }
         if !trunk_ir::dialect::scf::Yield::matches(ctx, terminator)
             || !DynRegionBranch::selects_one_region(ctx, owner)
@@ -177,7 +177,7 @@ pub fn body_result_handle(ctx: &IrContext, op: OpRef) -> Option<Handle> {
 /// its only operand and nothing comes between them, or, if `casts` allows
 /// them, only conversion casts that each cast the value before it.
 fn result_terminator(ctx: &IrContext, op: OpRef, casts: bool) -> Option<OpRef> {
-    let block = ctx.op(op).parent_block?;
+    let block = op.parent_block(ctx)?;
     let ops = &ctx.block(block).ops;
     let position = ops.iter().position(|&candidate| candidate == op)?;
     let following = &ops[position + 1..];
@@ -200,7 +200,7 @@ fn result_terminator(ctx: &IrContext, op: OpRef, casts: bool) -> Option<OpRef> {
 /// Whether `inner`, an operation in a region of `handle`, is in its
 /// completion or an `op` arm, whose results are the handle's.
 fn is_tail_handle_region(ctx: &IrContext, handle: Handle, inner: OpRef) -> bool {
-    let Some(region) = parent_region(ctx, inner) else {
+    let Some(region) = inner.parent_region(ctx) else {
         return false;
     };
     if handle.completion(ctx) == region {
@@ -384,7 +384,9 @@ fn validate_arm(
 }
 
 pub(super) fn validate_yield(ctx: &IrContext, op: OpRef, errors: &mut Vec<ValidationError>) {
-    let valid_owner = parent_op(ctx, op).is_some_and(|owner| Handle::matches(ctx, owner));
+    let valid_owner = op
+        .parent_op(ctx)
+        .is_some_and(|owner| Handle::matches(ctx, owner));
     if !valid_owner {
         push_op_error(
             ctx,
@@ -478,9 +480,9 @@ pub fn validate_local(ctx: &IrContext, module: Module) -> ValidationResult {
     let mut errors = Vec::new();
     validate_control_types(ctx, &mut errors);
     if let Some(body) = module.body(ctx) {
-        walk_region_ops(ctx, body, &mut |op| {
+        for op in preorder_region(ctx, body) {
             validate_local_operation(ctx, op, &mut errors);
-        });
+        }
     }
     ValidationResult { errors }
 }

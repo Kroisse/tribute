@@ -64,9 +64,8 @@ pub(crate) fn lower(ctx: &mut IrContext, module: Module) {
         } else {
             continue;
         };
-        let block = ctx
-            .op(op)
-            .parent_block
+        let block = op
+            .parent_block(ctx)
             .expect("a cell operation is in a block");
         ctx.insert_op_before(block, op, replacement);
         let results = ctx.op_results(op).to_vec();

@@ -97,15 +97,16 @@ fn write_type_mangled(
     row_vars: &mut Vec<RowVar>,
     f: &mut impl fmt::Write,
 ) -> fmt::Result {
-    match ty.kind(db) {
-        TypeKind::Int => f.write_str("Int"),
-        TypeKind::Nat => f.write_str("Nat"),
-        TypeKind::Float => f.write_str("Float"),
-        TypeKind::Bool => f.write_str("Bool"),
-        TypeKind::Bytes => f.write_str("Bytes"),
-        TypeKind::Rune => f.write_str("Rune"),
-        TypeKind::Nil => f.write_str("Nil"),
-        TypeKind::Never => f.write_str("Never"),
+    let kind = ty.kind(db);
+    match kind {
+        TypeKind::Int
+        | TypeKind::Nat
+        | TypeKind::Float
+        | TypeKind::Bool
+        | TypeKind::Bytes
+        | TypeKind::Rune
+        | TypeKind::Nil
+        | TypeKind::Never => f.write_str(kind.primitive_name().expect("primitive kind has a name")),
         // A nominal type written here is part of a type argument, so its row
         // arguments distinguish the outer instance.
         TypeKind::Named {

@@ -703,9 +703,8 @@ pub(super) fn exact_into_raw_transfers(
                 "tribute_rt.into_raw has malformed arity",
             ));
         };
-        let user_block = ctx
-            .op(user)
-            .parent_block
+        let user_block = user
+            .parent_block(ctx)
             .ok_or_else(|| OwnershipPlanError::new("tribute_rt.into_raw has a stale anchor"))?;
         if *input != source
             || !is_core_ptr_type(ctx, ctx.value_ty(*result))
@@ -1055,7 +1054,7 @@ impl ActionPlanner<'_> {
                     owner == value
                         && matches!(
                             self.ir.value_def(projection),
-                            ValueDef::OpResult(op, _) if self.ir.op(op).parent_block == Some(block)
+                            ValueDef::OpResult(op, _) if op.parent_block(self.ir) == Some(block)
                         )
                 })
                 .map(|(&projection, &(_, field))| (projection, field))

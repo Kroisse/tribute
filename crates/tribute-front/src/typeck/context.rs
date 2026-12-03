@@ -851,25 +851,8 @@ impl<'db> ModuleTypeEnv<'db> {
 
     /// The primitive type a type name denotes, if it names one.
     pub fn primitive_type(&self, name: &Symbol) -> Option<Type<'db>> {
-        Some(if name == "Int" {
-            self.int_type()
-        } else if name == "Nat" {
-            self.nat_type()
-        } else if name == "Float" {
-            self.float_type()
-        } else if name == "Bool" {
-            self.bool_type()
-        } else if name == "Bytes" {
-            self.bytes_type()
-        } else if name == "Rune" {
-            self.rune_type()
-        } else if name == "Nil" {
-            self.nil_type()
-        } else if name == "Never" {
-            self.never_type()
-        } else {
-            return None;
-        })
+        let kind = name.with_str(TypeKind::from_primitive_name)?;
+        Some(Type::new(self.db, kind))
     }
 
     /// Create an error type.

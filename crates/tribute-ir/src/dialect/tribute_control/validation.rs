@@ -2,6 +2,8 @@
 
 use super::*;
 
+pub(super) use trunk_ir::walk::for_each_op as walk_region_ops;
+
 /// A focused `tribute_control` validation failure.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ValidationError {
@@ -67,17 +69,6 @@ pub(super) fn push_type_error(errors: &mut Vec<ValidationError>, message: impl I
         location: None,
         message: message.into(),
     });
-}
-
-pub(super) fn parent_op(ctx: &IrContext, op: OpRef) -> Option<OpRef> {
-    let block = ctx.op(op).parent_block?;
-    let region = ctx.block(block).parent_region?;
-    ctx.region(region).parent_op
-}
-
-pub(super) fn parent_region(ctx: &IrContext, op: OpRef) -> Option<RegionRef> {
-    let block = ctx.op(op).parent_block?;
-    ctx.block(block).parent_region
 }
 
 fn is_unresolved_type(ctx: &IrContext, ty: TypeRef) -> bool {
@@ -327,21 +318,6 @@ pub(super) fn validate_callable_body(
             errors,
             "body must end in tribute_control.return or another callable exit",
         );
-    }
-}
-
-pub(super) fn walk_region_ops(
-    ctx: &IrContext,
-    region: RegionRef,
-    callback: &mut impl FnMut(OpRef),
-) {
-    for block in ctx.region(region).blocks.iter().copied() {
-        for op in ctx.block(block).ops.iter().copied() {
-            callback(op);
-            for nested in ctx.op_regions(op) {
-                walk_region_ops(ctx, nested, callback);
-            }
-        }
     }
 }
 

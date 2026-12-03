@@ -403,18 +403,16 @@ fn enclosing_results(
     op: OpRef,
     converter: &TypeConverter,
 ) -> Option<Vec<TypeRef>> {
-    let mut block = ctx.op(op).parent_block?;
-    let signature = loop {
-        let owner = ctx.region(ctx.block(block).parent_region?).parent_op?;
-        if let Ok(function) = func::Func::from_op(ctx, owner) {
+    // The enclosing function may already be rewritten.
+    let owner = op
+        .ancestors(ctx)
+        .find(|&owner| func::Func::matches(ctx, owner) || clif::Func::matches(ctx, owner))?;
+    let signature = match func::Func::from_op(ctx, owner) {
+        Ok(function) => {
             let signature = function.r#type(ctx);
-            break convert_to_clif_func_type(ctx, signature, converter)?;
+            convert_to_clif_func_type(ctx, signature, converter)?
         }
-        // The enclosing function may already be rewritten.
-        if let Ok(function) = clif::Func::from_op(ctx, owner) {
-            break function.r#type(ctx);
-        }
-        block = ctx.op(owner).parent_block?;
+        Err(_) => clif::Func::from_op(ctx, owner).ok()?.r#type(ctx),
     };
     Some(
         clif::FuncSig::from_type_ref(ctx, signature)?

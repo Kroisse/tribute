@@ -189,7 +189,7 @@ fn check_regions(ctx: &IrContext, op: OpRef, expected: &[RegionRef]) {
     assert_eq!(ctx.op_has_regions(op), !expected.is_empty());
     for (index, &region) in expected.iter().enumerate() {
         assert_eq!(ctx.op_region(op, index), Some(region));
-        assert_eq!(ctx.region(region).parent_op, Some(op));
+        assert_eq!(region.parent_op(ctx), Some(op));
     }
     assert_eq!(ctx.op_region(op, expected.len()), None);
 }
@@ -228,14 +228,14 @@ impl StateMachineTest for RegionTest {
             RegionAction::Detach(region) => {
                 let region = sut.regions[region];
                 sut.ctx.detach_region(region);
-                assert_eq!(sut.ctx.region(region).parent_op, None);
+                assert_eq!(region.parent_op(&sut.ctx), None);
             }
             RegionAction::Clear(op) => {
                 let op = sut.ops[op];
                 let regions: RegionList = sut.ctx.op_regions(op).collect();
                 sut.ctx.clear_op_regions(op);
                 for region in regions {
-                    assert_eq!(sut.ctx.region(region).parent_op, None);
+                    assert_eq!(region.parent_op(&sut.ctx), None);
                 }
             }
             RegionAction::Clone(op) => {
@@ -262,7 +262,7 @@ impl StateMachineTest for RegionTest {
         }
         for (index, &region) in sut.regions.iter().enumerate() {
             let owner = model.owner(index).map(|op| sut.ops[op]);
-            assert_eq!(sut.ctx.region(region).parent_op, owner);
+            assert_eq!(region.parent_op(&sut.ctx), owner);
         }
     }
 }
