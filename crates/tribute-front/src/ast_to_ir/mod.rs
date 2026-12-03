@@ -421,15 +421,13 @@ mod tests {
         let nil_ty = trunk_ir::dialect::core::Nil::params()
             .intern(ir)
             .as_type_ref();
-        let block = ir.create_block(BlockData {
+        let block = ir.create_block(BlockData::new(
             location,
-            args: vec![BlockArgData {
+            vec![BlockArgData {
                 ty: nil_ty,
                 attrs: Default::default(),
             }],
-            ops: Default::default(),
-            parent_region: None,
-        });
+        ));
         ir.block_arg(block, 0)
     }
 

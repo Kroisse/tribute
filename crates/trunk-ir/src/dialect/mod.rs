@@ -143,17 +143,8 @@ mod tests {
         let func_ty = make_func_type(&mut ctx);
 
         // Create a region for the function body
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: Default::default(),
-            parent_region: None,
-        });
-        let region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec::smallvec![block],
-            parent_op: None,
-        });
+        let block = ctx.create_block(BlockData::new(loc, vec![]));
+        let region = ctx.create_region(RegionData::new(loc, [block]));
 
         // Constructor order: ctx, location, attrs (sym_name, r#type), regions (body)
         let f = super::func::Func::operands()
@@ -186,29 +177,11 @@ mod tests {
         let cond = cond_op.result(&ctx);
 
         // Create then and else regions
-        let then_block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: Default::default(),
-            parent_region: None,
-        });
-        let then_region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec::smallvec![then_block],
-            parent_op: None,
-        });
+        let then_block = ctx.create_block(BlockData::new(loc, vec![]));
+        let then_region = ctx.create_region(RegionData::new(loc, [then_block]));
 
-        let else_block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: Default::default(),
-            parent_region: None,
-        });
-        let else_region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec::smallvec![else_block],
-            parent_op: None,
-        });
+        let else_block = ctx.create_block(BlockData::new(loc, vec![]));
+        let else_region = ctx.create_region(RegionData::new(loc, [else_block]));
 
         let if_op = super::scf::If::operands(cond)
             .results([i32_ty])
@@ -239,18 +212,8 @@ mod tests {
         let cond = cond_op.result(&ctx);
 
         // Create successor blocks
-        let then_dest = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: Default::default(),
-            parent_region: None,
-        });
-        let else_dest = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: Default::default(),
-            parent_region: None,
-        });
+        let then_dest = ctx.create_block(BlockData::new(loc, vec![]));
+        let else_dest = ctx.create_block(BlockData::new(loc, vec![]));
 
         let brif = super::clif::Brif::operands(cond)
             .successors(then_dest, else_dest)

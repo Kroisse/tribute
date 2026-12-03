@@ -946,6 +946,19 @@ nested in it, and `is_proper_ancestor` excludes `a` itself, as MLIR's
 new query in this form; the context's `op_*`,
 `block_*`, and `value_*` accessors predate it.
 
+The parent link fields (`parent_block`, `parent_region`, `parent_op`) are
+private to trunk-ir; the context sets them as an entity is attached. Build
+a detached block or region with `BlockData::new(location, args)` or
+`RegionData::new(location, blocks)`; `create_region` links the blocks it is
+given. Attach an operation to a block with `push_op`, `insert_op_before`,
+or `set_block_ops`, a block to a region with `push_block`,
+`insert_block_before`, or `insert_block_after`, and a region to an
+operation with `push_op_region`, as MLIR's `Block::push_back` and
+`Region::push_back` do. Each of them panics on an entity that is already
+attached. The `ops` and `blocks` lists are still public: change them
+through these methods rather than the field, which would leave the links
+behind.
+
 An operation's regions and successors are read through the context, not
 through `OperationData`: `ctx.op_regions(op)` and `ctx.op_successors(op)`
 iterate `RegionRef`/`BlockRef`, `ctx.op_region(op, i)` and

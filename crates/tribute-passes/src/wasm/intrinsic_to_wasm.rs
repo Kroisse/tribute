@@ -16,7 +16,6 @@ use trunk_ir::refs::{OpRef, TypeRef, ValueRef};
 use trunk_ir::rewrite::{
     Module, OpRewritePattern, PatternApplicator, PatternRewriter, TypeConverter,
 };
-use trunk_ir::smallvec::smallvec;
 use trunk_ir::symbol_table::SymbolTable;
 use trunk_ir::types::Location;
 
@@ -140,15 +139,13 @@ impl OpRewritePattern for RangeEqualPattern<'_> {
             .results(i32_ty)
             .build(ctx, location);
 
-        let loop_block = ctx.create_block(BlockData {
+        let loop_block = ctx.create_block(BlockData::new(
             location,
-            args: vec![BlockArgData {
+            vec![BlockArgData {
                 ty: i32_ty,
                 attrs: Default::default(),
             }],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        ));
         let index = ctx.block_arg(loop_block, 0);
 
         let done = wasm_dialect::I32GeU::operands(index, len)
@@ -199,30 +196,17 @@ impl OpRewritePattern for RangeEqualPattern<'_> {
             .build(ctx, location);
         ctx.push_op(loop_block, continue_loop.op_ref());
 
-        let loop_region = ctx.create_region(RegionData {
-            location,
-            blocks: smallvec![loop_block],
-            parent_op: None,
-        });
+        let loop_region = ctx.create_region(RegionData::new(location, [loop_block]));
         let compare_loop = wasm_dialect::Loop::operands([zero.result(ctx)])
             .results([result_ty])
             .regions(loop_region)
             .build(ctx, location);
         let compared = wasm_dialect::Yield::operands([ctx.op_result(compare_loop.op_ref(), 0)])
             .build(ctx, location);
-        let outer_block = ctx.create_block(BlockData {
-            location,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let outer_block = ctx.create_block(BlockData::new(location, vec![]));
         ctx.push_op(outer_block, compare_loop.op_ref());
         ctx.push_op(outer_block, compared.op_ref());
-        let outer_region = ctx.create_region(RegionData {
-            location,
-            blocks: smallvec![outer_block],
-            parent_op: None,
-        });
+        let outer_region = ctx.create_region(RegionData::new(location, [outer_block]));
         let compare = wasm_dialect::Block::operands()
             .results([result_ty])
             .regions(outer_region)
@@ -252,17 +236,8 @@ pub(super) fn empty_region(ctx: &mut IrContext, location: Location) -> trunk_ir:
 
 /// A region of one empty block, which its builder ends in a terminator.
 pub(super) fn unterminated_region(ctx: &mut IrContext, location: Location) -> trunk_ir::RegionRef {
-    let block = ctx.create_block(BlockData {
-        location,
-        args: vec![],
-        ops: smallvec![],
-        parent_region: None,
-    });
-    ctx.create_region(RegionData {
-        location,
-        blocks: smallvec![block],
-        parent_op: None,
-    })
+    let block = ctx.create_block(BlockData::new(location, vec![]));
+    ctx.create_region(RegionData::new(location, [block]))
 }
 
 fn value_break_region(
@@ -271,12 +246,7 @@ fn value_break_region(
     i32_ty: TypeRef,
     value: i32,
 ) -> trunk_ir::RegionRef {
-    let block = ctx.create_block(BlockData {
-        location,
-        args: vec![],
-        ops: smallvec![],
-        parent_region: None,
-    });
+    let block = ctx.create_block(BlockData::new(location, vec![]));
     let value = wasm_dialect::I32Const::operands()
         .value(value)
         .results(i32_ty)
@@ -286,11 +256,7 @@ fn value_break_region(
         .target(2)
         .build(ctx, location);
     ctx.push_op(block, break_outer.op_ref());
-    ctx.create_region(RegionData {
-        location,
-        blocks: smallvec![block],
-        parent_op: None,
-    })
+    ctx.create_region(RegionData::new(location, [block]))
 }
 
 /// Pattern for `__tribute_byte_array_concat(left, ls, ll, right, rs, rl)`:

@@ -790,15 +790,13 @@ mod tests {
             .result(i32_ty)
             .build(&mut ctx);
         let consumer = ctx.create_op(consumer_data);
-        let block = ctx.create_block(BlockData {
+        let block = ctx.create_block(BlockData::new(
             location,
-            args: vec![BlockArgData {
+            vec![BlockArgData {
                 ty: i32_ty,
                 attrs: Default::default(),
             }],
-            ops: smallvec::SmallVec::new(),
-            parent_region: None,
-        });
+        ));
         let mut analyses = AnalysisCache::new();
         let _ = analyses.get::<DummyAnalysis>(&ctx, module).unwrap();
 
@@ -901,17 +899,8 @@ mod tests {
         let _detached = OperationDataBuilder::new(location, "test.unused").build(&mut ctx);
         assert_eq!(ctx.analysis_stamp(), stamp);
 
-        let block = ctx.create_block(BlockData {
-            location,
-            args: vec![],
-            ops: smallvec::SmallVec::new(),
-            parent_region: None,
-        });
-        let region = ctx.create_region(RegionData {
-            location,
-            blocks: smallvec::smallvec![block],
-            parent_op: None,
-        });
+        let block = ctx.create_block(BlockData::new(location, vec![]));
+        let region = ctx.create_region(RegionData::new(location, [block]));
         let mut analyses = AnalysisCache::new();
         let _ = analyses.get::<DummyAnalysis>(&ctx, op).unwrap();
 
@@ -1044,17 +1033,8 @@ mod tests {
         // Repair the analysis input before retrying. An unchanged malformed
         // module would fail again rather than becoming valid by retry alone.
         let location = ctx.op(op).location;
-        let block = ctx.create_block(crate::context::BlockData {
-            location,
-            args: vec![],
-            ops: smallvec::SmallVec::new(),
-            parent_region: None,
-        });
-        let body = ctx.create_region(crate::context::RegionData {
-            location,
-            blocks: smallvec::smallvec![block],
-            parent_op: None,
-        });
+        let block = ctx.create_block(crate::context::BlockData::new(location, vec![]));
+        let body = ctx.create_region(crate::context::RegionData::new(location, [block]));
         ctx.push_op_region(op, body);
 
         let first_success = analyses.get::<NonEmptyModuleAnalysis>(&ctx, op).unwrap();

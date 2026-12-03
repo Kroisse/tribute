@@ -16,7 +16,6 @@ use std::fmt;
 use std::ops::RangeInclusive;
 
 use proptest::prelude::*;
-use smallvec::smallvec;
 
 use crate::dialect::{arith, cf, core, func, wasm};
 use crate::location::Span;
@@ -164,11 +163,7 @@ fn build_body(
         };
         ctx.push_op(block, terminator);
     }
-    ctx.create_region(RegionData {
-        location: loc,
-        blocks: blocks.into_iter().collect(),
-        parent_op: None,
-    })
+    ctx.create_region(RegionData::new(loc, blocks))
 }
 
 // ============================================================================
@@ -528,20 +523,11 @@ fn unit_sig(ctx: &mut IrContext) -> TypeRef {
 }
 
 fn empty_block(ctx: &mut IrContext, loc: Location) -> BlockRef {
-    ctx.create_block(BlockData {
-        location: loc,
-        args: vec![],
-        ops: smallvec![],
-        parent_region: None,
-    })
+    ctx.create_block(BlockData::new(loc, vec![]))
 }
 
 fn single_block_region(ctx: &mut IrContext, loc: Location, block: BlockRef) -> RegionRef {
-    ctx.create_region(RegionData {
-        location: loc,
-        blocks: smallvec![block],
-        parent_op: None,
-    })
+    ctx.create_region(RegionData::new(loc, [block]))
 }
 
 fn module_op(ctx: &mut IrContext, loc: Location, name: &'static str, block: BlockRef) -> OpRef {

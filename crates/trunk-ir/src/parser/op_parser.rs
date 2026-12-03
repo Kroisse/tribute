@@ -4,7 +4,6 @@ use std::ops::{Deref, DerefMut};
 
 use rustc_hash::FxHashMap as HashMap;
 
-use smallvec::smallvec;
 use winnow::Parser as _;
 
 use super::asm_parser::AsmParser;
@@ -401,12 +400,10 @@ impl<'a> OpAsmParser<'a> {
             }
             return entry.block;
         }
-        let block = self.parser.ctx_mut().create_block(BlockData {
-            location,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let block = self
+            .parser
+            .ctx_mut()
+            .create_block(BlockData::new(location, vec![]));
         self.scopes
             .last_mut()
             .expect("a scope is open")
@@ -463,12 +460,7 @@ impl<'a> OpAsmParser<'a> {
     fn new_block(&mut self, args: &[Argument]) -> ParseResult<BlockRef> {
         let data = self.block_args(args)?;
         let location = self.location();
-        let block = self.ctx_mut().create_block(BlockData {
-            location,
-            args: data,
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let block = self.ctx_mut().create_block(BlockData::new(location, data));
         self.define_block_args(block, args)?;
         Ok(block)
     }
@@ -631,11 +623,9 @@ impl<'a> OpAsmParser<'a> {
         self.parse_punct("}")?;
 
         let location = self.location();
-        Ok(self.ctx_mut().create_region(RegionData {
-            location,
-            blocks,
-            parent_op: None,
-        }))
+        Ok(self
+            .ctx_mut()
+            .create_region(RegionData::new(location, blocks)))
     }
 
     /// The arguments of an entry block that writes `written` in a region

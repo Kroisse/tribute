@@ -34,8 +34,6 @@ use trunk_ir::types::{Attribute, TypeDataBuilder};
 use trunk_ir::walk::{WalkAction, walk_op};
 use trunk_ir::{BlockData, RegionData};
 
-use trunk_ir::smallvec::smallvec;
-
 /// Lower func dialect to wasm dialect using arena IR.
 ///
 /// The `type_converter` parameter allows language-specific backends to provide
@@ -209,20 +207,11 @@ fn add_function_table(ctx: &mut IrContext, module: Module, funcs: &[SymbolPath],
         .collect();
 
     // Create the funcs region for wasm.elem
-    let funcs_block = ctx.create_block(BlockData {
-        location,
-        args: vec![],
-        ops: smallvec![],
-        parent_region: None,
-    });
+    let funcs_block = ctx.create_block(BlockData::new(location, vec![]));
     for ref_op in &func_ref_ops {
         ctx.push_op(funcs_block, *ref_op);
     }
-    let funcs_region = ctx.create_region(RegionData {
-        location,
-        blocks: smallvec![funcs_block],
-        parent_op: None,
-    });
+    let funcs_region = ctx.create_region(RegionData::new(location, [funcs_block]));
 
     // Create wasm.elem at the default table 0 and offset 0
     let elem_op = wasm_dialect::Elem::operands()
@@ -910,11 +899,7 @@ mod tests {
         );
         let invalid = module.ops(&ctx)[0];
         let location = ctx.op(invalid).location;
-        let extra_region = ctx.create_region(RegionData {
-            location,
-            blocks: Default::default(),
-            parent_op: None,
-        });
+        let extra_region = ctx.create_region(RegionData::new(location, []));
         ctx.push_op_region(invalid, extra_region);
 
         lower(&mut ctx, module, TypeConverter::new());

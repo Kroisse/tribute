@@ -575,12 +575,7 @@ pub fn tribute_control_to_cps(
     let source_aliases = ctx.type_aliases().to_vec();
     let mut converted_aliases = Vec::with_capacity(source_aliases.len());
     let mut converted_module_attrs = Vec::new();
-    let new_block = ctx.create_block(BlockData {
-        location: ctx.block(source_blocks[0]).location,
-        args: vec![],
-        ops: Default::default(),
-        parent_region: None,
-    });
+    let new_block = ctx.create_block(BlockData::new(ctx.block(source_blocks[0]).location, vec![]));
     let layout_roots: Vec<_> = trunk_ir::walk::reachable_types(ctx, module.op())
         .into_iter()
         .chain(source_aliases.iter().map(|&(_, ty)| ty))
@@ -636,11 +631,10 @@ pub fn tribute_control_to_cps(
                 .map(|(name, value)| (name, converter.convert_attribute(&value))),
         );
     }
-    let new_region = ctx.create_region(RegionData {
-        location: ctx.region(source_region).location,
-        blocks: trunk_ir::smallvec::smallvec![new_block],
-        parent_op: None,
-    });
+    let new_region = ctx.create_region(RegionData::new(
+        ctx.region(source_region).location,
+        [new_block],
+    ));
     let temp_module = core::Module::operands()
         .sym_name("__tribute_control_to_cps_candidate")
         .regions(new_region)

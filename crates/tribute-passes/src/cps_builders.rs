@@ -50,12 +50,7 @@ impl ClosureEntryBlock {
                 attrs: environment_attrs,
             },
         );
-        let block = ctx.create_block(BlockData {
-            location,
-            args,
-            ops: Default::default(),
-            parent_region: None,
-        });
+        let block = ctx.create_block(BlockData::new(location, args));
         let mut formals = ctx.block_args(block).to_vec();
         let environment = formals.remove(environment_index);
         let captures = if capture_types.is_empty() {
@@ -103,9 +98,9 @@ pub(crate) fn set_evidence_plan(ctx: &mut IrContext, target: OpRef, plan: Option
 }
 
 pub(crate) fn make_block(ctx: &mut IrContext, location: Location, types: &[TypeRef]) -> BlockRef {
-    ctx.create_block(BlockData {
+    ctx.create_block(BlockData::new(
         location,
-        args: types
+        types
             .iter()
             .copied()
             .map(|ty| BlockArgData {
@@ -113,9 +108,7 @@ pub(crate) fn make_block(ctx: &mut IrContext, location: Location, types: &[TypeR
                 attrs: AttributeMap::new(),
             })
             .collect(),
-        ops: Default::default(),
-        parent_region: None,
-    })
+    ))
 }
 
 pub(crate) fn single_block_region(
@@ -123,11 +116,7 @@ pub(crate) fn single_block_region(
     location: Location,
     block: BlockRef,
 ) -> RegionRef {
-    ctx.create_region(RegionData {
-        location,
-        blocks: trunk_ir::smallvec::smallvec![block],
-        parent_op: None,
-    })
+    ctx.create_region(RegionData::new(location, [block]))
 }
 
 /// The name of the `index`th helper function of kind `prefix`.

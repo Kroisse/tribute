@@ -247,7 +247,6 @@ mod tests {
     use crate::location::Span;
 
     use crate::*;
-    use smallvec::smallvec;
 
     fn test_ctx() -> (IrContext, Location) {
         let mut ctx = IrContext::new();
@@ -276,20 +275,11 @@ mod tests {
             .build(&mut ctx);
         let op2 = ctx.create_op(op2_data);
 
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let block = ctx.create_block(BlockData::new(loc, vec![]));
         ctx.push_op(block, op1);
         ctx.push_op(block, op2);
 
-        let region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![block],
-            parent_op: None,
-        });
+        let region = ctx.create_region(RegionData::new(loc, [block]));
 
         let mut count = 0;
         let _ = walk_region::<()>(&ctx, region, &mut |_op| {
@@ -363,18 +353,9 @@ mod tests {
         let leaf = OperationDataBuilder::new(loc, "test.leaf").build(&mut ctx);
         let mut inner = ctx.create_op(leaf);
         for _ in 0..depth {
-            let block = ctx.create_block(BlockData {
-                location: loc,
-                args: vec![],
-                ops: smallvec![],
-                parent_region: None,
-            });
+            let block = ctx.create_block(BlockData::new(loc, vec![]));
             ctx.push_op(block, inner);
-            let region = ctx.create_region(RegionData {
-                location: loc,
-                blocks: smallvec![block],
-                parent_op: None,
-            });
+            let region = ctx.create_region(RegionData::new(loc, [block]));
             let data = OperationDataBuilder::new(loc, "test.wrap")
                 .region(region)
                 .build(&mut ctx);
@@ -467,20 +448,11 @@ mod tests {
             .build(&mut ctx);
         let op2 = ctx.create_op(op2_data);
 
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let block = ctx.create_block(BlockData::new(loc, vec![]));
         ctx.push_op(block, op1);
         ctx.push_op(block, op2);
 
-        let region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![block],
-            parent_op: None,
-        });
+        let region = ctx.create_region(RegionData::new(loc, [block]));
 
         let mut visited = 0;
         let result = walk_region::<()>(&ctx, region, &mut |_op| {
@@ -502,18 +474,9 @@ mod tests {
             .result(i32_ty)
             .build(&mut ctx);
         let inner_op = ctx.create_op(inner_op_data);
-        let inner_block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let inner_block = ctx.create_block(BlockData::new(loc, vec![]));
         ctx.push_op(inner_block, inner_op);
-        let inner_region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![inner_block],
-            parent_op: None,
-        });
+        let inner_region = ctx.create_region(RegionData::new(loc, [inner_block]));
 
         // Outer func op containing inner region
         let nil_ty = crate::dialect::core::Nil::params()
@@ -527,18 +490,9 @@ mod tests {
             .attr("type", Attribute::Type(func_ty))
             .build(&mut ctx);
         let func_op = ctx.create_op(func_op_data);
-        let outer_block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let outer_block = ctx.create_block(BlockData::new(loc, vec![]));
         ctx.push_op(outer_block, func_op);
-        let outer_region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![outer_block],
-            parent_op: None,
-        });
+        let outer_region = ctx.create_region(RegionData::new(loc, [outer_block]));
 
         // Walk with Skip on func.func should not visit inner_op
         let mut found_const = false;

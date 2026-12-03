@@ -37,7 +37,6 @@ use trunk_ir::refs::{BlockRef, OpRef, TypeRef, ValueRef};
 use trunk_ir::rewrite::{
     Module, OpRewritePattern, PatternApplicator, PatternRewriter, TypeConverter,
 };
-use trunk_ir::smallvec::smallvec;
 use trunk_ir::types::{Attribute, AttributeMap, Location, TypeDataBuilder};
 use trunk_ir::walk::{WalkAction, walk_op};
 
@@ -180,17 +179,8 @@ fn function_table(ctx: &mut IrContext, module: Module) -> Option<(wasm_dialect::
         .min(0)
         .max(Some(0))
         .build(ctx, location);
-    let funcs = ctx.create_block(BlockData {
-        location,
-        args: vec![],
-        ops: smallvec![],
-        parent_region: None,
-    });
-    let region = ctx.create_region(RegionData {
-        location,
-        blocks: smallvec![funcs],
-        parent_op: None,
-    });
+    let funcs = ctx.create_block(BlockData::new(location, vec![]));
+    let region = ctx.create_region(RegionData::new(location, [funcs]));
     let elem = wasm_dialect::Elem::operands()
         .regions(region)
         .build(ctx, location);

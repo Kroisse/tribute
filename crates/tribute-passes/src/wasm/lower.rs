@@ -766,7 +766,6 @@ mod tests {
     use trunk_ir::dialect::core;
     use trunk_ir::ops::DialectType;
     use trunk_ir::refs::TypeRef;
-    use trunk_ir::smallvec::smallvec;
 
     fn intern_func_type(ctx: &mut IrContext, params: Vec<TypeRef>, result: TypeRef) -> TypeRef {
         wasm_dialect::func_sig(ctx, params, [result]).as_type_ref()
@@ -902,12 +901,7 @@ mod tests {
         let f32_ty = core::F32::type_ref(&mut ctx);
         let f64_ty = core::F64::type_ref(&mut ctx);
         let nil_ty = core::Nil::params().intern(&mut ctx).as_type_ref();
-        let body_block = ctx.create_block(BlockData {
-            location,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let body_block = ctx.create_block(BlockData::new(location, vec![]));
         let address = wasm_dialect::I32Const::operands()
             .value(0)
             .results(i32_ty)
@@ -962,11 +956,7 @@ mod tests {
         }
         let ret = wasm_dialect::Return::operands(vec![]).build(&mut ctx, location);
         ctx.push_op(body_block, ret.op_ref());
-        let body = ctx.create_region(RegionData {
-            location,
-            blocks: smallvec![body_block],
-            parent_op: None,
-        });
+        let body = ctx.create_region(RegionData::new(location, [body_block]));
         let func_ty = intern_func_type(&mut ctx, vec![], nil_ty);
         let memory_func = wasm_dialect::Func::operands()
             .sym_name("memory_ops")
@@ -1008,19 +998,10 @@ mod tests {
             ctx.push_op(module_block, op);
         }
 
-        let main_block = ctx.create_block(BlockData {
-            location,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let main_block = ctx.create_block(BlockData::new(location, vec![]));
         let ret = wasm_dialect::Return::operands(vec![]).build(&mut ctx, location);
         ctx.push_op(main_block, ret.op_ref());
-        let main_body = ctx.create_region(RegionData {
-            location,
-            blocks: smallvec![main_block],
-            parent_op: None,
-        });
+        let main_body = ctx.create_region(RegionData::new(location, [main_block]));
         let main_ty = intern_func_type(&mut ctx, vec![i32_ty], nil_ty);
         let main = wasm_dialect::Func::operands()
             .sym_name("main")

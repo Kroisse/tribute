@@ -95,15 +95,13 @@ mod tests {
 
         let i32_ty = TypeDataBuilder::new("core.i32").intern(&mut ctx);
 
-        let block = ctx.create_block(context::BlockData {
-            location: loc,
-            args: vec![context::BlockArgData {
+        let block = ctx.create_block(context::BlockData::new(
+            loc,
+            vec![context::BlockArgData {
                 ty: i32_ty,
                 attrs: Default::default(),
             }],
-            ops: Default::default(),
-            parent_region: None,
-        });
+        ));
         let arg = ctx.block_args(block)[0];
 
         let mapping = IrMapping::new();
@@ -119,24 +117,20 @@ mod tests {
 
         let i32_ty = TypeDataBuilder::new("core.i32").intern(&mut ctx);
 
-        let block1 = ctx.create_block(context::BlockData {
-            location: loc,
-            args: vec![context::BlockArgData {
+        let block1 = ctx.create_block(context::BlockData::new(
+            loc,
+            vec![context::BlockArgData {
                 ty: i32_ty,
                 attrs: Default::default(),
             }],
-            ops: Default::default(),
-            parent_region: None,
-        });
-        let block2 = ctx.create_block(context::BlockData {
-            location: loc,
-            args: vec![context::BlockArgData {
+        ));
+        let block2 = ctx.create_block(context::BlockData::new(
+            loc,
+            vec![context::BlockArgData {
                 ty: i32_ty,
                 attrs: Default::default(),
             }],
-            ops: Default::default(),
-            parent_region: None,
-        });
+        ));
 
         let arg1 = ctx.block_args(block1)[0];
         let arg2 = ctx.block_args(block2)[0];

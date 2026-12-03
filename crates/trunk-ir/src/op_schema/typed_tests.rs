@@ -158,27 +158,20 @@ fn location(ctx: &mut IrContext) -> Location {
 }
 
 fn block_args(ctx: &mut IrContext, loc: Location, tys: &[TypeRef]) -> Vec<ValueRef> {
-    let block = ctx.create_block(BlockData {
-        location: loc,
-        args: tys
-            .iter()
+    let block = ctx.create_block(BlockData::new(
+        loc,
+        tys.iter()
             .map(|&ty| BlockArgData {
                 ty,
                 attrs: Default::default(),
             })
             .collect(),
-        ops: Default::default(),
-        parent_region: None,
-    });
+    ));
     ctx.block_args(block).to_vec()
 }
 
 fn empty_region(ctx: &mut IrContext, loc: Location) -> crate::RegionRef {
-    ctx.create_region(RegionData {
-        location: loc,
-        blocks: Default::default(),
-        parent_op: None,
-    })
+    ctx.create_region(RegionData::new(loc, []))
 }
 
 #[test]
@@ -406,12 +399,7 @@ fn fluent_builders_group_inputs_by_kind() {
         .build(&mut ctx, loc);
     assert_eq!(no_cases.cases(&ctx).count(), 0);
 
-    let dest = ctx.create_block(BlockData {
-        location: loc,
-        args: Vec::new(),
-        ops: Default::default(),
-        parent_region: None,
-    });
+    let dest = ctx.create_block(BlockData::new(loc, Vec::new()));
     let jump = test_typed::Jump::operands([a])
         .successors(dest)
         .build(&mut ctx, loc);

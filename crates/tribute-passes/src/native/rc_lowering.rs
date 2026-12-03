@@ -161,18 +161,16 @@ fn moving_release_function(
     nil_ty: TypeRef,
 ) -> OpRef {
     let inputs = vec![ptr_ty; moved + 1];
-    let entry = ctx.create_block(BlockData {
+    let entry = ctx.create_block(BlockData::new(
         location,
-        args: inputs
+        inputs
             .iter()
             .map(|&ty| BlockArgData {
                 ty,
                 attrs: Default::default(),
             })
             .collect(),
-        ops: Default::default(),
-        parent_region: None,
-    });
+    ));
     let args = ctx.block_args(entry).to_vec();
     let release = tribute_rt::ReleaseMoving::operands(args[0], args[1..].to_vec())
         .alloc_size(*alloc_size)
@@ -181,11 +179,7 @@ fn moving_release_function(
     ctx.push_op(entry, release.op_ref());
     let ret = clif::Return::operands([]).build(ctx, location);
     ctx.push_op(entry, ret.op_ref());
-    let body = ctx.create_region(RegionData {
-        location,
-        blocks: trunk_ir::smallvec::smallvec![entry],
-        parent_op: None,
-    });
+    let body = ctx.create_region(RegionData::new(location, [entry]));
     let func_ty = clif::func_sig(ctx, inputs, [nil_ty]).as_type_ref();
     clif::Func::operands()
         .sym_name(name.leaf().expect("generated function name").to_string())
@@ -232,6 +226,20 @@ fn lower_rc_in_region(ctx: &mut IrContext, region: RegionRef) {
     }
 }
 
+/// Insert `blocks` into `region` right after `after`, in order.
+fn insert_blocks_after<const N: usize>(
+    ctx: &mut IrContext,
+    region: RegionRef,
+    after: BlockRef,
+    blocks: [BlockRef; N],
+) {
+    let mut previous = after;
+    for block in blocks {
+        ctx.insert_block_after(region, previous, block);
+        previous = block;
+    }
+}
+
 /// Lower RC ops in a single block, potentially splitting it.
 ///
 /// Uses a forward scan approach:
@@ -272,20 +280,10 @@ fn lower_rc_in_block(ctx: &mut IrContext, region: RegionRef, block: BlockRef) {
             let retain_result = ctx.op_result(op, 0);
 
             // Create skip block (continuation)
-            let skip_block = ctx.create_block(BlockData {
-                location: loc,
-                args: vec![],
-                ops: Default::default(),
-                parent_region: None,
-            });
+            let skip_block = ctx.create_block(BlockData::new(loc, vec![]));
 
             // Create do_retain block
-            let do_retain_block = ctx.create_block(BlockData {
-                location: loc,
-                args: vec![],
-                ops: Default::default(),
-                parent_region: None,
-            });
+            let do_retain_block = ctx.create_block(BlockData::new(loc, vec![]));
 
             // Generate null check ops in current_block
             let null_val = clif::Iconst::operands()
@@ -325,16 +323,7 @@ fn lower_rc_in_block(ctx: &mut IrContext, region: RegionRef, block: BlockRef) {
             // RAUW: retain result → original ptr
             ctx.replace_all_uses(retain_result, ptr);
 
-            // Add new blocks to region (after current_block)
-            let region_blocks = &mut ctx.region_mut(region).blocks;
-            let pos = region_blocks
-                .iter()
-                .position(|&b| b == current_block)
-                .unwrap();
-            region_blocks.insert(pos + 1, do_retain_block);
-            region_blocks.insert(pos + 2, skip_block);
-            ctx.block_mut(do_retain_block).parent_region = Some(region);
-            ctx.block_mut(skip_block).parent_region = Some(region);
+            insert_blocks_after(ctx, region, current_block, [do_retain_block, skip_block]);
 
             // Now recursively process the skip block for remaining RC ops
             lower_rc_in_block(ctx, region, skip_block);
@@ -344,28 +333,13 @@ fn lower_rc_in_block(ctx: &mut IrContext, region: RegionRef, block: BlockRef) {
             let alloc_size = release_op.alloc_size(ctx);
 
             // Create skip block (continuation)
-            let skip_block = ctx.create_block(BlockData {
-                location: loc,
-                args: vec![],
-                ops: Default::default(),
-                parent_region: None,
-            });
+            let skip_block = ctx.create_block(BlockData::new(loc, vec![]));
 
             // Create do_release block
-            let do_release_block = ctx.create_block(BlockData {
-                location: loc,
-                args: vec![],
-                ops: Default::default(),
-                parent_region: None,
-            });
+            let do_release_block = ctx.create_block(BlockData::new(loc, vec![]));
 
             // Create free block
-            let free_block = ctx.create_block(BlockData {
-                location: loc,
-                args: vec![],
-                ops: Default::default(),
-                parent_region: None,
-            });
+            let free_block = ctx.create_block(BlockData::new(loc, vec![]));
 
             // Generate null check ops in current_block
             let null_val = clif::Iconst::operands()
@@ -408,18 +382,12 @@ fn lower_rc_in_block(ctx: &mut IrContext, region: RegionRef, block: BlockRef) {
             // Erase the release op
             erase_op(ctx, op);
 
-            // Add new blocks to region (after current_block)
-            let region_blocks = &mut ctx.region_mut(region).blocks;
-            let pos = region_blocks
-                .iter()
-                .position(|&b| b == current_block)
-                .unwrap();
-            region_blocks.insert(pos + 1, do_release_block);
-            region_blocks.insert(pos + 2, free_block);
-            region_blocks.insert(pos + 3, skip_block);
-            ctx.block_mut(do_release_block).parent_region = Some(region);
-            ctx.block_mut(free_block).parent_region = Some(region);
-            ctx.block_mut(skip_block).parent_region = Some(region);
+            insert_blocks_after(
+                ctx,
+                region,
+                current_block,
+                [do_release_block, free_block, skip_block],
+            );
 
             // Recursively process skip block for remaining RC ops
             lower_rc_in_block(ctx, region, skip_block);
@@ -429,14 +397,7 @@ fn lower_rc_in_block(ctx: &mut IrContext, region: RegionRef, block: BlockRef) {
             let moved = release.moved(ctx).to_vec();
             let alloc_size = release.alloc_size(ctx);
             let release_offsets = release.release_offsets(ctx).collect::<Vec<_>>();
-            let new_block = |ctx: &mut IrContext| {
-                ctx.create_block(BlockData {
-                    location: loc,
-                    args: vec![],
-                    ops: Default::default(),
-                    parent_region: None,
-                })
-            };
+            let new_block = |ctx: &mut IrContext| ctx.create_block(BlockData::new(loc, vec![]));
             let check_block = new_block(ctx);
             let unique_block = new_block(ctx);
             let shared_block = new_block(ctx);
@@ -538,20 +499,12 @@ fn lower_rc_in_block(ctx: &mut IrContext, region: RegionRef, block: BlockRef) {
             }
             erase_op(ctx, op);
 
-            let region_blocks = &mut ctx.region_mut(region).blocks;
-            let pos = region_blocks
-                .iter()
-                .position(|&b| b == current_block)
-                .unwrap();
-            for (offset, new) in [check_block, unique_block, shared_block, skip_block]
-                .into_iter()
-                .enumerate()
-            {
-                region_blocks.insert(pos + 1 + offset, new);
-            }
-            for new in [check_block, unique_block, shared_block, skip_block] {
-                ctx.block_mut(new).parent_region = Some(region);
-            }
+            insert_blocks_after(
+                ctx,
+                region,
+                current_block,
+                [check_block, unique_block, shared_block, skip_block],
+            );
 
             lower_rc_in_block(ctx, region, unique_block);
             lower_rc_in_block(ctx, region, shared_block);

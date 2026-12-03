@@ -447,7 +447,6 @@ mod tests {
     use trunk_ir::context::{BlockData, IrContext, RegionData};
     use trunk_ir::location::Span;
     use trunk_ir::parser::parse_test_module;
-    use trunk_ir::smallvec::smallvec;
 
     use trunk_ir::types::{Attribute, Location};
 
@@ -462,18 +461,9 @@ mod tests {
         let op_data = OperationDataBuilder::new(loc, name).build(ctx);
         let op = ctx.create_op(op_data);
 
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let block = ctx.create_block(BlockData::new(loc, vec![]));
         ctx.push_op(block, op);
-        let region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![block],
-            parent_op: None,
-        });
+        let region = ctx.create_region(RegionData::new(loc, [block]));
         let module_data = OperationDataBuilder::new(loc, "core.module")
             .attr("sym_name", Attribute::String(ctx.intern_str("test")))
             .region(region)

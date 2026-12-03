@@ -10,7 +10,6 @@ use trunk_ir::dialect::{func, wasm as wasm_dialect};
 use trunk_ir::ops::{DialectOp, DialectType};
 use trunk_ir::refs::{OpRef, TypeRef};
 use trunk_ir::rewrite::Module;
-use trunk_ir::smallvec::smallvec;
 use trunk_ir::types::{Attribute, Location};
 
 /// C link name of the helper that allocates a fresh prompt tag.
@@ -89,18 +88,16 @@ fn next_tag_function(
     let result_ty = *results
         .first()
         .expect("runtime helper declaration must have one result");
-    let block = ctx.create_block(BlockData {
+    let block = ctx.create_block(BlockData::new(
         location,
-        args: inputs
+        inputs
             .iter()
             .map(|&ty| BlockArgData {
                 ty,
                 attrs: Default::default(),
             })
             .collect(),
-        ops: smallvec![],
-        parent_region: None,
-    });
+    ));
     let current = wasm_dialect::GlobalGet::operands()
         .index(global)
         .results(result_ty)
@@ -121,11 +118,7 @@ fn next_tag_function(
     let ret = wasm_dialect::Return::operands(vec![current.result(ctx)]).build(ctx, location);
     ctx.push_op(block, ret.op_ref());
 
-    let body = ctx.create_region(RegionData {
-        location,
-        blocks: smallvec![block],
-        parent_op: None,
-    });
+    let body = ctx.create_region(RegionData::new(location, [block]));
     let func_ty = wasm_dialect::func_sig(ctx, inputs, [result_ty]).as_type_ref();
     wasm_dialect::Func::operands()
         .sym_name(name)

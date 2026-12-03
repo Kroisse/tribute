@@ -520,7 +520,7 @@ impl<Root: DialectOp + 'static> PassManager<Root> {
         // A top-level root op (e.g. `core.module`) has no parent block by
         // design, so we only enforce the post-attached invariant when the
         // target was attached on entry.
-        let pre_attached = ctx.op(target.op_ref()).parent_block.is_some();
+        let pre_attached = target.op_ref().parent_block(ctx).is_some();
         for entry in entries.iter_mut() {
             let pass = match entry {
                 Entry::Pass(pass) => pass,
@@ -569,7 +569,6 @@ mod tests {
     use crate::location::Span;
 
     use crate::types::{Attribute, Location};
-    use smallvec::smallvec;
 
     #[derive(Debug)]
     struct TestFailure(&'static str);
@@ -591,17 +590,8 @@ mod tests {
 
     /// Build an empty `core.module` with no body.
     fn empty_module(ctx: &mut IrContext, loc: Location) -> core::Module {
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
-        let region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![block],
-            parent_op: None,
-        });
+        let block = ctx.create_block(BlockData::new(loc, vec![]));
+        let region = ctx.create_region(RegionData::new(loc, [block]));
         core::Module::operands()
             .sym_name("test")
             .regions(region)

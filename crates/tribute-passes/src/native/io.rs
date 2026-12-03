@@ -9,7 +9,6 @@ use trunk_ir::rewrite::{
     ConversionError, ConversionTarget, Module, OpRewritePattern, PatternApplicator,
     PatternRewriter, TypeConverter,
 };
-use trunk_ir::smallvec::smallvec;
 use trunk_ir::types::{Attribute, Location};
 
 use tribute_ir::dialect::{tribute_io, tribute_rt};
@@ -317,21 +316,12 @@ fn op_region(ctx: &mut IrContext, loc: Location, op: OpRef, result: ValueRef) ->
 
 fn ops_region(ctx: &mut IrContext, loc: Location, ops: &[OpRef], result: ValueRef) -> RegionRef {
     let yield_op = scf::Yield::operands([result]).build(ctx, loc);
-    let block = ctx.create_block(BlockData {
-        location: loc,
-        args: vec![],
-        ops: smallvec![],
-        parent_region: None,
-    });
+    let block = ctx.create_block(BlockData::new(loc, vec![]));
     for &op in ops {
         ctx.push_op(block, op);
     }
     ctx.push_op(block, yield_op.op_ref());
-    ctx.create_region(RegionData {
-        location: loc,
-        blocks: smallvec![block],
-        parent_op: None,
-    })
+    ctx.create_region(RegionData::new(loc, [block]))
 }
 
 /// Lowers target-independent I/O operations to the native runtime ABI.

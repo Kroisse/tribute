@@ -281,15 +281,13 @@ pub(super) fn lower_struct_accessors<'db>(
         let field_type = tribute_ir::dialect::adt::layout::get_struct_fields(ir, layout_type)
             .and_then(|fields| fields.get(index).copied())
             .unwrap_or_else(|| panic!("missing logical struct accessor field type"));
-        let entry = ir.create_block(BlockData {
+        let entry = ir.create_block(BlockData::new(
             location,
-            args: vec![BlockArgData {
+            vec![BlockArgData {
                 ty: struct_type,
                 attrs: Default::default(),
             }],
-            ops: Default::default(),
-            parent_region: None,
-        });
+        ));
         let field_value = adt::StructGet::operands(ir.block_arg(entry, 0))
             .r#type(layout_type)
             .field(index as u32)
@@ -304,11 +302,7 @@ pub(super) fn lower_struct_accessors<'db>(
             tribute_control::Return::DEF,
             |builder| builder.operand(field_result),
         );
-        let body = ir.create_region(RegionData {
-            location,
-            blocks: trunk_ir::smallvec::smallvec![entry],
-            parent_op: None,
-        });
+        let body = ir.create_region(RegionData::new(location, [entry]));
         let callable = tribute_control::FuncSig::params([struct_type], field_type)
             .intern(ir)
             .as_type_ref();
@@ -334,17 +328,15 @@ pub(super) fn lower_struct_accessors<'db>(
             (setter_name, field_type, false),
             (modifier_name, callback, true),
         ] {
-            let entry = ir.create_block(BlockData {
+            let entry = ir.create_block(BlockData::new(
                 location,
-                args: [struct_type, argument_ty]
+                [struct_type, argument_ty]
                     .map(|ty| BlockArgData {
                         ty,
                         attrs: Default::default(),
                     })
                     .to_vec(),
-                ops: Default::default(),
-                parent_region: None,
-            });
+            ));
             let subject = ir.block_arg(entry, 0);
             let argument = ir.block_arg(entry, 1);
             // The modifier applies its callback to the field's current value.
@@ -400,11 +392,7 @@ pub(super) fn lower_struct_accessors<'db>(
                 tribute_control::Return::DEF,
                 |builder| builder.operand(updated),
             );
-            let body = ir.create_region(RegionData {
-                location,
-                blocks: trunk_ir::smallvec::smallvec![entry],
-                parent_op: None,
-            });
+            let body = ir.create_region(RegionData::new(location, [entry]));
             let row = if modifies {
                 callback_row.clone()
             } else {

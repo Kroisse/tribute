@@ -39,7 +39,6 @@ use trunk_ir::refs::{BlockRef, OpRef, TypeRef, ValueRef};
 use trunk_ir::rewrite::{
     Module, OpRewritePattern, PatternApplicator, PatternRewriter, TypeConverter,
 };
-use trunk_ir::smallvec::smallvec;
 use trunk_ir::types::Location;
 use trunk_ir::walk::{WalkAction, walk_region};
 
@@ -564,18 +563,15 @@ impl ArrayLowering {
 }
 
 fn new_block(ctx: &mut IrContext, loc: Location, args: &[TypeRef]) -> BlockRef {
-    ctx.create_block(BlockData {
-        location: loc,
-        args: args
-            .iter()
+    ctx.create_block(BlockData::new(
+        loc,
+        args.iter()
             .map(|&ty| BlockArgData {
                 ty,
                 attrs: Default::default(),
             })
             .collect(),
-        ops: smallvec![],
-        parent_region: None,
-    })
+    ))
 }
 
 fn fill_block(ctx: &mut IrContext, block: BlockRef, ops: Vec<OpRef>) {
@@ -635,11 +631,7 @@ fn helper_function(
 ) -> OpRef {
     let ptr_ty = core::Ptr::params().intern(ctx).as_type_ref();
     let func_ty = clif::func_sig(ctx, params.iter().copied(), [ptr_ty]).as_type_ref();
-    let region = ctx.create_region(RegionData {
-        location: loc,
-        blocks: blocks.into(),
-        parent_op: None,
-    });
+    let region = ctx.create_region(RegionData::new(loc, blocks));
     let name = name.leaf().expect("helper names are simple").to_string();
     clif::Func::operands()
         .sym_name(name)

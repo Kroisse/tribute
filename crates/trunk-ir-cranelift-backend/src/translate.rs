@@ -544,11 +544,8 @@ mod tests {
             "core.module @test { clif.func @helper() { clif.return } }",
         );
         let op = module.ops(&ctx)[0];
-        let extra = ctx.create_region(trunk_ir::RegionData {
-            location: ctx.op(op).location,
-            blocks: Default::default(),
-            parent_op: None,
-        });
+        let location = ctx.op(op).location;
+        let extra = ctx.create_region(trunk_ir::RegionData::new(location, []));
         ctx.push_op_region(op, extra);
         let error = emit_module_to_native(&ctx, module).expect_err("multiple bodies");
         assert!(

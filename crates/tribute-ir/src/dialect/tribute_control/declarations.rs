@@ -81,12 +81,7 @@ pub fn declare_abilities<'a>(
         .first_block(ctx)
         .expect("a module that declares ability operations has a body block");
     for ability in instances {
-        let block = ctx.create_block(BlockData {
-            location,
-            args: vec![],
-            ops: Default::default(),
-            parent_region: None,
-        });
+        let block = ctx.create_block(BlockData::new(location, vec![]));
         for declaration in declarations
             .iter()
             .filter(|declaration| declaration.ability == *ability)
@@ -99,11 +94,7 @@ pub fn declare_abilities<'a>(
                 .build(ctx, location);
             ctx.push_op(block, operation.op_ref());
         }
-        let operations = ctx.create_region(RegionData {
-            location,
-            blocks: trunk_ir::smallvec::smallvec![block],
-            parent_op: None,
-        });
+        let operations = ctx.create_region(RegionData::new(location, [block]));
         let name = ability
             .as_simple()
             .expect("an ability instance is declared in the root module");

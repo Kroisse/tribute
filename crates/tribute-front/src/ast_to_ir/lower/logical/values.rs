@@ -144,12 +144,7 @@ pub(super) fn lower_expr<'db>(
         } => {
             let lhs = lower_expr(builder, lhs, declarations)?;
             let bool_ty = builder.ctx.bool_type(builder.ir);
-            let then_block = builder.ir.create_block(BlockData {
-                location,
-                args: vec![],
-                ops: Default::default(),
-                parent_region: None,
-            });
+            let then_block = builder.ir.create_block(BlockData::new(location, vec![]));
             let then_value = {
                 let mut inner = IrBuilder::new(builder.ctx, builder.ir, then_block);
                 match binop {
@@ -165,12 +160,7 @@ pub(super) fn lower_expr<'db>(
                 then_value,
                 bool_ty,
             )?;
-            let else_block = builder.ir.create_block(BlockData {
-                location,
-                args: vec![],
-                ops: Default::default(),
-                parent_region: None,
-            });
+            let else_block = builder.ir.create_block(BlockData::new(location, vec![]));
             let else_value = {
                 let mut inner = IrBuilder::new(builder.ctx, builder.ir, else_block);
                 match binop {
@@ -813,12 +803,7 @@ pub(super) fn build_case_arm_region<'db>(
         result_ty,
         exhaustive,
     } = request;
-    let block = ir.create_block(BlockData {
-        location,
-        args: vec![],
-        ops: Default::default(),
-        parent_region: None,
-    });
+    let block = ir.create_block(BlockData::new(location, vec![]));
     let value = {
         let mut scope = ctx.scope();
         super::super::case::bind_logical_pattern_fields(
@@ -880,11 +865,7 @@ pub(super) fn finish_case_region(
         let yield_op = scf::Yield::operands([value]).build(ir, location);
         ir.push_op(block, yield_op.op_ref());
     }
-    Some(ir.create_region(RegionData {
-        location,
-        blocks: trunk_ir::smallvec::smallvec![block],
-        parent_op: None,
-    }))
+    Some(ir.create_region(RegionData::new(location, [block])))
 }
 
 pub(super) fn build_case_body_region<'db>(
@@ -895,12 +876,7 @@ pub(super) fn build_case_body_region<'db>(
     result_ty: TypeRef,
     declarations: &mut Declarations<'db>,
 ) -> Option<trunk_ir::refs::RegionRef> {
-    let block = ir.create_block(BlockData {
-        location,
-        args: vec![],
-        ops: Default::default(),
-        parent_region: None,
-    });
+    let block = ir.create_block(BlockData::new(location, vec![]));
     let value = lower_expr(&mut IrBuilder::new(ctx, ir, block), body, declarations);
     finish_case_region(ctx, ir, location, block, value, result_ty)
 }
@@ -916,12 +892,7 @@ pub(super) fn build_case_else_region<'db>(
     exhaustive: bool,
     declarations: &mut Declarations<'db>,
 ) -> Option<trunk_ir::refs::RegionRef> {
-    let block = ir.create_block(BlockData {
-        location,
-        args: vec![],
-        ops: Default::default(),
-        parent_region: None,
-    });
+    let block = ir.create_block(BlockData::new(location, vec![]));
     let value = lower_case_chain(
         &mut IrBuilder::new(ctx, ir, block),
         location,
