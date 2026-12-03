@@ -5,7 +5,7 @@
 //! `bind_wasm_prompt_tag_runtime` gives the prompt tag allocator
 //! `__tribute_next_tag` its Wasm implementation.
 
-use trunk_ir::context::{BlockArgData, BlockData, IrContext, RegionData};
+use trunk_ir::context::{BlockArgData, IrContext};
 use trunk_ir::dialect::{func, wasm as wasm_dialect};
 use trunk_ir::ops::{DialectOp, DialectType};
 use trunk_ir::refs::{OpRef, TypeRef};
@@ -88,7 +88,7 @@ fn next_tag_function(
     let result_ty = *results
         .first()
         .expect("runtime helper declaration must have one result");
-    let block = ctx.create_block(BlockData::new(
+    let block = ctx.create_block(
         location,
         inputs
             .iter()
@@ -97,7 +97,7 @@ fn next_tag_function(
                 attrs: Default::default(),
             })
             .collect(),
-    ));
+    );
     let current = wasm_dialect::GlobalGet::operands()
         .index(global)
         .results(result_ty)
@@ -118,7 +118,7 @@ fn next_tag_function(
     let ret = wasm_dialect::Return::operands(vec![current.result(ctx)]).build(ctx, location);
     ctx.push_op(block, ret.op_ref());
 
-    let body = ctx.create_region(RegionData::new(location, [block]));
+    let body = ctx.create_region(location, [block]);
     let func_ty = wasm_dialect::func_sig(ctx, inputs, [result_ty]).as_type_ref();
     wasm_dialect::Func::operands()
         .sym_name(name)

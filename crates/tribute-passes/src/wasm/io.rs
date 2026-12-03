@@ -6,7 +6,7 @@
 
 use tribute_ir::dialect::tribute_io;
 use trunk_ir::SymbolPath;
-use trunk_ir::context::{BlockArgData, BlockData, IrContext, RegionData};
+use trunk_ir::context::{BlockArgData, IrContext};
 use trunk_ir::dialect::wasm as wasm_dialect;
 use trunk_ir::dialect::{core, func};
 use trunk_ir::op_flag::{OpFlag, Terminator};
@@ -213,7 +213,7 @@ fn build_write_helper(ctx: &mut IrContext, loc: Location) -> OpRef {
     let i32_ty = core::I32::type_ref(ctx);
     let array_ty = byte_array_gc_type(ctx);
     let nil_ty = core::Nil::params().intern(ctx).as_type_ref();
-    let body = ctx.create_block(BlockData::new(
+    let body = ctx.create_block(
         loc,
         vec![
             block_arg(array_ty),
@@ -221,7 +221,7 @@ fn build_write_helper(ctx: &mut IrContext, loc: Location) -> OpRef {
             block_arg(i32_ty),
             block_arg(i32_ty),
         ],
-    ));
+    );
     let data = ctx.block_arg(body, 0);
     let offset = ctx.block_arg(body, 1);
     let len = ctx.block_arg(body, 2);
@@ -293,7 +293,7 @@ fn build_write_helper(ctx: &mut IrContext, loc: Location) -> OpRef {
     let ret = func::Return::operands([]).build(ctx, loc);
     ctx.push_op(body, ret.op_ref());
 
-    let body = ctx.create_region(RegionData::new(loc, [body]));
+    let body = ctx.create_region(loc, [body]);
     let fn_ty = func::func_sig(ctx, [array_ty, i32_ty, i32_ty, i32_ty], [nil_ty]).as_type_ref();
     func::Func::operands()
         .sym_name(WRITE_HELPER)
@@ -386,7 +386,7 @@ fn copy_loop(ctx: &mut IrContext, input: CopyLoopInput) -> OpRef {
         i32_ty,
         nil_ty,
     } = input;
-    let loop_block = ctx.create_block(BlockData::new(loc, vec![block_arg(i32_ty)]));
+    let loop_block = ctx.create_block(loc, vec![block_arg(i32_ty)]);
     let index = ctx.block_arg(loop_block, 0);
     let done = wasm_dialect::I32GeU::operands(index, len)
         .results(i32_ty)
@@ -429,7 +429,7 @@ fn write_loop(
     i32_ty: TypeRef,
     nil_ty: TypeRef,
 ) -> OpRef {
-    let loop_block = ctx.create_block(BlockData::new(loc, vec![block_arg(i32_ty)]));
+    let loop_block = ctx.create_block(loc, vec![block_arg(i32_ty)]);
     let written = ctx.block_arg(loop_block, 0);
     let done = wasm_dialect::I32GeU::operands(written, total)
         .results(i32_ty)
@@ -529,17 +529,17 @@ fn loop_in_block(
     loop_block: trunk_ir::BlockRef,
     nil_ty: TypeRef,
 ) -> OpRef {
-    let loop_region = ctx.create_region(RegionData::new(loc, [loop_block]));
+    let loop_region = ctx.create_region(loc, [loop_block]);
     let loop_op = wasm_dialect::Loop::operands([init])
         .results([nil_ty])
         .regions(loop_region)
         .build(ctx, loc);
-    let block = ctx.create_block(BlockData::new(loc, vec![]));
+    let block = ctx.create_block(loc, vec![]);
     ctx.push_op(block, loop_op.op_ref());
     let loop_results = ctx.op_results(loop_op.op_ref()).to_vec();
     let end = wasm_dialect::Yield::operands(loop_results).build(ctx, loc);
     ctx.push_op(block, end.op_ref());
-    let region = ctx.create_region(RegionData::new(loc, [block]));
+    let region = ctx.create_region(loc, [block]);
     wasm_dialect::Block::operands()
         .results([nil_ty])
         .regions(region)
@@ -589,7 +589,7 @@ fn region(
     loc: Location,
     build: impl FnOnce(&mut IrContext, trunk_ir::BlockRef),
 ) -> RegionRef {
-    let block = ctx.create_block(BlockData::new(loc, vec![]));
+    let block = ctx.create_block(loc, vec![]);
     build(ctx, block);
     if !ctx
         .block(block)
@@ -600,7 +600,7 @@ fn region(
         let end = wasm_dialect::Yield::operands([]).build(ctx, loc);
         ctx.push_op(block, end.op_ref());
     }
-    ctx.create_region(RegionData::new(loc, [block]))
+    ctx.create_region(loc, [block])
 }
 
 fn i32_const(

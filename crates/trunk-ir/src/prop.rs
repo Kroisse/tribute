@@ -22,8 +22,8 @@ use crate::location::Span;
 use crate::rewrite::Module;
 use crate::symbol::SymbolPath;
 use crate::{
-    Attribute, BlockData, BlockRef, IrContext, Location, OpRef, OperationDataBuilder, RegionData,
-    RegionRef, Symbol, TypeRef,
+    Attribute, BlockRef, IrContext, Location, OpRef, OperationDataBuilder, RegionRef, Symbol,
+    TypeRef,
 };
 
 /// A spec that can build the IR it describes.
@@ -163,7 +163,7 @@ fn build_body(
         };
         ctx.push_op(block, terminator);
     }
-    ctx.create_region(RegionData::new(loc, blocks))
+    ctx.create_region(loc, blocks)
 }
 
 // ============================================================================
@@ -523,11 +523,11 @@ fn unit_sig(ctx: &mut IrContext) -> TypeRef {
 }
 
 fn empty_block(ctx: &mut IrContext, loc: Location) -> BlockRef {
-    ctx.create_block(BlockData::new(loc, vec![]))
+    ctx.create_block(loc, vec![])
 }
 
 fn single_block_region(ctx: &mut IrContext, loc: Location, block: BlockRef) -> RegionRef {
-    ctx.create_region(RegionData::new(loc, [block]))
+    ctx.create_region(loc, [block])
 }
 
 fn module_op(ctx: &mut IrContext, loc: Location, name: &'static str, block: BlockRef) -> OpRef {

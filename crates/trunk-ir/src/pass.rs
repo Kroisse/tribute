@@ -564,7 +564,7 @@ mod tests {
     use std::rc::Rc;
 
     use super::*;
-    use crate::context::{BlockData, OperationDataBuilder, RegionData};
+    use crate::context::OperationDataBuilder;
     use crate::dialect::{arith, core, func};
     use crate::location::Span;
 
@@ -590,8 +590,8 @@ mod tests {
 
     /// Build an empty `core.module` with no body.
     fn empty_module(ctx: &mut IrContext, loc: Location) -> core::Module {
-        let block = ctx.create_block(BlockData::new(loc, vec![]));
-        let region = ctx.create_region(RegionData::new(loc, [block]));
+        let block = ctx.create_block(loc, vec![]);
+        let region = ctx.create_region(loc, [block]);
         core::Module::operands()
             .sym_name("test")
             .regions(region)

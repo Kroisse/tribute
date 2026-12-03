@@ -199,7 +199,7 @@ fn malformed_callable_bodies_fail_before_ownership_analysis_without_mutation() {
         "core.module @test { func.func @extra() { func.return } }",
     );
     let op = module.ops(&ctx)[0];
-    let extra = ctx.create_region(trunk_ir::RegionData::new(ctx.op(op).location, []));
+    let extra = ctx.create_region(ctx.op(op).location, []);
     ctx.push_op_region(op, extra);
     let before: trunk_ir::RegionList = ctx.op_regions(op).collect();
     let error = production_plan(&ctx, module).expect_err("multiple bodies");
@@ -216,7 +216,7 @@ fn malformed_callable_bodies_fail_before_ownership_analysis_without_mutation() {
 fn revalidation_rejects_a_declaration_changed_to_an_empty_body() {
     let (mut ctx, module, plan) = build("core.module @test { func.func @external() }");
     let op = module.ops(&ctx)[0];
-    let body = ctx.create_region(trunk_ir::RegionData::new(ctx.op(op).location, []));
+    let body = ctx.create_region(ctx.op(op).location, []);
     ctx.push_op_region(op, body);
     let before = module.op().display(&ctx).to_string();
     let error = plan

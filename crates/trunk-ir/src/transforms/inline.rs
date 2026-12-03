@@ -435,7 +435,7 @@ mod mechanics {
         let fn_ty =
             crate::dialect::func::func_sig(ctx, param_tys.iter().copied(), std::iter::once(ret_ty))
                 .as_type_ref();
-        let entry = ctx.create_block(BlockData::new(
+        let entry = ctx.create_block(
             loc,
             param_tys
                 .iter()
@@ -444,10 +444,10 @@ mod mechanics {
                     attrs: Default::default(),
                 })
                 .collect(),
-        ));
+        );
         let args: Vec<_> = ctx.block_args(entry).to_vec();
         body_builder(ctx, entry, &args);
-        let body = ctx.create_region(RegionData::new(loc, [entry]));
+        let body = ctx.create_region(loc, [entry]);
         func::Func::operands()
             .sym_name(ctx.intern_str(name))
             .r#type(fn_ty)
@@ -457,11 +457,11 @@ mod mechanics {
     }
 
     fn build_simple_module(ctx: &mut IrContext, loc: Location, ops: Vec<OpRef>) -> OpRef {
-        let block = ctx.create_block(BlockData::new(loc, vec![]));
+        let block = ctx.create_block(loc, vec![]);
         for op in ops {
             ctx.push_op(block, op);
         }
-        let region = ctx.create_region(RegionData::new(loc, [block]));
+        let region = ctx.create_region(loc, [block]);
         let module_data = OperationDataBuilder::new(loc, "core.module")
             .attr("sym_name", Attribute::String(ctx.intern_str("test")))
             .region(region)
@@ -604,8 +604,8 @@ mod mechanics {
             i32_ty,
             |ctx, entry, args| {
                 // then/else blocks
-                let then_b = ctx.create_block(BlockData::new(loc, vec![]));
-                let else_b = ctx.create_block(BlockData::new(loc, vec![]));
+                let then_b = ctx.create_block(loc, vec![]);
+                let else_b = ctx.create_block(loc, vec![]);
                 let cond_br = cf::CondBr::operands(args[0])
                     .successors(then_b, else_b)
                     .build(ctx, loc);
@@ -806,7 +806,7 @@ mod pass {
         let fn_ty =
             crate::dialect::func::func_sig(ctx, param_tys.iter().copied(), std::iter::once(ret_ty))
                 .as_type_ref();
-        let entry = ctx.create_block(BlockData::new(
+        let entry = ctx.create_block(
             loc,
             param_tys
                 .iter()
@@ -815,10 +815,10 @@ mod pass {
                     attrs: Default::default(),
                 })
                 .collect(),
-        ));
+        );
         let args: Vec<_> = ctx.block_args(entry).to_vec();
         body_builder(ctx, entry, &args);
-        let body = ctx.create_region(RegionData::new(loc, [entry]));
+        let body = ctx.create_region(loc, [entry]);
         func::Func::operands()
             .sym_name(ctx.intern_str(name))
             .r#type(fn_ty)
@@ -828,11 +828,11 @@ mod pass {
     }
 
     fn build_module(ctx: &mut IrContext, loc: Location, ops: Vec<OpRef>) -> Module {
-        let block = ctx.create_block(BlockData::new(loc, vec![]));
+        let block = ctx.create_block(loc, vec![]);
         for op in ops {
             ctx.push_op(block, op);
         }
-        let region = ctx.create_region(RegionData::new(loc, [block]));
+        let region = ctx.create_region(loc, [block]);
         let module_data = OperationDataBuilder::new(loc, "core.module")
             .attr("sym_name", Attribute::String(ctx.intern_str("test")))
             .region(region)
@@ -1078,7 +1078,7 @@ mod pass {
         let (mut ctx, loc) = test_ctx();
         let i32_ty = i32_type(&mut ctx);
 
-        let entry = ctx.create_block(BlockData::new(loc, vec![]));
+        let entry = ctx.create_block(loc, vec![]);
         let c = crate::dialect::arith::Constant::operands()
             .value(Attribute::Int(1))
             .results(i32_ty)
@@ -1087,7 +1087,7 @@ mod pass {
         ctx.push_op(entry, c.op_ref());
         let ret = func::Return::operands([c_result]).build(&mut ctx, loc);
         ctx.push_op(entry, ret.op_ref());
-        let body = ctx.create_region(RegionData::new(loc, [entry]));
+        let body = ctx.create_region(loc, [entry]);
 
         let fn_ty = crate::dialect::func::func_sig(&mut ctx, [], [i32_ty]).as_type_ref();
         let helper_data = OperationDataBuilder::new(loc, "func.func")

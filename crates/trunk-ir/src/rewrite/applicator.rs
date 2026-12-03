@@ -841,11 +841,11 @@ mod tests {
     }
 
     fn make_module(ctx: &mut IrContext, loc: Location, ops: Vec<OpRef>) -> Module {
-        let block = ctx.create_block(BlockData::new(loc, vec![]));
+        let block = ctx.create_block(loc, vec![]);
         for op in ops {
             ctx.push_op(block, op);
         }
-        let region = ctx.create_region(RegionData::new(loc, [block]));
+        let region = ctx.create_region(loc, [block]);
         let module_data = OperationDataBuilder::new(loc, "core.module")
             .attr("sym_name", Attribute::String(ctx.intern_str("test")))
             .region(region)
@@ -855,11 +855,11 @@ mod tests {
     }
 
     fn make_container(ctx: &mut IrContext, loc: Location, nested_ops: Vec<OpRef>) -> OpRef {
-        let block = ctx.create_block(BlockData::new(loc, vec![]));
+        let block = ctx.create_block(loc, vec![]);
         for op in nested_ops {
             ctx.push_op(block, op);
         }
-        let region = ctx.create_region(RegionData::new(loc, [block]));
+        let region = ctx.create_region(loc, [block]);
         let container_data = OperationDataBuilder::new(loc, "test.container")
             .region(region)
             .build(ctx);
@@ -872,11 +872,11 @@ mod tests {
         name: &'static str,
         nested_ops: Vec<OpRef>,
     ) -> func::Func {
-        let block = ctx.create_block(BlockData::new(loc, vec![]));
+        let block = ctx.create_block(loc, vec![]);
         for op in nested_ops {
             ctx.push_op(block, op);
         }
-        let region = ctx.create_region(RegionData::new(loc, [block]));
+        let region = ctx.create_region(loc, [block]);
         let nil_ty = crate::dialect::core::Nil::params()
             .intern(ctx)
             .as_type_ref();
@@ -896,11 +896,11 @@ mod tests {
         name: &'static str,
         nested_ops: Vec<OpRef>,
     ) -> wasm::Func {
-        let block = ctx.create_block(BlockData::new(loc, vec![]));
+        let block = ctx.create_block(loc, vec![]);
         for op in nested_ops {
             ctx.push_op(block, op);
         }
-        let region = ctx.create_region(RegionData::new(loc, [block]));
+        let region = ctx.create_region(loc, [block]);
         let nil_ty = crate::dialect::core::Nil::params()
             .intern(ctx)
             .as_type_ref();
@@ -1570,14 +1570,14 @@ mod tests {
             }
             let loc = ctx.op(op).location;
             let i32_ty = i32_type(ctx);
-            let block = ctx.create_block(BlockData::new(
+            let block = ctx.create_block(
                 loc,
                 vec![BlockArgData {
                     ty: i32_ty,
                     attrs: Default::default(),
                 }],
-            ));
-            let region = ctx.create_region(RegionData::new(loc, [block]));
+            );
+            let region = ctx.create_region(loc, [block]);
             let data = OperationDataBuilder::new(loc, "test.container")
                 .region(region)
                 .build(ctx);

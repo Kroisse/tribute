@@ -1272,7 +1272,7 @@ mod tests {
     use crate::Symbol;
     use crate::SymbolPath;
     use crate::dialect::{arith, core, func};
-    use crate::{BlockArgData, BlockData, RegionData, TypeDataBuilder};
+    use crate::{BlockArgData, TypeDataBuilder};
 
     fn test_location(ctx: &mut IrContext) -> Location {
         let path = ctx.intern_path("test.trb");
@@ -1453,7 +1453,7 @@ mod tests {
         let func_ty = make_func_type(&mut ctx, &[i32_ty, i32_ty], i32_ty);
 
         // Build: fn add(x: i32, y: i32) -> i32 { return x + y; }
-        let entry_block = ctx.create_block(BlockData::new(
+        let entry_block = ctx.create_block(
             loc,
             vec![
                 BlockArgData {
@@ -1465,7 +1465,7 @@ mod tests {
                     attrs: Default::default(),
                 },
             ],
-        ));
+        );
 
         // x + y
         let x = ctx.block_arg(entry_block, 0);
@@ -1479,7 +1479,7 @@ mod tests {
         ctx.push_op(entry_block, ret.op_ref());
 
         // Region
-        let body = ctx.create_region(RegionData::new(loc, [entry_block]));
+        let body = ctx.create_region(loc, [entry_block]);
 
         // Function
         let f = func::Func::operands()
@@ -1504,7 +1504,7 @@ mod tests {
         let func_ty = make_func_type(&mut ctx, &[], i32_ty);
 
         // Build: fn main() -> i32 { return 42; }
-        let entry = ctx.create_block(BlockData::new(loc, vec![]));
+        let entry = ctx.create_block(loc, vec![]);
 
         let c = arith::Constant::operands()
             .value(Attribute::Int(42))
@@ -1516,7 +1516,7 @@ mod tests {
         let ret = func::Return::operands([result]).build(&mut ctx, loc);
         ctx.push_op(entry, ret.op_ref());
 
-        let body = ctx.create_region(RegionData::new(loc, [entry]));
+        let body = ctx.create_region(loc, [entry]);
         let f = func::Func::operands()
             .sym_name("main")
             .r#type(func_ty)
@@ -1524,10 +1524,10 @@ mod tests {
             .build(&mut ctx, loc);
 
         // Module
-        let mod_block = ctx.create_block(BlockData::new(loc, vec![]));
+        let mod_block = ctx.create_block(loc, vec![]);
         ctx.push_op(mod_block, f.op_ref());
 
-        let mod_region = ctx.create_region(RegionData::new(loc, [mod_block]));
+        let mod_region = ctx.create_region(loc, [mod_block]);
         let module = core::Module::operands()
             .sym_name("test")
             .regions(mod_region)
@@ -1548,18 +1548,18 @@ mod tests {
         let func_ty = make_func_type(&mut ctx, &[i32_ty], i32_ty);
 
         // Inner function: fn get_x(%0: i32) -> i32 { return %0; }
-        let inner_entry = ctx.create_block(BlockData::new(
+        let inner_entry = ctx.create_block(
             loc,
             vec![BlockArgData {
                 ty: i32_ty,
                 attrs: Default::default(),
             }],
-        ));
+        );
         let x = ctx.block_arg(inner_entry, 0);
         let ret_inner = func::Return::operands([x]).build(&mut ctx, loc);
         ctx.push_op(inner_entry, ret_inner.op_ref());
 
-        let inner_body = ctx.create_region(RegionData::new(loc, [inner_entry]));
+        let inner_body = ctx.create_region(loc, [inner_entry]);
         let inner_func = func::Func::operands()
             .sym_name("get_x")
             .r#type(func_ty)
@@ -1567,17 +1567,17 @@ mod tests {
             .build(&mut ctx, loc);
 
         // Inner module: core.module @Point { func.func @get_x ... }
-        let inner_mod_block = ctx.create_block(BlockData::new(loc, vec![]));
+        let inner_mod_block = ctx.create_block(loc, vec![]);
         ctx.push_op(inner_mod_block, inner_func.op_ref());
 
-        let inner_mod_region = ctx.create_region(RegionData::new(loc, [inner_mod_block]));
+        let inner_mod_region = ctx.create_region(loc, [inner_mod_block]);
         let inner_module = core::Module::operands()
             .sym_name("Point")
             .regions(inner_mod_region)
             .build(&mut ctx, loc);
 
         // Outer function: fn make() -> i32 { return 1; }
-        let outer_entry = ctx.create_block(BlockData::new(loc, vec![]));
+        let outer_entry = ctx.create_block(loc, vec![]);
         let one = arith::Constant::operands()
             .value(Attribute::Int(1))
             .results(i32_ty)
@@ -1587,7 +1587,7 @@ mod tests {
         let ret_outer = func::Return::operands([one_val]).build(&mut ctx, loc);
         ctx.push_op(outer_entry, ret_outer.op_ref());
 
-        let outer_body = ctx.create_region(RegionData::new(loc, [outer_entry]));
+        let outer_body = ctx.create_region(loc, [outer_entry]);
         let make_func_ty = make_func_type(&mut ctx, &[], i32_ty);
         let outer_func = func::Func::operands()
             .sym_name("make")
@@ -1596,11 +1596,11 @@ mod tests {
             .build(&mut ctx, loc);
 
         // Outer module: core.module @test { core.module @Point { ... }  func.func @make ... }
-        let outer_mod_block = ctx.create_block(BlockData::new(loc, vec![]));
+        let outer_mod_block = ctx.create_block(loc, vec![]);
         ctx.push_op(outer_mod_block, inner_module.op_ref());
         ctx.push_op(outer_mod_block, outer_func.op_ref());
 
-        let outer_mod_region = ctx.create_region(RegionData::new(loc, [outer_mod_block]));
+        let outer_mod_region = ctx.create_region(loc, [outer_mod_block]);
         let outer_module = core::Module::operands()
             .sym_name("test")
             .regions(outer_mod_region)
@@ -1736,11 +1736,11 @@ mod tests {
 
     /// Helper: build a module with given functions.
     fn make_module_with_funcs(ctx: &mut IrContext, loc: Location, funcs: Vec<OpRef>) -> OpRef {
-        let mod_block = ctx.create_block(BlockData::new(loc, vec![]));
+        let mod_block = ctx.create_block(loc, vec![]);
         for func_op in funcs {
             ctx.push_op(mod_block, func_op);
         }
-        let mod_region = ctx.create_region(RegionData::new(loc, [mod_block]));
+        let mod_region = ctx.create_region(loc, [mod_block]);
         core::Module::operands()
             .sym_name("test")
             .regions(mod_region)
@@ -1756,17 +1756,17 @@ mod tests {
         param_ty: TypeRef,
         ret_ty: TypeRef,
     ) -> OpRef {
-        let entry = ctx.create_block(BlockData::new(
+        let entry = ctx.create_block(
             loc,
             vec![BlockArgData {
                 ty: param_ty,
                 attrs: Default::default(),
             }],
-        ));
+        );
         let arg = ctx.block_arg(entry, 0);
         let ret = func::Return::operands([arg]).build(ctx, loc);
         ctx.push_op(entry, ret.op_ref());
-        let body = ctx.create_region(RegionData::new(loc, [entry]));
+        let body = ctx.create_region(loc, [entry]);
         let func_ty = make_func_type(ctx, &[param_ty], ret_ty);
         func::Func::operands()
             .sym_name(ctx.intern_str(name))

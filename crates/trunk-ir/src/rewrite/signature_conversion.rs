@@ -246,7 +246,7 @@ impl OpRewritePattern for FuncSignatureConversionPattern {
 mod tests {
     use super::*;
 
-    use crate::context::{BlockArgData, BlockData, IrContext, OperationDataBuilder, RegionData};
+    use crate::context::{BlockArgData, IrContext, OperationDataBuilder};
     use crate::location::Span;
     use crate::rewrite::{ConversionTarget, Module, PatternApplicator, TypeConverter};
     use crate::types::{Attribute, TypeDataBuilder};
@@ -270,11 +270,11 @@ mod tests {
     }
 
     fn make_module(ctx: &mut IrContext, loc: crate::types::Location, ops: Vec<OpRef>) -> Module {
-        let block = ctx.create_block(BlockData::new(loc, vec![]));
+        let block = ctx.create_block(loc, vec![]);
         for op in ops {
             ctx.push_op(block, op);
         }
-        let region = ctx.create_region(RegionData::new(loc, [block]));
+        let region = ctx.create_region(loc, [block]);
         let module_data = OperationDataBuilder::new(loc, "core.module")
             .attr("sym_name", Attribute::String(ctx.intern_str("test")))
             .region(region)
@@ -291,7 +291,7 @@ mod tests {
         func_type: TypeRef,
         param_types: &[TypeRef],
     ) -> OpRef {
-        let entry_block = ctx.create_block(BlockData::new(
+        let entry_block = ctx.create_block(
             loc,
             param_types
                 .iter()
@@ -300,8 +300,8 @@ mod tests {
                     attrs: Default::default(),
                 })
                 .collect(),
-        ));
-        let body = ctx.create_region(RegionData::new(loc, [entry_block]));
+        );
+        let body = ctx.create_region(loc, [entry_block]);
         let f = func::Func::operands()
             .sym_name(name)
             .r#type(func_type)

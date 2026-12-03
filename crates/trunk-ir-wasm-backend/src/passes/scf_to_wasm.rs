@@ -16,7 +16,7 @@ use rustc_hash::FxHashSet as HashSet;
 use std::ops::ControlFlow;
 
 use trunk_ir::analysis::AnalysisCache;
-use trunk_ir::context::{BlockData, IrContext, OpList, RegionData};
+use trunk_ir::context::{IrContext, OpList};
 use trunk_ir::dialect::core;
 use trunk_ir::dialect::scf;
 use trunk_ir::dialect::wasm as wasm_dialect;
@@ -327,11 +327,11 @@ fn region_with_ops(
     loc: trunk_ir::types::Location,
     ops: Vec<OpRef>,
 ) -> RegionRef {
-    let block = ctx.create_block(BlockData::new(loc, vec![]));
+    let block = ctx.create_block(loc, vec![]);
     for op in ops {
         ctx.push_op(block, op);
     }
-    ctx.create_region(RegionData::new(loc, [block]))
+    ctx.create_region(loc, [block])
 }
 
 fn take_region_ops(ctx: &mut IrContext, region: RegionRef) -> OpList {
@@ -757,13 +757,13 @@ impl OpRewritePattern for ScfLoopPattern<'_> {
 
         // The block around the loop is the break target. Its body yields
         // the loop's results, which the body's branches never reach.
-        let block_body_block = ctx.create_block(BlockData::new(loc, vec![]));
+        let block_body_block = ctx.create_block(loc, vec![]);
         ctx.push_op(block_body_block, wasm_loop.op_ref());
         let loop_results = ctx.op_results(wasm_loop.op_ref()).to_vec();
         let yield_results = wasm_dialect::Yield::operands(loop_results).build(ctx, loc);
         ctx.push_op(block_body_block, yield_results.op_ref());
 
-        let block_body = ctx.create_region(RegionData::new(loc, [block_body_block]));
+        let block_body = ctx.create_region(loc, [block_body_block]);
 
         let wasm_block = wasm_dialect::Block::operands()
             .results(result_types)

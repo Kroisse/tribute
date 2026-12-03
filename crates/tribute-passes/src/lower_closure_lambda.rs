@@ -32,7 +32,7 @@ use crate::cps_builders::{ClosureEntryBlock, closure_entry_type};
 use tribute_ir::calling_convention::{CallingConvention, ConventionBearing};
 use trunk_ir::Symbol;
 use trunk_ir::analysis::AnalysisCache;
-use trunk_ir::context::{BlockArgData, BlockData, IrContext, RegionData};
+use trunk_ir::context::{BlockArgData, IrContext};
 use trunk_ir::dialect::{core, func};
 use trunk_ir::ir_mapping::IrMapping;
 use trunk_ir::ops::{DialectOp, DialectType};
@@ -324,7 +324,7 @@ fn build_lifted_body(
             })
             .collect();
         let block_loc = ctx.block(orig_block).location;
-        let new_block = ctx.create_block(BlockData::new(block_loc, arg_data));
+        let new_block = ctx.create_block(block_loc, arg_data);
         mapping.map_block(orig_block, new_block);
 
         let arg_count = ctx.block(orig_block).args.len();
@@ -346,7 +346,7 @@ fn build_lifted_body(
     }
 
     // Create the function body region.
-    ctx.create_region(RegionData::new(location, new_blocks))
+    ctx.create_region(location, new_blocks)
 }
 
 // ============================================================================
@@ -398,7 +398,6 @@ mod tests {
     use tribute_ir::calling_convention::CallingConvention;
     use tribute_ir::dialect::tribute_rt;
     use trunk_ir::SymbolPath;
-    use trunk_ir::context::RegionData;
     use trunk_ir::dialect::{arith, core};
     use trunk_ir::ops::VariadicResults;
     use trunk_ir::refs::PathRef;
@@ -413,8 +412,8 @@ mod tests {
     }
 
     fn make_module(ctx: &mut IrContext, loc: Location) -> (Module, BlockRef) {
-        let module_block = ctx.create_block(BlockData::new(loc, vec![]));
-        let module_region = ctx.create_region(RegionData::new(loc, [module_block]));
+        let module_block = ctx.create_block(loc, vec![]);
+        let module_region = ctx.create_region(loc, [module_block]);
         let module_op = OperationDataBuilder::new(loc, "core.module")
             .attr("sym_name", Attribute::String(ctx.intern_str("test")))
             .region(module_region)
@@ -450,18 +449,18 @@ mod tests {
 
         // Lambda body: ^bb0(%x: i32): func.return %x
         let x_attrs = make_bind_name_attrs(&mut ctx, "x");
-        let lambda_entry = ctx.create_block(BlockData::new(
+        let lambda_entry = ctx.create_block(
             loc,
             vec![BlockArgData {
                 ty: i32_ty,
                 attrs: x_attrs,
             }],
-        ));
+        );
         let x_val = ctx.block_arg(lambda_entry, 0);
         let ret_op = func::Return::operands([x_val]).build(&mut ctx, loc);
         ctx.push_op(lambda_entry, ret_op.op_ref());
 
-        let lambda_body_region = ctx.create_region(RegionData::new(loc, [lambda_entry]));
+        let lambda_body_region = ctx.create_region(loc, [lambda_entry]);
 
         // closure type: closure.closure<func.func_sig<i32, i32>>, whose input
         // carries a parameter attribute.
@@ -487,10 +486,10 @@ mod tests {
             .build(&mut ctx, loc);
 
         // Wrap in a func.func
-        let outer_entry = ctx.create_block(BlockData::new(loc, vec![]));
+        let outer_entry = ctx.create_block(loc, vec![]);
         ctx.push_op(outer_entry, lambda_op.op_ref());
 
-        let outer_body = ctx.create_region(RegionData::new(loc, [outer_entry]));
+        let outer_body = ctx.create_region(loc, [outer_entry]);
         let outer_func_ty =
             func::func_sig(&mut ctx, std::iter::empty::<TypeRef>(), [anyref_ty]).as_type_ref();
         let outer_func = func::Func::operands()
@@ -550,16 +549,16 @@ mod tests {
             // Without a convention nothing places the environment, and a
             // nullary `Cps` callable has no slot 1 for it.
             let evidence_attrs = make_bind_name_attrs(&mut ctx, "evidence");
-            let outer_entry = ctx.create_block(BlockData::new(
+            let outer_entry = ctx.create_block(
                 loc,
                 vec![BlockArgData {
                     ty: evidence_ty,
                     attrs: evidence_attrs,
                 }],
-            ));
+            );
             let outer_evidence = ctx.block_arg(outer_entry, 0);
 
-            let lambda_entry = ctx.create_block(BlockData::new(loc, vec![]));
+            let lambda_entry = ctx.create_block(loc, vec![]);
             let cast = core::UnrealizedConversionCast::operands(outer_evidence)
                 .results(anyref_ty)
                 .build(&mut ctx, loc);
@@ -567,7 +566,7 @@ mod tests {
             let cast_result = cast.result(&ctx);
             let ret = func::Return::operands([cast_result]).build(&mut ctx, loc);
             ctx.push_op(lambda_entry, ret.op_ref());
-            let lambda_body = ctx.create_region(RegionData::new(loc, [lambda_entry]));
+            let lambda_body = ctx.create_region(loc, [lambda_entry]);
 
             let lambda_func_ty =
                 func::func_sig(&mut ctx, std::iter::empty::<TypeRef>(), [anyref_ty]);
@@ -583,7 +582,7 @@ mod tests {
                 .build(&mut ctx, loc);
             ctx.push_op(outer_entry, lambda.op_ref());
 
-            let outer_body = ctx.create_region(RegionData::new(loc, [outer_entry]));
+            let outer_body = ctx.create_region(loc, [outer_entry]);
             let outer_ty = func::func_sig(&mut ctx, [evidence_ty], [anyref_ty]).as_type_ref();
             let outer = func::Func::operands()
                 .sym_name("test_fn")
@@ -616,24 +615,24 @@ mod tests {
 
         // Outer function entry block with one param %a
         let a_attrs = make_bind_name_attrs(&mut ctx, "a");
-        let outer_entry = ctx.create_block(BlockData::new(
+        let outer_entry = ctx.create_block(
             loc,
             vec![BlockArgData {
                 ty: i32_ty,
                 attrs: a_attrs,
             }],
-        ));
+        );
         let a_val = ctx.block_arg(outer_entry, 0);
 
         // Lambda body: ^bb0(%x: i32): %r = arith.add %a, %x; func.return %r
         let x_attrs = make_bind_name_attrs(&mut ctx, "x");
-        let lambda_entry = ctx.create_block(BlockData::new(
+        let lambda_entry = ctx.create_block(
             loc,
             vec![BlockArgData {
                 ty: i32_ty,
                 attrs: x_attrs,
             }],
-        ));
+        );
         let x_val = ctx.block_arg(lambda_entry, 0);
 
         let add_op = arith::Addi::operands(a_val, x_val).build(&mut ctx, loc);
@@ -643,7 +642,7 @@ mod tests {
         let ret_op = func::Return::operands([add_result]).build(&mut ctx, loc);
         ctx.push_op(lambda_entry, ret_op.op_ref());
 
-        let lambda_body_region = ctx.create_region(RegionData::new(loc, [lambda_entry]));
+        let lambda_body_region = ctx.create_region(loc, [lambda_entry]);
 
         let func_ty = func::func_sig(&mut ctx, [i32_ty], [i32_ty]).as_type_ref();
         let closure_ty = tribute_ir::calling_convention::physical_closure_type(&mut ctx, func_ty);
@@ -657,7 +656,7 @@ mod tests {
             .build(&mut ctx, loc);
         ctx.push_op(outer_entry, lambda_op.op_ref());
 
-        let outer_body = ctx.create_region(RegionData::new(loc, [outer_entry]));
+        let outer_body = ctx.create_region(loc, [outer_entry]);
         let outer_func_ty = func::func_sig(&mut ctx, [i32_ty], [anyref_ty]).as_type_ref();
         let outer_func = func::Func::operands()
             .sym_name("test_fn")

@@ -22,7 +22,7 @@ fn location(ctx: &mut IrContext) -> Location {
 }
 
 fn fresh_region(ctx: &mut IrContext, loc: Location) -> RegionRef {
-    ctx.create_region(RegionData::new(loc, []))
+    ctx.create_region(loc, [])
 }
 
 fn create_op(
@@ -392,9 +392,7 @@ impl StateMachineTest for SuccessorTest {
     fn init_test(_: &SuccessorModel) -> SuccessorSut {
         let mut ctx = IrContext::new();
         let loc = location(&mut ctx);
-        let blocks = (0..BLOCKS)
-            .map(|_| ctx.create_block(BlockData::new(loc, vec![])))
-            .collect();
+        let blocks = (0..BLOCKS).map(|_| ctx.create_block(loc, vec![])).collect();
         SuccessorSut {
             ctx,
             loc,
@@ -816,7 +814,7 @@ impl ReferenceStateMachine for UseMachine {
 
 /// A detached block with `args` arguments of type `ty`.
 fn new_block(ctx: &mut IrContext, loc: Location, ty: TypeRef, args: usize) -> BlockRef {
-    ctx.create_block(BlockData::new(
+    ctx.create_block(
         loc,
         (0..args)
             .map(|_| BlockArgData {
@@ -824,7 +822,7 @@ fn new_block(ctx: &mut IrContext, loc: Location, ty: TypeRef, args: usize) -> Bl
                 attrs: AttributeMap::new(),
             })
             .collect(),
-    ))
+    )
 }
 
 /// The context, and the references the model's ids stand for.
@@ -886,7 +884,7 @@ impl StateMachineTest for UseTest {
         let loc = location(&mut ctx);
         let ty = TypeDataBuilder::new("core.i32").intern(&mut ctx);
         let module_block = new_block(&mut ctx, loc, ty, 2);
-        let module_region = ctx.create_region(RegionData::new(loc, [module_block]));
+        let module_region = ctx.create_region(loc, [module_block]);
         let module_op = crate::dialect::core::Module::operands()
             .sym_name("test")
             .regions(module_region)
@@ -922,7 +920,7 @@ impl StateMachineTest for UseTest {
                     .results((0..results).map(|_| ty));
                 if container {
                     let body = sut.new_block(1);
-                    let region = sut.ctx.create_region(RegionData::new(sut.loc, [body]));
+                    let region = sut.ctx.create_region(sut.loc, [body]);
                     builder = builder.region(region);
                 }
                 let data = builder.build(&mut sut.ctx);

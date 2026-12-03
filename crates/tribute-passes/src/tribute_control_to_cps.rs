@@ -19,7 +19,7 @@ use tribute_ir::dialect::tribute_control::DynResumptionRegions;
 use tribute_ir::dialect::{ability, adt, closure, effect, tribute_control, tribute_cps};
 use trunk_ir::OpList;
 use trunk_ir::analysis::AnalysisCache;
-use trunk_ir::context::{BlockData, IrContext, RegionData};
+use trunk_ir::context::IrContext;
 use trunk_ir::dialect::{core, func, scf};
 use trunk_ir::op_interface::DynRegionBranch;
 use trunk_ir::ops::{DialectOp, DialectType};
@@ -575,7 +575,7 @@ pub fn tribute_control_to_cps(
     let source_aliases = ctx.type_aliases().to_vec();
     let mut converted_aliases = Vec::with_capacity(source_aliases.len());
     let mut converted_module_attrs = Vec::new();
-    let new_block = ctx.create_block(BlockData::new(ctx.block(source_blocks[0]).location, vec![]));
+    let new_block = ctx.create_block(ctx.block(source_blocks[0]).location, vec![]);
     let layout_roots: Vec<_> = trunk_ir::walk::reachable_types(ctx, module.op())
         .into_iter()
         .chain(source_aliases.iter().map(|&(_, ty)| ty))
@@ -631,10 +631,7 @@ pub fn tribute_control_to_cps(
                 .map(|(name, value)| (name, converter.convert_attribute(&value))),
         );
     }
-    let new_region = ctx.create_region(RegionData::new(
-        ctx.region(source_region).location,
-        [new_block],
-    ));
+    let new_region = ctx.create_region(ctx.region(source_region).location, [new_block]);
     let temp_module = core::Module::operands()
         .sym_name("__tribute_control_to_cps_candidate")
         .regions(new_region)

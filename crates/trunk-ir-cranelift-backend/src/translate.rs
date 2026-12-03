@@ -545,7 +545,7 @@ mod tests {
         );
         let op = module.ops(&ctx)[0];
         let location = ctx.op(op).location;
-        let extra = ctx.create_region(trunk_ir::RegionData::new(location, []));
+        let extra = ctx.create_region(location, []);
         ctx.push_op_region(op, extra);
         let error = emit_module_to_native(&ctx, module).expect_err("multiple bodies");
         assert!(

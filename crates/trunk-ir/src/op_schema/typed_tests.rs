@@ -9,7 +9,7 @@ use crate::dialect::core::{I32, IntegerLike, Ptr};
 use crate::dialect::func;
 use crate::ops::DialectOp;
 use crate::type_constraint::{ProjectionKind, TypeConstraint};
-use crate::{BlockArgData, BlockData, Location, RegionData, TypeDataBuilder, TypeRef, ValueRef};
+use crate::{BlockArgData, Location, TypeDataBuilder, TypeRef, ValueRef};
 
 mod test_typed {
     use super::*;
@@ -158,7 +158,7 @@ fn location(ctx: &mut IrContext) -> Location {
 }
 
 fn block_args(ctx: &mut IrContext, loc: Location, tys: &[TypeRef]) -> Vec<ValueRef> {
-    let block = ctx.create_block(BlockData::new(
+    let block = ctx.create_block(
         loc,
         tys.iter()
             .map(|&ty| BlockArgData {
@@ -166,12 +166,12 @@ fn block_args(ctx: &mut IrContext, loc: Location, tys: &[TypeRef]) -> Vec<ValueR
                 attrs: Default::default(),
             })
             .collect(),
-    ));
+    );
     ctx.block_args(block).to_vec()
 }
 
 fn empty_region(ctx: &mut IrContext, loc: Location) -> crate::RegionRef {
-    ctx.create_region(RegionData::new(loc, []))
+    ctx.create_region(loc, [])
 }
 
 #[test]
@@ -399,7 +399,7 @@ fn fluent_builders_group_inputs_by_kind() {
         .build(&mut ctx, loc);
     assert_eq!(no_cases.cases(&ctx).count(), 0);
 
-    let dest = ctx.create_block(BlockData::new(loc, Vec::new()));
+    let dest = ctx.create_block(loc, Vec::new());
     let jump = test_typed::Jump::operands([a])
         .successors(dest)
         .build(&mut ctx, loc);

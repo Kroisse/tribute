@@ -444,7 +444,7 @@ pub fn native_backend_ready_target() -> ConversionTarget {
 mod tests {
     use super::*;
     use trunk_ir::OperationDataBuilder;
-    use trunk_ir::context::{BlockData, IrContext, RegionData};
+    use trunk_ir::context::IrContext;
     use trunk_ir::location::Span;
     use trunk_ir::parser::parse_test_module;
 
@@ -461,9 +461,9 @@ mod tests {
         let op_data = OperationDataBuilder::new(loc, name).build(ctx);
         let op = ctx.create_op(op_data);
 
-        let block = ctx.create_block(BlockData::new(loc, vec![]));
+        let block = ctx.create_block(loc, vec![]);
         ctx.push_op(block, op);
-        let region = ctx.create_region(RegionData::new(loc, [block]));
+        let region = ctx.create_region(loc, [block]);
         let module_data = OperationDataBuilder::new(loc, "core.module")
             .attr("sym_name", Attribute::String(ctx.intern_str("test")))
             .region(region)

@@ -1,7 +1,7 @@
 //! Lower target-independent I/O operations to the native runtime ABI.
 
 use tribute_ir::dialect::adt;
-use trunk_ir::context::{BlockData, IrContext, RegionData};
+use trunk_ir::context::IrContext;
 use trunk_ir::dialect::{arith, core, func, mem, scf};
 use trunk_ir::ops::{DialectOp, VariadicResults};
 use trunk_ir::refs::{OpRef, RegionRef, TypeRef, ValueRef};
@@ -316,12 +316,12 @@ fn op_region(ctx: &mut IrContext, loc: Location, op: OpRef, result: ValueRef) ->
 
 fn ops_region(ctx: &mut IrContext, loc: Location, ops: &[OpRef], result: ValueRef) -> RegionRef {
     let yield_op = scf::Yield::operands([result]).build(ctx, loc);
-    let block = ctx.create_block(BlockData::new(loc, vec![]));
+    let block = ctx.create_block(loc, vec![]);
     for &op in ops {
         ctx.push_op(block, op);
     }
     ctx.push_op(block, yield_op.op_ref());
-    ctx.create_region(RegionData::new(loc, [block]))
+    ctx.create_region(loc, [block])
 }
 
 /// Lowers target-independent I/O operations to the native runtime ABI.

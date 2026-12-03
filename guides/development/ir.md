@@ -947,10 +947,11 @@ new query in this form; the context's `op_*`,
 `block_*`, and `value_*` accessors predate it.
 
 The parent link fields (`parent_block`, `parent_region`, `parent_op`) are
-private to trunk-ir; the context sets them as an entity is attached. Build
-a detached block or region with `BlockData::new(location, args)` or
-`RegionData::new(location, blocks)`; `create_region` links the blocks it is
-given. Attach an operation to a block with `push_op`, `insert_op_before`,
+private to trunk-ir; the context sets them as an entity is attached. The
+context builds a detached block or region from its parts:
+`ctx.create_block(location, args)` and
+`ctx.create_region(location, blocks)`, which links the blocks it is given.
+Attach an operation to a block with `push_op`, `insert_op_before`,
 or `set_block_ops`, a block to a region with `push_block`,
 `insert_block_before`, or `insert_block_after`, and a region to an
 operation with `push_op_region`, as MLIR's `Block::push_back` and

@@ -20,7 +20,7 @@ mod tests {
     use crate::ops::{DialectOp, DialectType, VariadicResults};
     use crate::refs::PathRef;
     use crate::types::Location;
-    use crate::{Attribute, BlockData, IrContext, RegionData, TypeDataBuilder, ValueDef};
+    use crate::{Attribute, IrContext, TypeDataBuilder, ValueDef};
 
     fn dummy_location() -> Location {
         Location::new(PathRef::from_u32(0), Span::default())
@@ -143,8 +143,8 @@ mod tests {
         let func_ty = make_func_type(&mut ctx);
 
         // Create a region for the function body
-        let block = ctx.create_block(BlockData::new(loc, vec![]));
-        let region = ctx.create_region(RegionData::new(loc, [block]));
+        let block = ctx.create_block(loc, vec![]);
+        let region = ctx.create_region(loc, [block]);
 
         // Constructor order: ctx, location, attrs (sym_name, r#type), regions (body)
         let f = super::func::Func::operands()
@@ -177,11 +177,11 @@ mod tests {
         let cond = cond_op.result(&ctx);
 
         // Create then and else regions
-        let then_block = ctx.create_block(BlockData::new(loc, vec![]));
-        let then_region = ctx.create_region(RegionData::new(loc, [then_block]));
+        let then_block = ctx.create_block(loc, vec![]);
+        let then_region = ctx.create_region(loc, [then_block]);
 
-        let else_block = ctx.create_block(BlockData::new(loc, vec![]));
-        let else_region = ctx.create_region(RegionData::new(loc, [else_block]));
+        let else_block = ctx.create_block(loc, vec![]);
+        let else_region = ctx.create_region(loc, [else_block]);
 
         let if_op = super::scf::If::operands(cond)
             .results([i32_ty])
@@ -212,8 +212,8 @@ mod tests {
         let cond = cond_op.result(&ctx);
 
         // Create successor blocks
-        let then_dest = ctx.create_block(BlockData::new(loc, vec![]));
-        let else_dest = ctx.create_block(BlockData::new(loc, vec![]));
+        let then_dest = ctx.create_block(loc, vec![]);
+        let else_dest = ctx.create_block(loc, vec![]);
 
         let brif = super::clif::Brif::operands(cond)
             .successors(then_dest, else_dest)

@@ -45,7 +45,7 @@ pub fn classify_callable_body(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{BlockData, Location, OperationDataBuilder, RegionData, Span};
+    use crate::{Location, OperationDataBuilder, Span};
 
     #[test]
     fn classifies_topology_without_dialect_signature_or_binding() {
@@ -59,23 +59,23 @@ mod tests {
             Ok(CallableBody::Declaration)
         );
 
-        let region = ctx.create_region(RegionData::new(loc, []));
+        let region = ctx.create_region(loc, []);
         ctx.push_op_region(op, region);
         assert_eq!(
             classify_callable_body(&ctx, op),
             Err(CallableBodyError::MissingEntryBlock)
         );
 
-        let entry = ctx.create_block(BlockData::new(loc, vec![]));
+        let entry = ctx.create_block(loc, vec![]);
         ctx.push_block(region, entry);
         let definition = CallableBody::Definition { region, entry };
         assert_eq!(classify_callable_body(&ctx, op), Ok(definition));
 
-        let next = ctx.create_block(BlockData::new(loc, vec![]));
+        let next = ctx.create_block(loc, vec![]);
         ctx.push_block(region, next);
         assert_eq!(classify_callable_body(&ctx, op), Ok(definition));
 
-        let extra = ctx.create_region(RegionData::new(loc, []));
+        let extra = ctx.create_region(loc, []);
         ctx.push_op_region(op, extra);
         assert_eq!(
             classify_callable_body(&ctx, op),

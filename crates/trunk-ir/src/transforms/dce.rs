@@ -223,11 +223,11 @@ mod tests {
 
     /// Build a minimal module wrapping the given function ops.
     fn build_module(ctx: &mut IrContext, loc: Location, func_ops: Vec<OpRef>) -> Module {
-        let block = ctx.create_block(BlockData::new(loc, vec![]));
+        let block = ctx.create_block(loc, vec![]);
         for op in func_ops {
             ctx.push_op(block, op);
         }
-        let region = ctx.create_region(RegionData::new(loc, [block]));
+        let region = ctx.create_region(loc, [block]);
         let module_data = OperationDataBuilder::new(loc, "core.module")
             .attr("sym_name", Attribute::String(ctx.intern_str("test")))
             .region(region)
@@ -245,9 +245,9 @@ mod tests {
     ) -> OpRef {
         let fn_ty = fn_type(ctx);
         let sym_name = ctx.intern_str(name);
-        let entry = ctx.create_block(BlockData::new(loc, vec![]));
+        let entry = ctx.create_block(loc, vec![]);
         build_body(ctx, loc, entry);
-        let body_region = ctx.create_region(RegionData::new(loc, [entry]));
+        let body_region = ctx.create_region(loc, [entry]);
         func::Func::operands()
             .sym_name(sym_name)
             .r#type(fn_ty)
@@ -512,12 +512,12 @@ mod tests {
                 .value(Attribute::Int(99))
                 .results(i32_ty)
                 .build(ctx, loc);
-            let inner_block = ctx.create_block(BlockData::new(loc, vec![]));
+            let inner_block = ctx.create_block(loc, vec![]);
             ctx.push_op(inner_block, inner_dead.op_ref());
             let inner_ret = func::Return::operands(std::iter::empty()).build(ctx, loc);
             ctx.push_op(inner_block, inner_ret.op_ref());
 
-            let inner_region = ctx.create_region(RegionData::new(loc, [inner_block]));
+            let inner_region = ctx.create_region(loc, [inner_block]);
 
             // Outer op that owns the inner region (use func.func as container)
             let nil_ty = crate::dialect::core::Nil::params()
@@ -580,12 +580,12 @@ mod tests {
                 .value(Attribute::Int(99))
                 .results(i32_ty)
                 .build(ctx, loc);
-            let inner_block = ctx.create_block(BlockData::new(loc, vec![]));
+            let inner_block = ctx.create_block(loc, vec![]);
             ctx.push_op(inner_block, inner_dead.op_ref());
             let inner_ret = func::Return::operands(std::iter::empty()).build(ctx, loc);
             ctx.push_op(inner_block, inner_ret.op_ref());
 
-            let inner_region = ctx.create_region(RegionData::new(loc, [inner_block]));
+            let inner_region = ctx.create_region(loc, [inner_block]);
 
             let nil_ty = crate::dialect::core::Nil::params()
                 .intern(ctx)

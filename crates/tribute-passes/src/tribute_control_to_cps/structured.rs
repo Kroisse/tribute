@@ -133,7 +133,7 @@ impl Converter<'_> {
             conversion?;
             blocks.push(block);
         }
-        Ok(self.ctx.create_region(RegionData::new(location, blocks)))
+        Ok(self.ctx.create_region(location, blocks))
     }
 
     pub(super) fn clone_plain_region(
@@ -172,7 +172,7 @@ impl Converter<'_> {
             }
             blocks.push(block);
         }
-        Ok(self.ctx.create_region(RegionData::new(location, blocks)))
+        Ok(self.ctx.create_region(location, blocks))
     }
 
     pub(super) fn contains_tribute_control(&self, op: OpRef) -> bool {

@@ -4,7 +4,7 @@
 use tribute_ir::dialect::tribute_control;
 use tribute_ir::dialect::tribute_control::{OperationDeclaration, Row, RowBinder};
 use trunk_ir::SymbolPath;
-use trunk_ir::context::{BlockArgData, BlockData, IrContext, OperationDataBuilder, RegionData};
+use trunk_ir::context::{BlockArgData, IrContext, OperationDataBuilder};
 use trunk_ir::op_interface::DynCallableExit;
 use trunk_ir::ops::{DialectOp, DialectType};
 use trunk_ir::refs::{BlockRef, OpRef, TypeRef, ValueRef};
@@ -174,7 +174,7 @@ pub(in crate::ast_to_ir::lower) fn function_entry(
     let output = callable.result(builder.ir);
     let signature = FuncSignature::lookup_logical(builder.ctx, builder.ir, &entry.name)
         .unwrap_or_else(|| panic!("missing logical signature for function {}", entry.name));
-    let block = builder.ir.create_block(BlockData::new(
+    let block = builder.ir.create_block(
         location,
         inputs
             .iter()
@@ -183,7 +183,7 @@ pub(in crate::ast_to_ir::lower) fn function_entry(
                 attrs: Default::default(),
             })
             .collect(),
-    ));
+    );
     let params = builder.ir.block_args(block).to_vec();
     let mut body = IrBuilder::new(builder.ctx, builder.ir, block);
     let call = named_call(
@@ -209,7 +209,7 @@ pub(in crate::ast_to_ir::lower) fn function_entry(
         tribute_control::Return::DEF,
         |builder| builder.operand(value),
     );
-    let region = builder.ir.create_region(RegionData::new(location, [block]));
+    let region = builder.ir.create_region(location, [block]);
     let lambda = op(
         builder.ir,
         builder.block,
@@ -477,7 +477,7 @@ pub(super) fn lower_function<'db>(
             BlockArgData { ty: *ty, attrs }
         })
         .collect();
-    let entry = ir.create_block(BlockData::new(location, args));
+    let entry = ir.create_block(location, args);
     {
         let mut scope = ctx.scope();
         for (index, parameter) in function.params.iter().enumerate() {
@@ -512,7 +512,7 @@ pub(super) fn lower_function<'db>(
             );
         }
     }
-    let body = ir.create_region(RegionData::new(location, [entry]));
+    let body = ir.create_region(location, [entry]);
     let name = ctx.qualify_name(&function.name).to_symbol();
     if root_entry {
         declarations.root_entry = Some(name.clone());
@@ -1041,7 +1041,7 @@ pub(super) fn lower_lambda<'db>(
                 .then_some(row)
         })
         .unwrap_or(own_row);
-    let entry = builder.ir.create_block(BlockData::new(
+    let entry = builder.ir.create_block(
         location,
         param_types
             .iter()
@@ -1050,7 +1050,7 @@ pub(super) fn lower_lambda<'db>(
                 attrs: Default::default(),
             })
             .collect(),
-    ));
+    );
     {
         let mut scope = builder.ctx.scope();
         for (index, parameter) in params.iter().enumerate() {
@@ -1082,7 +1082,7 @@ pub(super) fn lower_lambda<'db>(
             );
         }
     }
-    let region = builder.ir.create_region(RegionData::new(location, [entry]));
+    let region = builder.ir.create_region(location, [entry]);
     let callable = tribute_control::FuncSig::params(param_types, result_type)
         .row(row)
         .intern(builder.ir)
@@ -1107,7 +1107,7 @@ pub(super) fn lower_handle<'db>(
     declarations: &mut Declarations<'db>,
 ) -> Option<ValueRef> {
     let body_ty = expr_type(builder, &body);
-    let body_block = builder.ir.create_block(BlockData::new(location, vec![]));
+    let body_block = builder.ir.create_block(location, vec![]);
     let body_value = lower_expr(
         &mut IrBuilder::new(builder.ctx, builder.ir, body_block),
         body,
@@ -1123,16 +1123,14 @@ pub(super) fn lower_handle<'db>(
         |builder| builder.operand(body_value),
     );
     let _ = body_yield;
-    let body_region = builder
-        .ir
-        .create_region(RegionData::new(location, [body_block]));
-    let completion_block = builder.ir.create_block(BlockData::new(
+    let body_region = builder.ir.create_region(location, [body_block]);
+    let completion_block = builder.ir.create_block(
         location,
         vec![BlockArgData {
             ty: body_ty,
             attrs: Default::default(),
         }],
-    ));
+    );
     let complete = builder.ir.block_arg(completion_block, 0);
     let do_arm = handlers
         .iter()
@@ -1171,9 +1169,7 @@ pub(super) fn lower_handle<'db>(
             |builder| builder.operand(completion_value),
         );
     }
-    let completion_region = builder
-        .ir
-        .create_region(RegionData::new(location, [completion_block]));
+    let completion_region = builder.ir.create_region(location, [completion_block]);
     let mut bindings = Vec::new();
     let mut arms = Vec::new();
     for arm in handlers
@@ -1339,7 +1335,7 @@ pub(super) fn lower_handler<'db>(
             attrs: Default::default(),
         })
         .collect();
-    let block = ir.create_block(BlockData::new(location, block_args));
+    let block = ir.create_block(location, block_args);
     {
         let mut scope = ctx.scope();
         for (index, pattern) in params.iter().enumerate() {
@@ -1371,6 +1367,6 @@ pub(super) fn lower_handler<'db>(
             );
         }
     }
-    let region = ir.create_region(RegionData::new(location, [block]));
+    let region = ir.create_region(location, [block]);
     Some((binding, region))
 }

@@ -30,7 +30,7 @@ use rustc_hash::FxHashMap as HashMap;
 use tribute_ir::dialect::adt;
 use tribute_ir::dialect::tribute_rt;
 use trunk_ir::SymbolPath;
-use trunk_ir::context::{BlockData, IrContext, RegionData};
+use trunk_ir::context::IrContext;
 use trunk_ir::dialect::wasm as wasm_dialect;
 use trunk_ir::ops::DialectOp;
 use trunk_ir::refs::{BlockRef, OpRef, TypeRef, ValueRef};
@@ -179,8 +179,8 @@ fn function_table(ctx: &mut IrContext, module: Module) -> Option<(wasm_dialect::
         .min(0)
         .max(Some(0))
         .build(ctx, location);
-    let funcs = ctx.create_block(BlockData::new(location, vec![]));
-    let region = ctx.create_region(RegionData::new(location, [funcs]));
+    let funcs = ctx.create_block(location, vec![]);
+    let region = ctx.create_region(location, [funcs]);
     let elem = wasm_dialect::Elem::operands()
         .regions(region)
         .build(ctx, location);

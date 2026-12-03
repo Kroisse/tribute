@@ -43,7 +43,7 @@ use tribute_ir::dialect::adt::layout::{
 use tribute_ir::dialect::heap;
 use tribute_ir::dialect::tribute_rtti::FieldKind;
 use trunk_ir::SymbolPath;
-use trunk_ir::context::{BlockArgData, BlockData, IrContext, RegionData};
+use trunk_ir::context::{BlockArgData, IrContext};
 use trunk_ir::dialect::clif;
 use trunk_ir::location::Span;
 use trunk_ir::ops::{DialectOp, DialectType};
@@ -366,7 +366,7 @@ fn release_fn_symbol(rtti_idx: u32) -> SymbolPath {
 fn generate_deep_release_function(ctx: &mut IrContext, loc: Location) -> OpRef {
     let tys = ClifTypes::intern(ctx);
     let new_block = |ctx: &mut IrContext, args: Vec<TypeRef>| {
-        ctx.create_block(BlockData::new(
+        ctx.create_block(
             loc,
             args.into_iter()
                 .map(|ty| BlockArgData {
@@ -374,7 +374,7 @@ fn generate_deep_release_function(ctx: &mut IrContext, loc: Location) -> OpRef {
                     attrs: Default::default(),
                 })
                 .collect(),
-        ))
+        )
     };
     let entry = new_block(ctx, vec![tys.ptr, tys.i64]);
     let shallow = new_block(ctx, vec![]);
@@ -481,7 +481,7 @@ fn generate_deep_release_function(ctx: &mut IrContext, loc: Location) -> OpRef {
     blocks.push(dealloc);
     blocks.push(unresolved);
 
-    let body = ctx.create_region(RegionData::new(loc, blocks));
+    let body = ctx.create_region(loc, blocks);
     let func_ty = clif::func_sig(ctx, [tys.ptr, tys.i64], [tys.nil]).as_type_ref();
     clif::Func::operands()
         .sym_name(DEEP_RELEASE_FN)
@@ -542,13 +542,13 @@ fn generate_fixed_release_function(
 ) -> OpRef {
     let tys = ClifTypes::intern(ctx);
     let func_ty = clif::func_sig(ctx, [tys.ptr], [tys.nil]).as_type_ref();
-    let entry_block = ctx.create_block(BlockData::new(
+    let entry_block = ctx.create_block(
         loc,
         vec![BlockArgData {
             ty: tys.ptr,
             attrs: Default::default(),
         }],
-    ));
+    );
     let payload_ptr = ctx.block_arg(entry_block, 0);
     gen_dealloc_and_return_with_size(
         ctx,
@@ -560,7 +560,7 @@ fn generate_fixed_release_function(
         tys.nil,
         tys.i64,
     );
-    let body = ctx.create_region(RegionData::new(loc, [entry_block]));
+    let body = ctx.create_region(loc, [entry_block]);
     clif::Func::operands()
         .sym_name(format!("{RELEASE_FN_PREFIX}{rtti_idx}"))
         .r#type(func_ty)
@@ -673,17 +673,17 @@ fn generate_release_function(
     let func_ty = clif::func_sig(ctx, [ptr_ty], [nil_ty]).as_type_ref();
 
     // Build entry block with payload_ptr argument
-    let entry_block = ctx.create_block(BlockData::new(
+    let entry_block = ctx.create_block(
         loc,
         vec![BlockArgData {
             ty: ptr_ty,
             attrs: Default::default(),
         }],
-    ));
+    );
     let payload_ptr = ctx.block_arg(entry_block, 0);
 
     // Build dealloc block
-    let dealloc_block = ctx.create_block(BlockData::new(loc, vec![]));
+    let dealloc_block = ctx.create_block(loc, vec![]);
     gen_dealloc_and_return_with_size(
         ctx,
         loc,
@@ -704,7 +704,7 @@ fn generate_release_function(
             ctx.push_op(entry_block, op);
         }
 
-        let body = ctx.create_region(RegionData::new(loc, [entry_block]));
+        let body = ctx.create_region(loc, [entry_block]);
 
         let func_op = clif::Func::operands()
             .sym_name(func_name)
@@ -720,7 +720,7 @@ fn generate_release_function(
 
     for &offset in managed_field_offsets.iter().rev() {
         // Release block: load field, release, jump to next
-        let release_block = ctx.create_block(BlockData::new(loc, vec![]));
+        let release_block = ctx.create_block(loc, vec![]);
         let reload = clif::Load::operands(payload_ptr)
             .offset(offset)
             .results(ptr_ty)
@@ -736,7 +736,7 @@ fn generate_release_function(
         ctx.push_op(release_block, jump.op_ref());
 
         // Check block: load field, null check, branch
-        let check_block = ctx.create_block(BlockData::new(loc, vec![]));
+        let check_block = ctx.create_block(loc, vec![]);
         let load = clif::Load::operands(payload_ptr)
             .offset(offset)
             .results(ptr_ty)
@@ -773,7 +773,7 @@ fn generate_release_function(
     let mut all_blocks: Vec<BlockRef> = vec![entry_block];
     all_blocks.extend(blocks_after_entry);
 
-    let body = ctx.create_region(RegionData::new(loc, all_blocks));
+    let body = ctx.create_region(loc, all_blocks);
 
     let func_op = clif::Func::operands()
         .sym_name(func_name)
@@ -808,7 +808,7 @@ fn generate_reference_array_release_function(
     let tys = ClifTypes::intern(ctx);
     let func_ty = clif::func_sig(ctx, [tys.ptr], [tys.nil]).as_type_ref();
     let new_block = |ctx: &mut IrContext, args: Vec<TypeRef>| {
-        ctx.create_block(BlockData::new(
+        ctx.create_block(
             loc,
             args.into_iter()
                 .map(|ty| BlockArgData {
@@ -816,7 +816,7 @@ fn generate_reference_array_release_function(
                     attrs: Default::default(),
                 })
                 .collect(),
-        ))
+        )
     };
     let iconst = |ctx: &mut IrContext, block: BlockRef, value: i64| {
         let op = clif::Iconst::operands()
@@ -903,7 +903,7 @@ fn generate_reference_array_release_function(
     let ret = clif::Return::operands([]).build(ctx, loc);
     ctx.push_op(done, ret.op_ref());
 
-    let region = ctx.create_region(RegionData::new(loc, [entry, head, body, done]));
+    let region = ctx.create_region(loc, [entry, head, body, done]);
     clif::Func::operands()
         .sym_name(format!("{RELEASE_FN_PREFIX}{rtti_idx}"))
         .r#type(func_ty)
@@ -1034,7 +1034,7 @@ mod tests {
     use trunk_ir::Span;
 
     use tribute_ir::dialect::tribute_rt;
-    use trunk_ir::context::{BlockArgData, BlockData, IrContext, OperationDataBuilder};
+    use trunk_ir::context::{BlockArgData, IrContext, OperationDataBuilder};
     use trunk_ir::dialect::core;
     use trunk_ir::dialect::func;
     use trunk_ir::rewrite::Module;
@@ -1077,7 +1077,7 @@ mod tests {
             })
             .collect();
 
-        let entry = ctx.create_block(BlockData::new(loc, args));
+        let entry = ctx.create_block(loc, args);
 
         // adt.struct_new with field args as operands
         let field_vals: Vec<_> = (0..field_types.len())
@@ -1094,7 +1094,7 @@ mod tests {
         let ret = func::Return::operands([struct_result]).build(ctx, loc);
         ctx.push_op(entry, ret.op_ref());
 
-        let body = ctx.create_region(RegionData::new(loc, [entry]));
+        let body = ctx.create_region(loc, [entry]);
         let func_op = func::Func::operands()
             .sym_name("create_struct")
             .r#type(func_ty)
@@ -1102,10 +1102,10 @@ mod tests {
             .build(ctx, loc);
 
         // Build module
-        let module_block = ctx.create_block(BlockData::new(loc, vec![]));
+        let module_block = ctx.create_block(loc, vec![]);
         ctx.push_op(module_block, func_op.op_ref());
 
-        let module_region = ctx.create_region(RegionData::new(loc, [module_block]));
+        let module_region = ctx.create_region(loc, [module_block]);
 
         let module_data = OperationDataBuilder::new(loc, "core.module")
             .attr("sym_name", Attribute::String(ctx.intern_str("test")))
@@ -1412,7 +1412,7 @@ mod tests {
         // Build module with two struct_new ops
         let func_ty = func::func_sig(&mut ctx, [i32_ty, i32_ty, ptr_ty], [node_ty]).as_type_ref();
 
-        let entry = ctx.create_block(BlockData::new(
+        let entry = ctx.create_block(
             loc,
             vec![
                 BlockArgData {
@@ -1428,7 +1428,7 @@ mod tests {
                     attrs: Default::default(),
                 },
             ],
-        ));
+        );
 
         let x = ctx.block_arg(entry, 0);
         let y = ctx.block_arg(entry, 1);
@@ -1452,17 +1452,17 @@ mod tests {
         let ret = func::Return::operands([sn2_result]).build(&mut ctx, loc);
         ctx.push_op(entry, ret.op_ref());
 
-        let body = ctx.create_region(RegionData::new(loc, [entry]));
+        let body = ctx.create_region(loc, [entry]);
         let func_op = func::Func::operands()
             .sym_name("create")
             .r#type(func_ty)
             .regions(body)
             .build(&mut ctx, loc);
 
-        let module_block = ctx.create_block(BlockData::new(loc, vec![]));
+        let module_block = ctx.create_block(loc, vec![]);
         ctx.push_op(module_block, func_op.op_ref());
 
-        let module_region = ctx.create_region(RegionData::new(loc, [module_block]));
+        let module_region = ctx.create_region(loc, [module_block]);
         let module_data = OperationDataBuilder::new(loc, "core.module")
             .attr("sym_name", Attribute::String(ctx.intern_str("test")))
             .region(module_region)

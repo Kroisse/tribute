@@ -618,7 +618,7 @@ mod tests {
 
     #[test]
     fn test_closure_lambda_round_trip() {
-        use trunk_ir::context::{BlockArgData, BlockData, RegionData};
+        use trunk_ir::context::BlockArgData;
         use trunk_ir::dialect::func;
 
         let mut ctx = IrContext::new();
@@ -634,18 +634,18 @@ mod tests {
         let cap_val = cap_op.result(&ctx);
 
         // Build body region: ^bb0(%x: i32): func.return %x
-        let entry = ctx.create_block(BlockData::new(
+        let entry = ctx.create_block(
             loc,
             vec![BlockArgData {
                 ty: i32_ty,
                 attrs: Default::default(),
             }],
-        ));
+        );
         let x_val = ctx.block_arg(entry, 0);
         let ret_op = func::Return::operands([x_val]).build(&mut ctx, loc);
         ctx.push_op(entry, ret_op.op_ref());
 
-        let body_region = ctx.create_region(RegionData::new(loc, [entry]));
+        let body_region = ctx.create_region(loc, [entry]);
 
         // Create closure.lambda [%cap] { body } -> closure_ty
         let signature = func::func_sig(&mut ctx, [i32_ty], [i32_ty]).as_type_ref();

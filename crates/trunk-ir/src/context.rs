@@ -154,19 +154,6 @@ pub struct BlockData {
     pub(crate) parent_region: Option<RegionRef>,
 }
 
-impl BlockData {
-    /// A detached block with `args` and no operations, for
-    /// [`IrContext::create_block`].
-    pub fn new(location: Location, args: Vec<BlockArgData>) -> Self {
-        BlockData {
-            location,
-            args,
-            ops: OpList::new(),
-            parent_region: None,
-        }
-    }
-}
-
 /// Data for a region (list of blocks).
 #[derive(Clone)]
 pub struct RegionData {
@@ -175,18 +162,6 @@ pub struct RegionData {
     /// Set when an operation takes the region; read through
     /// [`RegionRef::parent_op`].
     pub(crate) parent_op: Option<OpRef>,
-}
-
-impl RegionData {
-    /// A detached region holding `blocks`, for [`IrContext::create_region`],
-    /// which links each block to it.
-    pub fn new(location: Location, blocks: impl IntoIterator<Item = BlockRef>) -> Self {
-        RegionData {
-            location,
-            blocks: blocks.into_iter().collect(),
-            parent_op: None,
-        }
-    }
 }
 
 /// Why [`IrContext::bind_type_body`] refused a body.
@@ -1009,11 +984,17 @@ impl IrContext {
     // Block
     // ========================================================================
 
-    /// Create a new block and allocate argument values for it.
-    pub fn create_block(&mut self, data: BlockData) -> BlockRef {
-        let num_args = data.args.len();
+    /// Create a detached block with `args` and no operations, and allocate
+    /// its argument values.
+    pub fn create_block(&mut self, location: Location, args: Vec<BlockArgData>) -> BlockRef {
+        let num_args = args.len();
         self.bump_revision();
-        let block = self.blocks.push(data);
+        let block = self.blocks.push(BlockData {
+            location,
+            args,
+            ops: OpList::new(),
+            parent_region: None,
+        });
 
         // Allocate block argument values
         let mut arg_value_list = EntityList::new();
@@ -1199,14 +1180,22 @@ impl IrContext {
     // Region
     // ========================================================================
 
-    /// Create a new region.
+    /// Create a detached region holding `blocks`, and link each block to it.
     ///
     /// # Panics
     ///
-    /// Panics if any block in `data.blocks` already belongs to another region.
-    pub fn create_region(&mut self, data: RegionData) -> RegionRef {
+    /// Panics if any of `blocks` already belongs to another region.
+    pub fn create_region(
+        &mut self,
+        location: Location,
+        blocks: impl IntoIterator<Item = BlockRef>,
+    ) -> RegionRef {
         self.bump_revision();
-        let region = self.regions.push(data);
+        let region = self.regions.push(RegionData {
+            location,
+            blocks: blocks.into_iter().collect(),
+            parent_op: None,
+        });
 
         // Set parent_region on all blocks in this region
         let blocks: BlockList = self.regions[region].blocks.clone();
@@ -1415,7 +1404,7 @@ impl IrContext {
                 .collect();
             let block_loc = self.blocks[src_block].location;
 
-            let new_block = self.create_block(BlockData::new(block_loc, arg_data));
+            let new_block = self.create_block(block_loc, arg_data);
 
             mapping.map_block(src_block, new_block);
 
@@ -1438,7 +1427,7 @@ impl IrContext {
             }
         }
 
-        self.create_region(RegionData::new(loc, new_blocks))
+        self.create_region(loc, new_blocks)
     }
 
     /// Clone an operation and append it to a destination block.
@@ -1763,11 +1752,11 @@ mod tests {
     }
 
     fn empty_region(ctx: &mut IrContext, loc: Location) -> RegionRef {
-        ctx.create_region(RegionData::new(loc, []))
+        ctx.create_region(loc, [])
     }
 
     fn empty_block(ctx: &mut IrContext, loc: Location) -> BlockRef {
-        ctx.create_block(BlockData::new(loc, vec![]))
+        ctx.create_block(loc, vec![])
     }
 
     fn region_ids(ctx: &IrContext, op: OpRef) -> RegionList {
@@ -1960,7 +1949,7 @@ mod tests {
         let loc = test_location(&mut ctx);
         let i32_ty = i32_type(&mut ctx);
 
-        let block = ctx.create_block(BlockData::new(
+        let block = ctx.create_block(
             loc,
             vec![
                 BlockArgData {
@@ -1972,7 +1961,7 @@ mod tests {
                     attrs: AttributeMap::new(),
                 },
             ],
-        ));
+        );
 
         let args = ctx.block_args(block);
         assert_eq!(args.len(), 2);
@@ -1993,7 +1982,7 @@ mod tests {
         let i32_ty = i32_type(&mut ctx);
 
         // Create a block
-        let block = ctx.create_block(BlockData::new(loc, vec![]));
+        let block = ctx.create_block(loc, vec![]);
 
         // Create an op
         let data = OperationDataBuilder::new(loc, "arith.constant")
@@ -2010,7 +1999,7 @@ mod tests {
         assert_eq!(ctx.block(block).ops.as_slice(), &[op]);
 
         // Create a region containing the block
-        let region = ctx.create_region(RegionData::new(loc, [block]));
+        let region = ctx.create_region(loc, [block]);
         assert_eq!(block.parent_region(&ctx), Some(region));
     }
 
@@ -2020,7 +2009,7 @@ mod tests {
         let loc = test_location(&mut ctx);
         let i32_ty = i32_type(&mut ctx);
 
-        let block = ctx.create_block(BlockData::new(loc, vec![]));
+        let block = ctx.create_block(loc, vec![]);
 
         let mk_op = |ctx: &mut IrContext, name: &'static str| {
             let data = OperationDataBuilder::new(loc, name)
@@ -2048,7 +2037,7 @@ mod tests {
         let loc = test_location(&mut ctx);
         let i32_ty = i32_type(&mut ctx);
 
-        let block = ctx.create_block(BlockData::new(loc, vec![]));
+        let block = ctx.create_block(loc, vec![]);
 
         let data = OperationDataBuilder::new(loc, "test.x")
             .result(i32_ty)
@@ -2070,7 +2059,7 @@ mod tests {
         let f64_ty = TypeDataBuilder::new("core.f64").intern(&mut ctx);
 
         // Create a block with 2 args of type i32
-        let block = ctx.create_block(BlockData::new(
+        let block = ctx.create_block(
             loc,
             vec![
                 BlockArgData {
@@ -2082,7 +2071,7 @@ mod tests {
                     attrs: AttributeMap::new(),
                 },
             ],
-        ));
+        );
 
         let old_a0 = ctx.block_arg(block, 0);
         let old_a1 = ctx.block_arg(block, 1);
@@ -2124,7 +2113,7 @@ mod tests {
         let loc = test_location(&mut ctx);
         let i32_ty = i32_type(&mut ctx);
 
-        let block = ctx.create_block(BlockData::new(loc, vec![]));
+        let block = ctx.create_block(loc, vec![]);
 
         let new_arg = ctx.prepend_block_arg(
             block,
@@ -2173,7 +2162,7 @@ mod tests {
         let i32_ty = i32_type(&mut ctx);
         let f64_ty = TypeDataBuilder::new("core.f64").intern(&mut ctx);
 
-        let block = ctx.create_block(BlockData::new(
+        let block = ctx.create_block(
             loc,
             vec![
                 BlockArgData {
@@ -2185,7 +2174,7 @@ mod tests {
                     attrs: AttributeMap::new(),
                 },
             ],
-        ));
+        );
 
         let a0 = ctx.block_arg(block, 0);
         let a1 = ctx.block_arg(block, 1);
@@ -2257,8 +2246,8 @@ mod tests {
         let i32_ty = i32_type(&mut ctx);
 
         // Create a block and region first
-        let block = ctx.create_block(BlockData::new(loc, vec![]));
-        let region = ctx.create_region(RegionData::new(loc, [block]));
+        let block = ctx.create_block(loc, vec![]);
+        let region = ctx.create_region(loc, [block]);
 
         // Region has no parent yet
         assert_eq!(region.parent_op(&ctx), None);
@@ -2281,7 +2270,7 @@ mod tests {
         let loc = test_location(&mut ctx);
         let i32_ty = i32_type(&mut ctx);
 
-        let block = ctx.create_block(BlockData::new(loc, vec![]));
+        let block = ctx.create_block(loc, vec![]);
 
         // Manually construct OperationData with parent_block set
         let name = ctx.intern_op_name("test.x");
@@ -2300,8 +2289,8 @@ mod tests {
         let loc = test_location(&mut ctx);
         let i32_ty = i32_type(&mut ctx);
 
-        let block = ctx.create_block(BlockData::new(loc, vec![]));
-        let region = ctx.create_region(RegionData::new(loc, [block]));
+        let block = ctx.create_block(loc, vec![]);
+        let region = ctx.create_region(loc, [block]);
 
         // First op takes ownership of the region
         let data1 = OperationDataBuilder::new(loc, "func.func")
@@ -2324,13 +2313,13 @@ mod tests {
         let mut ctx = IrContext::new();
         let loc = test_location(&mut ctx);
 
-        let block = ctx.create_block(BlockData::new(loc, vec![]));
+        let block = ctx.create_block(loc, vec![]);
 
         // First region takes ownership of the block
-        let _r1 = ctx.create_region(RegionData::new(loc, [block]));
+        let _r1 = ctx.create_region(loc, [block]);
 
         // Second region tries to take the same block — should panic
-        ctx.create_region(RegionData::new(loc, [block]));
+        ctx.create_region(loc, [block]);
     }
 
     #[test]
@@ -2357,7 +2346,7 @@ mod tests {
         let mut ctx = IrContext::new();
         let loc = test_location(&mut ctx);
         let block = empty_block(&mut ctx, loc);
-        let _owner = ctx.create_region(RegionData::new(loc, [block]));
+        let _owner = ctx.create_region(loc, [block]);
         let other = empty_region(&mut ctx, loc);
 
         ctx.push_block(other, block);

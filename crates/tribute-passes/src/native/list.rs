@@ -4,7 +4,7 @@ use std::ops::ControlFlow;
 
 use tribute_ir::dialect::adt;
 use tribute_ir::dialect::list;
-use trunk_ir::context::{BlockArgData, BlockData, IrContext};
+use trunk_ir::context::{BlockArgData, IrContext};
 use trunk_ir::dialect::{cf, core, func};
 use trunk_ir::ops::DialectOp;
 use trunk_ir::refs::{OpRef, TypeRef, ValueRef};
@@ -79,8 +79,8 @@ fn lower_observation(
     ctx.detach_op(op);
     ctx.remove_op(op);
 
-    let trap_block = ctx.create_block(BlockData::new(location, vec![]));
-    let projection_block = ctx.create_block(BlockData::new(location, vec![]));
+    let trap_block = ctx.create_block(location, vec![]);
+    let projection_block = ctx.create_block(location, vec![]);
     ctx.insert_block_before(region, continuation, trap_block);
     ctx.insert_block_before(region, continuation, projection_block);
 

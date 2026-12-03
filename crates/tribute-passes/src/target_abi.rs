@@ -15,7 +15,7 @@ use tribute_ir::calling_convention::{
 use tribute_ir::dialect::adt;
 use tribute_ir::dialect::{ability, closure, effect, heap, tribute_rt};
 use trunk_ir::analysis::AnalysisCache;
-use trunk_ir::context::{BlockArgData, BlockData, IrContext, RegionData};
+use trunk_ir::context::{BlockArgData, IrContext};
 use trunk_ir::dialect::{arith, core, func, scf};
 use trunk_ir::op_interface::DynIndirectCallLike;
 use trunk_ir::ops::{DialectOp, DialectType, VariadicResults};
@@ -483,7 +483,7 @@ fn compose_root_entry_bridge(ctx: &mut IrContext, module: Module) -> Result<(), 
         rewrite_symbol_refs(ctx, op, &entry, &root_main);
     }
 
-    let entry = ctx.create_block(BlockData::new(location, vec![]));
+    let entry = ctx.create_block(location, vec![]);
     let returned = match cps_root {
         Some(contract) => build_cps_root_call(ctx, module_block, entry, contract, root_main)?,
         None => {
@@ -502,7 +502,7 @@ fn compose_root_entry_bridge(ctx: &mut IrContext, module: Module) -> Result<(), 
     };
     let ret = func::Return::operands([returned]).build(ctx, location);
     ctx.push_op(entry, ret.op_ref());
-    let body = ctx.create_region(RegionData::new(location, [entry]));
+    let body = ctx.create_region(location, [entry]);
     let wrapper_ty = func::func_sig(ctx, [], [nil_ty]).as_type_ref();
     let wrapper = func::Func::operands()
         .sym_name(main.to_string())
@@ -597,7 +597,7 @@ fn compose_value_delimiters(ctx: &mut IrContext, module: Module) -> Result<(), T
         let block = op
             .parent_block(ctx)
             .ok_or_else(|| TargetAbiError::new("initial evidence: operation is detached"))?;
-        let scratch = ctx.create_block(BlockData::new(location, vec![]));
+        let scratch = ctx.create_block(location, vec![]);
         let evidence = build_initial_evidence(ctx, scratch, location, evidence_ty);
         for built in ctx.block(scratch).ops.clone() {
             ctx.detach_op(built);
@@ -779,7 +779,7 @@ impl TerminalFunctions {
         let environment_name = bind_name(ctx, "__env");
         let argument_name = bind_name(ctx, "__arg");
         let answer_name = bind_name(ctx, "__answer");
-        let done_entry = ctx.create_block(BlockData::new(
+        let done_entry = ctx.create_block(
             location,
             vec![
                 BlockArgData {
@@ -791,7 +791,7 @@ impl TerminalFunctions {
                     attrs: environment_name.clone(),
                 },
             ],
-        ));
+        );
         let done_args = ctx.block_args(done_entry).to_vec();
         let cell = closure::Unpack::operands(done_args[1])
             .results([cell_ty])
@@ -841,7 +841,7 @@ impl TerminalFunctions {
         ctx.push_op(done_entry, store.op_ref());
         let done_return = func::Return::operands([]).build(ctx, location);
         ctx.push_op(done_entry, done_return.op_ref());
-        let done_region = ctx.create_region(RegionData::new(location, [done_entry]));
+        let done_region = ctx.create_region(location, [done_entry]);
         let done_function = func::Func::operands()
             .sym_name(ctx.intern_symbol_text(&done))
             .r#type(done_ty)
@@ -850,7 +850,7 @@ impl TerminalFunctions {
         done_function.set_calling_convention(ctx, CallingConvention::Cps);
 
         let dispatch_ty = dispatch_entry_function_type(ctx, frame.dispatch)?;
-        let dispatch_entry = ctx.create_block(BlockData::new(
+        let dispatch_entry = ctx.create_block(
             location,
             func::FuncSig::from_type_ref(ctx, dispatch_ty)
                 .expect("validated dispatch entry contract")
@@ -867,10 +867,10 @@ impl TerminalFunctions {
                     },
                 })
                 .collect(),
-        ));
+        );
         let dispatch_unreachable = func::Unreachable::operands().build(ctx, location);
         ctx.push_op(dispatch_entry, dispatch_unreachable.op_ref());
-        let dispatch_region = ctx.create_region(RegionData::new(location, [dispatch_entry]));
+        let dispatch_region = ctx.create_region(location, [dispatch_entry]);
         let dispatch_function = func::Func::operands()
             .sym_name(ctx.intern_symbol_text(&dispatch))
             .r#type(dispatch_ty)

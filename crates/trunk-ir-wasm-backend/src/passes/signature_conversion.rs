@@ -87,7 +87,7 @@ mod tests {
     use super::*;
 
     use trunk_ir::SymbolPath;
-    use trunk_ir::context::{BlockArgData, BlockData, RegionData};
+    use trunk_ir::context::BlockArgData;
     use trunk_ir::dialect::core;
     use trunk_ir::location::Span;
     use trunk_ir::ops::DialectOp;
@@ -102,11 +102,11 @@ mod tests {
     }
 
     fn make_module(ctx: &mut IrContext, loc: trunk_ir::types::Location, ops: Vec<OpRef>) -> Module {
-        let block = ctx.create_block(BlockData::new(loc, vec![]));
+        let block = ctx.create_block(loc, vec![]);
         for op in ops {
             ctx.push_op(block, op);
         }
-        let region = ctx.create_region(RegionData::new(loc, [block]));
+        let region = ctx.create_region(loc, [block]);
         let module = OperationDataBuilder::new(loc, "core.module")
             .attr("sym_name", Attribute::String(ctx.intern_str("test")))
             .region(region)
@@ -122,7 +122,7 @@ mod tests {
         signature: TypeRef,
         inputs: &[TypeRef],
     ) -> OpRef {
-        let entry = ctx.create_block(BlockData::new(
+        let entry = ctx.create_block(
             loc,
             inputs
                 .iter()
@@ -131,8 +131,8 @@ mod tests {
                     attrs: Default::default(),
                 })
                 .collect(),
-        ));
-        let body = ctx.create_region(RegionData::new(loc, [entry]));
+        );
+        let body = ctx.create_region(loc, [entry]);
         wasm::Func::operands()
             .sym_name(name)
             .r#type(signature)

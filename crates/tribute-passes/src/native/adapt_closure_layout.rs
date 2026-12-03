@@ -18,7 +18,7 @@ use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use tribute_ir::dialect::adt;
 use tribute_ir::dialect::tribute_rt;
 use tribute_ir::dialect::tribute_rtti;
-use trunk_ir::context::{BlockData, IrContext, RegionData};
+use trunk_ir::context::IrContext;
 use trunk_ir::dialect::{clif, core};
 use trunk_ir::ops::{DialectOp, DialectType};
 use trunk_ir::refs::TypeRef;
@@ -121,7 +121,7 @@ fn declare_convention_tables(
                 break candidate;
             }
         };
-        let block = ctx.create_block(BlockData::new(location, vec![]));
+        let block = ctx.create_block(location, vec![]);
         for (index, entry) in entries.iter().enumerate() {
             let reloc = clif::FuncReloc::operands()
                 .offset(index as u32 * POINTER_SIZE)
@@ -129,7 +129,7 @@ fn declare_convention_tables(
                 .build(ctx, location);
             ctx.push_op(block, reloc.op_ref());
         }
-        let relocs = ctx.create_region(RegionData::new(location, [block]));
+        let relocs = ctx.create_region(location, [block]);
         let bytes = vec![0u8; entries.len() * POINTER_SIZE as usize];
         let data = clif::Data::operands()
             .sym_name(ctx.intern_symbol_text(&symbol))
