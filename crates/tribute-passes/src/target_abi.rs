@@ -7,7 +7,6 @@
 use rustc_hash::FxHashMap as HashMap;
 use std::error::Error;
 use std::fmt;
-use std::ops::ControlFlow;
 use tribute_ir::continuation_frame;
 
 use tribute_ir::calling_convention::{
@@ -26,7 +25,7 @@ use trunk_ir::rewrite::Module;
 use trunk_ir::smallvec::smallvec;
 use trunk_ir::symbol_table::qualified_name;
 use trunk_ir::types::{Attribute, AttributeMap, Location, TypeData};
-use trunk_ir::walk::{WalkAction, walk_op};
+use trunk_ir::walk::preorder;
 use trunk_ir::{Symbol, SymbolPath};
 
 use crate::convention_table::{ConventionTables, EntryLayout};
@@ -117,7 +116,7 @@ pub(crate) fn lower_cps_signatures_to_physical(
             violation.error
         )));
     }
-    let ops = collect_ops(ctx, module.op());
+    let ops: Vec<_> = preorder(ctx, module.op()).collect();
     let never = core::Never::params().intern(ctx).as_type_ref();
     let functions = collect_functions(ctx, &ops, never)?;
     validate_transfers(ctx, &ops, &functions, never)?;
@@ -590,7 +589,7 @@ fn compose_value_delimiters(ctx: &mut IrContext, module: Module) -> Result<(), T
     let Some(module_block) = module.first_block(ctx) else {
         return Ok(());
     };
-    let operations = collect_ops(ctx, module.op());
+    let operations: Vec<_> = preorder(ctx, module.op()).collect();
     let initials: Vec<_> = operations
         .iter()
         .filter_map(|&op| effect::InitialEvidence::from_op(ctx, op).ok())
@@ -605,9 +604,8 @@ fn compose_value_delimiters(ctx: &mut IrContext, module: Module) -> Result<(), T
     for initial in initials {
         let op = initial.op_ref();
         let location = ctx.op(op).location;
-        let block = ctx
-            .op(op)
-            .parent_block
+        let block = op
+            .parent_block(ctx)
             .ok_or_else(|| TargetAbiError::new("initial evidence: operation is detached"))?;
         let scratch = ctx.create_block(BlockData {
             location,
@@ -679,9 +677,8 @@ fn compose_value_delimiters(ctx: &mut IrContext, module: Module) -> Result<(), T
                 "value delimiter: answer differs from the answer of its body's frame",
             ));
         }
-        let block = ctx
-            .op(op)
-            .parent_block
+        let block = op
+            .parent_block(ctx)
             .ok_or_else(|| TargetAbiError::new("value delimiter: operation is detached"))?;
         let built = terminal.build_frame(ctx, location, &mut tables, module_block);
         for &new in &built.ops {
@@ -1103,7 +1100,8 @@ pub(crate) fn validate_dispatch_contracts(
     ctx: &mut IrContext,
     module: Module,
 ) -> Result<(), TargetAbiError> {
-    for op in collect_ops(ctx, module.op()) {
+    let ops: Vec<_> = preorder(ctx, module.op()).collect();
+    for op in ops {
         if !effect::DispatchCps::matches(ctx, op) {
             continue;
         }
@@ -1585,36 +1583,21 @@ fn is_valid_tail_transfer(
 }
 
 fn enclosing_function(ctx: &IrContext, op: OpRef) -> Result<func::Func, TargetAbiError> {
-    let mut current = Some(op);
-    while let Some(candidate) = current {
-        if let Ok(function) = func::Func::from_op(ctx, candidate) {
-            return Ok(function);
-        }
-        current = parent_op(ctx, candidate);
-    }
-    Err(TargetAbiError::new(
-        "target ABI: tail transfer has no enclosing function",
-    ))
+    std::iter::once(op)
+        .chain(op.ancestors(ctx))
+        .find_map(|candidate| func::Func::from_op(ctx, candidate).ok())
+        .ok_or_else(|| TargetAbiError::new("target ABI: tail transfer has no enclosing function"))
 }
 
 fn is_cps_never_caller(ctx: &IrContext, op: OpRef, never: TypeRef) -> Result<bool, TargetAbiError> {
-    let mut current = Some(op);
-    while let Some(candidate) = current {
-        if let Ok(function) = func::Func::from_op(ctx, candidate) {
-            let callable =
-                func::FuncSig::from_type_ref(ctx, function.r#type(ctx)).ok_or_else(|| {
-                    TargetAbiError::new("target ABI: enclosing function is not func.func_sig")
-                })?;
-            return Ok(
-                exact_convention(ctx, candidate)? == Some(CallingConvention::Cps)
-                    && callable.single_result(ctx) == Some(never),
-            );
-        }
-        current = parent_op(ctx, candidate);
-    }
-    Err(TargetAbiError::new(
-        "target ABI: tail transfer has no enclosing function",
-    ))
+    let function = enclosing_function(ctx, op)?;
+    let callable = func::FuncSig::from_type_ref(ctx, function.r#type(ctx)).ok_or_else(|| {
+        TargetAbiError::new("target ABI: enclosing function is not func.func_sig")
+    })?;
+    Ok(
+        exact_convention(ctx, function.op_ref())? == Some(CallingConvention::Cps)
+            && callable.single_result(ctx) == Some(never),
+    )
 }
 
 /// The tagged function named by a root-qualified reference.
@@ -1730,14 +1713,6 @@ fn validate_environment_slot(
         ));
     }
     Ok(())
-}
-
-fn parent_op(ctx: &IrContext, op: OpRef) -> Option<OpRef> {
-    ctx.op(op).parent_block.and_then(|block| {
-        ctx.block(block)
-            .parent_region
-            .and_then(|region| ctx.region(region).parent_op)
-    })
 }
 
 struct PhysicalTypeConverter<'a> {
@@ -2008,15 +1983,6 @@ impl tribute_ir::dialect::adt::convert::LayoutBlindConversion for PhysicalTypeCo
     }
 }
 
-fn collect_ops(ctx: &IrContext, root: OpRef) -> Vec<OpRef> {
-    let mut operations = Vec::new();
-    let _ = walk_op::<()>(ctx, root, &mut |op| {
-        operations.push(op);
-        ControlFlow::Continue(WalkAction::Advance)
-    });
-    operations
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2063,8 +2029,7 @@ mod tests {
         }}"#
             ),
         );
-        let dispatch = collect_ops(&ctx, module.op())
-            .into_iter()
+        let dispatch = preorder(&ctx, module.op())
             .find(|&op| effect::DispatchCps::matches(&ctx, op))
             .unwrap();
         (ctx, module, dispatch)
@@ -2156,7 +2121,7 @@ mod tests {
                         ty.params[0] = func::func_sig(&mut ctx, inputs, results).as_type_ref();
                     }
                     let ty = ctx.intern_type(ty);
-                    let entry = ctx.op(dispatch).parent_block.unwrap();
+                    let entry = dispatch.parent_block(&ctx).unwrap();
                     ctx.set_block_arg_type(entry, index as u32, ty);
                 }
                 7 | 8 => {
@@ -2165,14 +2130,14 @@ mod tests {
                     } else {
                         core::Ptr::params().intern(&mut ctx).as_type_ref()
                     };
-                    let entry = ctx.op(dispatch).parent_block.unwrap();
+                    let entry = dispatch.parent_block(&ctx).unwrap();
                     ctx.set_block_arg_type(entry, 3, ty);
                 }
                 _ => unreachable!(),
             }
             let before = module.op().display(&ctx).to_string();
             let aliases = ctx.type_aliases().to_vec();
-            let ops = collect_ops(&ctx, module.op());
+            let ops: Vec<_> = preorder(&ctx, module.op()).collect();
             let result_types: Vec<_> = ops
                 .iter()
                 .map(|&op| ctx.op_result_types(op).to_vec())
@@ -2184,7 +2149,7 @@ mod tests {
             }
             assert_eq!(module.op().display(&ctx).to_string(), before);
             assert_eq!(ctx.type_aliases(), aliases);
-            assert_eq!(collect_ops(&ctx, module.op()), ops);
+            assert_eq!(preorder(&ctx, module.op()).collect::<Vec<_>>(), ops);
             for (op, expected) in ops.into_iter().zip(result_types) {
                 assert_eq!(ctx.op_result_types(op), expected);
             }
@@ -2222,7 +2187,8 @@ mod tests {
         let evidence = crate::test_support::publish_evidence_marker(&mut ctx, module);
         assert_eq!(ctx.type_alias_by_text("Evidence"), Some(evidence));
         let cps = function(&ctx, module, "cps");
-        let unchanged: Vec<_> = collect_ops(&ctx, module.op())
+        let unchanged: Vec<_> = preorder(&ctx, module.op())
+            .collect::<Vec<_>>()
             .into_iter()
             .filter(|&op| op != cps.op_ref())
             .map(|op| {
@@ -2260,7 +2226,7 @@ mod tests {
                 .results(&ctx)
                 .is_empty()
         );
-        for op in collect_ops(&ctx, module.op()) {
+        for op in preorder(&ctx, module.op()) {
             if func::CallIndirect::matches(&ctx, op) {
                 assert!(ctx.op_result_types(op).is_empty());
                 let signature = DynIndirectCallLike::get(&ctx, op)
@@ -2419,7 +2385,7 @@ mod tests {
             );
         }
 
-        let wrapper_ops = collect_ops(&ctx, wrapper.op_ref());
+        let wrapper_ops: Vec<_> = preorder(&ctx, wrapper.op_ref()).collect();
         let call = wrapper_ops
             .iter()
             .copied()
@@ -2514,7 +2480,7 @@ mod tests {
             DynConventionBearing::of(&ctx, wrapper.op_ref()),
             Some(CallingConvention::Direct)
         );
-        let ops = collect_ops(&ctx, wrapper.op_ref());
+        let ops: Vec<_> = preorder(&ctx, wrapper.op_ref()).collect();
         let evidence = ops
             .iter()
             .copied()
@@ -2556,7 +2522,7 @@ mod tests {
             DynConventionBearing::of(ctx, entry_main.op_ref()),
             Some(CallingConvention::Direct)
         );
-        let ops = collect_ops(ctx, entry_main.op_ref());
+        let ops: Vec<_> = preorder(ctx, entry_main.op_ref()).collect();
         let empty = ops
             .iter()
             .copied()
@@ -2594,8 +2560,7 @@ mod tests {
 
         assert_parameterless_evidence_entry(&ctx, module);
         let caller = function(&ctx, module, "caller");
-        let call = collect_ops(&ctx, caller.op_ref())
-            .into_iter()
+        let call = preorder(&ctx, caller.op_ref())
             .find_map(|op| func::Call::from_op(&ctx, op).ok())
             .unwrap();
         assert_eq!(*call.callee(&ctx), SymbolPath::new([ROOT_MAIN_SYMBOL]));
@@ -2620,7 +2585,7 @@ mod tests {
         compose_root_entry_bridge(&mut ctx, module).unwrap();
 
         let wrapper = function(&ctx, module, "main");
-        let ops = collect_ops(&ctx, wrapper.op_ref());
+        let ops: Vec<_> = preorder(&ctx, wrapper.op_ref()).collect();
         let calls: Vec<_> = ops
             .iter()
             .copied()
@@ -2636,8 +2601,7 @@ mod tests {
                 .any(|op| adt::ArrayOf::from_op(&ctx, *op).is_ok())
         );
         let caller = function(&ctx, module, "caller");
-        let caller_call = collect_ops(&ctx, caller.op_ref())
-            .into_iter()
+        let caller_call = preorder(&ctx, caller.op_ref())
             .find_map(|op| func::Call::from_op(&ctx, op).ok())
             .unwrap();
         assert_eq!(
@@ -2851,8 +2815,7 @@ mod tests {
             DynConventionBearing::of(&ctx, run.op_ref()),
             Some(CallingConvention::Direct)
         );
-        let call = collect_ops(&ctx, run.op_ref())
-            .into_iter()
+        let call = preorder(&ctx, run.op_ref())
             .find(|&op| func::CallIndirect::matches(&ctx, op))
             .unwrap();
         assert_eq!(
@@ -3208,8 +3171,7 @@ mod tests {
         lower_cps_signatures_to_physical(&mut ctx, module)
             .expect("a closure type's callable takes no convention");
         let main = function(&ctx, module, "main");
-        let closures: Vec<_> = collect_ops(&ctx, main.op_ref())
-            .into_iter()
+        let closures: Vec<_> = preorder(&ctx, main.op_ref())
             .filter(|&op| tribute_ir::dialect::closure::New::matches(&ctx, op))
             .map(|op| ctx.op_result_types(op)[0])
             .collect();

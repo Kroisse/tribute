@@ -262,12 +262,7 @@ impl<'a> Converter<'a> {
             let name = self.ctx.op(source).name;
             if name == scf::Yield::NAME {
                 if let Some(join) = &flow.tail_join
-                    && self.ctx.op(source).parent_block.and_then(|block| {
-                        self.ctx
-                            .block(block)
-                            .parent_region
-                            .and_then(|region| self.ctx.region(region).parent_op)
-                    }) == Some(join.structured)
+                    && source.parent_op(self.ctx) == Some(join.structured)
                 {
                     let join = join.clone();
                     let values = self.ctx.op_operands(source).to_vec();

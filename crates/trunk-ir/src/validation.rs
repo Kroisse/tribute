@@ -245,7 +245,7 @@ pub fn validate_use_chains(ctx: &IrContext, module: Module) -> ValidationResult 
             checked_values.insert(result);
         }
         for region in ctx.op_regions(op) {
-            let parent = ctx.region(region).parent_op;
+            let parent = region.parent_op(ctx);
             if parent != Some(op) {
                 errors.push(ValidationError::RegionLink {
                     message: format!(
@@ -497,9 +497,8 @@ fn enclosing_func_signature(
     mut op: OpRef,
 ) -> Option<crate::dialect::func::FuncSig> {
     loop {
-        let block = ctx.op(op).parent_block?;
-        let region = ctx.block(block).parent_region?;
-        op = ctx.region(region).parent_op?;
+        let region = op.parent_region(ctx)?;
+        op = region.parent_op(ctx)?;
         if let Some(owner) = DynCallableOwner::get(ctx, op) {
             return owner.callable_signature(ctx, region);
         }
@@ -751,7 +750,7 @@ fn validate_branch_interface(ctx: &IrContext, op: OpRef, errors: &mut Vec<Valida
             "Branch operation must be resultless",
         ));
     }
-    let parent_block = ctx.op(op).parent_block;
+    let parent_block = op.parent_block(ctx);
     if parent_block.is_none_or(|block| ctx.block(block).ops.last().copied() != Some(op)) {
         errors.push(operation_verifier_error(
             ctx,
@@ -783,10 +782,7 @@ fn validate_branch_interface(ctx: &IrContext, op: OpRef, errors: &mut Vec<Valida
         ));
         return;
     }
-    let source_region = ctx
-        .op(op)
-        .parent_block
-        .and_then(|block| ctx.block(block).parent_region);
+    let source_region = op.parent_region(ctx);
     for (index, (edge, raw_successor)) in
         successors.as_slice().iter().zip(raw_successors).enumerate()
     {
@@ -798,7 +794,7 @@ fn validate_branch_interface(ctx: &IrContext, op: OpRef, errors: &mut Vec<Valida
             ));
             continue;
         }
-        if source_region.is_none() || ctx.block(edge.block).parent_region != source_region {
+        if source_region.is_none() || edge.block.parent_region(ctx) != source_region {
             errors.push(operation_verifier_error(
                 ctx,
                 op,
@@ -823,23 +819,6 @@ fn validate_branch_interface(ctx: &IrContext, op: OpRef, errors: &mut Vec<Valida
     }
 }
 
-fn region_is_nested_under_op(ctx: &IrContext, region: RegionRef, owner: OpRef) -> bool {
-    let mut current = Some(region);
-    while let Some(region) = current {
-        let Some(parent_op) = ctx.region(region).parent_op else {
-            return false;
-        };
-        if parent_op == owner {
-            return true;
-        }
-        current = ctx
-            .op(parent_op)
-            .parent_block
-            .and_then(|block| ctx.block(block).parent_region);
-    }
-    false
-}
-
 fn validate_region_transfer(
     ctx: &IrContext,
     owner: OpRef,
@@ -848,7 +827,9 @@ fn validate_region_transfer(
     errors: &mut Vec<ValidationError>,
 ) {
     if let RegionSuccessor::Region(region) = successor
-        && !region_is_nested_under_op(ctx, region, owner)
+        && !region
+            .parent_op(ctx)
+            .is_some_and(|parent| owner.is_ancestor(ctx, parent))
     {
         errors.push(operation_verifier_error(
             ctx,
@@ -965,7 +946,7 @@ fn validate_region_branch_terminator_interface(
             "RegionBranchTerminator must not store raw block successors",
         ));
     }
-    let Some(parent_block) = ctx.op(op).parent_block else {
+    let Some(parent_block) = op.parent_block(ctx) else {
         errors.push(operation_verifier_error(
             ctx,
             op,
@@ -982,11 +963,7 @@ fn validate_region_branch_terminator_interface(
     }
 
     let point = RegionBranchPoint::Terminator(op);
-    let mut region = ctx.block(parent_block).parent_region;
-    while let Some(current_region) = region {
-        let Some(owner) = ctx.region(current_region).parent_op else {
-            break;
-        };
+    for owner in op.ancestors(ctx) {
         if let Some(interface) = DynRegionBranch::get(ctx, owner) {
             match interface.successors(ctx, point) {
                 Ok(successors) => {
@@ -1016,10 +993,6 @@ fn validate_region_branch_terminator_interface(
                 Err(_) => return,
             }
         }
-        region = ctx
-            .op(owner)
-            .parent_block
-            .and_then(|block| ctx.block(block).parent_region);
     }
     errors.push(operation_verifier_error(
         ctx,
@@ -1050,14 +1023,8 @@ pub fn is_proper_tail_terminator(ctx: &IrContext, op: OpRef) -> bool {
 // ============================================================================
 
 /// The nearest symbol definition enclosing `op`, for a diagnostic.
-fn enclosing_definition_name(ctx: &IrContext, mut op: OpRef) -> Option<SymbolPath> {
-    loop {
-        let block = ctx.op(op).parent_block?;
-        op = ctx.region(ctx.block(block).parent_region?).parent_op?;
-        if let Some(name) = qualified_name(ctx, op) {
-            return Some(name);
-        }
-    }
+fn enclosing_definition_name(ctx: &IrContext, op: OpRef) -> Option<SymbolPath> {
+    op.ancestors(ctx).find_map(|op| qualified_name(ctx, op))
 }
 
 /// Validate that all `func.call` and `func.tail_call` operations have the
@@ -3054,23 +3021,17 @@ mod tests {
 }"#;
         let mut ctx = IrContext::new();
         let module = crate::parser::parse_test_module(&mut ctx, input);
-        let direct_owner = |op: OpRef| {
-            ctx.op(op)
-                .parent_block
-                .and_then(|block| ctx.block(block).parent_region)
-                .and_then(|region| ctx.region(region).parent_op)
-        };
 
         let if_op = operations_named(&ctx, module, crate::dialect::scf::If::NAME)[0];
         let switch = operations_named(&ctx, module, crate::dialect::scf::IndexSwitch::NAME)[0];
         let yields = operations_named(&ctx, module, crate::dialect::scf::Yield::NAME);
         let if_yield = *yields
             .iter()
-            .find(|&&op| direct_owner(op) == Some(if_op))
+            .find(|&&op| op.parent_op(&ctx) == Some(if_op))
             .unwrap();
         let case_yield = *yields
             .iter()
-            .find(|&&op| direct_owner(op) == Some(switch))
+            .find(|&&op| op.parent_op(&ctx) == Some(switch))
             .unwrap();
 
         let if_interface = DynRegionBranch::get(&ctx, if_op).unwrap();
@@ -3133,12 +3094,12 @@ mod tests {
         let continues = operations_named(&ctx, module, crate::dialect::scf::Continue::NAME);
         let continue_op = *continues
             .iter()
-            .find(|&&op| direct_owner(op) == Some(result_loop))
+            .find(|&&op| op.parent_op(&ctx) == Some(result_loop))
             .unwrap();
         let stray_continue = *continues
             .iter()
             .find(|&&op| {
-                direct_owner(op)
+                op.parent_op(&ctx)
                     .is_some_and(|owner| ctx.op(owner).name.dialect(&ctx) == func::DIALECT_NAME)
             })
             .unwrap();
@@ -3173,7 +3134,7 @@ mod tests {
         let breaks = operations_named(&ctx, module, crate::dialect::scf::Break::NAME);
         let result_break = *breaks
             .iter()
-            .find(|&&op| direct_owner(op) == Some(result_loop))
+            .find(|&&op| op.parent_op(&ctx) == Some(result_loop))
             .unwrap();
         assert!(
             DynRegionBranchTerminator::get(&ctx, result_break)
@@ -3184,7 +3145,7 @@ mod tests {
         let resultless_break = *breaks
             .iter()
             .find(|&&op| {
-                direct_owner(op).is_some_and(|owner| {
+                op.parent_op(&ctx).is_some_and(|owner| {
                     ctx.op(owner).name.is(&ctx, "scf.loop") && ctx.op_results(owner).is_empty()
                 })
             })
@@ -3199,7 +3160,7 @@ mod tests {
         let stray_break = *breaks
             .iter()
             .find(|&&op| {
-                direct_owner(op)
+                op.parent_op(&ctx)
                     .is_some_and(|owner| ctx.op(owner).name.dialect(&ctx) == func::DIALECT_NAME)
             })
             .unwrap();

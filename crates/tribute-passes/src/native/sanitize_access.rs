@@ -101,7 +101,7 @@ fn access_width(ctx: &IrContext, ty: TypeRef) -> Result<i64, String> {
 /// Whether the operation right before `op` is already its check, which makes
 /// the rewrite idempotent.
 fn is_checked(ctx: &IrContext, op: OpRef, access: &Access) -> bool {
-    let Some(block) = ctx.op(op).parent_block else {
+    let Some(block) = op.parent_block(ctx) else {
         return false;
     };
     let ops = &ctx.block(block).ops;

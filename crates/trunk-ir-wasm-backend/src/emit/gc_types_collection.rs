@@ -12,7 +12,7 @@ use trunk_ir::Module;
 use trunk_ir::dialect::wasm as wasm_dialect;
 use trunk_ir::dialect::wasm_gc;
 use trunk_ir::ops::{DialectOp, DialectType};
-use trunk_ir::refs::{OpRef, RegionRef, TypeRef};
+use trunk_ir::refs::TypeRef;
 use trunk_ir::types::Attribute;
 use wasm_encoder::{FieldType, StorageType, ValType};
 
@@ -415,47 +415,12 @@ pub(crate) fn collect_gc_types(
     // runtime layout identifier (`helpers::builtin_layout_type_idx`), never
     // by an erased `arrayref` or a struct name.
     // Collect all ops to visit in order (we need to borrow ctx immutably)
-    let ops_to_visit = {
-        let mut ops = Vec::new();
-        fn collect_ops_from_region(ctx: &IrContext, region: RegionRef, ops: &mut Vec<OpRef>) {
-            for &block in ctx.region(region).blocks.iter() {
-                for &op in ctx.block(block).ops.iter() {
-                    // Recurse into nested core.module operations
-                    if trunk_ir::dialect::core::Module::matches(ctx, op) {
-                        for nested_region in ctx.op_regions(op) {
-                            collect_ops_from_region(ctx, nested_region, ops);
-                        }
-                        continue;
-                    }
-
-                    // Visit wasm.func body (recursively including nested regions)
-                    if wasm_dialect::Func::matches(ctx, op) {
-                        if let Some(func_region) = ctx.op_region(op, 0) {
-                            collect_all_ops_recursive(ctx, func_region, ops);
-                        }
-                    } else {
-                        ops.push(op);
-                        // Also visit nested regions for control flow ops
-                        for nested_region in ctx.op_regions(op) {
-                            collect_all_ops_recursive(ctx, nested_region, ops);
-                        }
-                    }
-                }
-            }
-        }
-        fn collect_all_ops_recursive(ctx: &IrContext, region: RegionRef, ops: &mut Vec<OpRef>) {
-            for &block in ctx.region(region).blocks.iter() {
-                for &op in ctx.block(block).ops.iter() {
-                    ops.push(op);
-                    for nested_region in ctx.op_regions(op) {
-                        collect_all_ops_recursive(ctx, nested_region, ops);
-                    }
-                }
-            }
-        }
-        collect_ops_from_region(ctx, body, &mut ops);
-        ops
-    };
+    let ops_to_visit: Vec<_> = trunk_ir::walk::preorder_region(ctx, body)
+        .filter(|&op| {
+            !trunk_ir::dialect::core::Module::matches(ctx, op)
+                && !wasm_dialect::Func::matches(ctx, op)
+        })
+        .collect();
 
     // Process collected ops
     for op in ops_to_visit {

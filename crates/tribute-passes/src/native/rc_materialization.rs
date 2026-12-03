@@ -87,11 +87,11 @@ pub(crate) fn materialize(
         insert_before(ctx, block, first, operations);
     }
     for (op, operations) in before {
-        let block = ctx.op(op).parent_block.expect("validated action anchor");
+        let block = op.parent_block(ctx).expect("validated action anchor");
         insert_before(ctx, block, op, operations);
     }
     for (op, operations) in after {
-        let block = ctx.op(op).parent_block.expect("validated action anchor");
+        let block = op.parent_block(ctx).expect("validated action anchor");
         insert_after(ctx, block, op, operations);
     }
     Ok(())

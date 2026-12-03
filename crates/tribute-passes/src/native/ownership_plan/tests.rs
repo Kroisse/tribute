@@ -1530,7 +1530,7 @@ fn a_cell_read_acquires_its_own_unit() {
 
     let (get, old) = first_read(&ctx, &plan, "read_then_replace");
     materialize(&mut ctx, module, &plan).expect("typed RC materialization");
-    let block = ctx.op(get).parent_block.unwrap();
+    let block = get.parent_block(&ctx).unwrap();
     let ops = &ctx.block(block).ops;
     let position = |found: &dyn Fn(OpRef) -> bool| ops.iter().position(|&op| found(op)).unwrap();
     let acquire = position(&|op| {
@@ -1597,7 +1597,7 @@ fn rc_position(ctx: &IrContext, block: BlockRef, retain: bool, value: ValueRef) 
 }
 
 fn op_position(ctx: &IrContext, op: OpRef) -> (BlockRef, usize) {
-    let block = ctx.op(op).parent_block.unwrap();
+    let block = op.parent_block(ctx).unwrap();
     let position = ctx.block(block).ops.iter().position(|&other| other == op);
     (block, position.unwrap())
 }
@@ -3194,7 +3194,7 @@ fn plan_revalidation_requires_the_exact_reachable_function_set() {
     assert_eq!(module.op().display(&ctx).to_string(), before);
 
     let detached = plan.functions[1].operation;
-    let parent = ctx.op(detached).parent_block.expect("module block");
+    let parent = detached.parent_block(&ctx).expect("module block");
     ctx.remove_op_from_block(parent, detached);
     let before = module.op().display(&ctx).to_string();
     let error = plan

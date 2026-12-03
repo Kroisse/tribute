@@ -211,9 +211,8 @@ fn lower_single_lambda(
     }
 
     // === Replace closure.lambda at the original site ===
-    let parent_block = ctx
-        .op(lambda_ref)
-        .parent_block
+    let parent_block = lambda_ref
+        .parent_block(ctx)
         .expect("closure.lambda should be in a block");
 
     // Create closure.new holding the captures, replacing the lambda.
@@ -365,18 +364,10 @@ fn build_lifted_body(
 
 /// Walk up the parent chain to find the enclosing `func.func` and return its `sym_name`.
 fn find_enclosing_func_name(ctx: &IrContext, op: OpRef) -> String {
-    let mut current_op = op;
-    while let Some(block) = ctx.op(current_op).parent_block {
-        let Some(region) = ctx.block(block).parent_region else {
-            break;
-        };
-        let Some(parent) = ctx.region(region).parent_op else {
-            break;
-        };
+    for parent in op.ancestors(ctx) {
         if let Ok(f) = func::Func::from_op(ctx, parent) {
             return f.sym_name(ctx).to_owned();
         }
-        current_op = parent;
     }
     "<anon>".to_string()
 }

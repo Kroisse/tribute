@@ -1,13 +1,15 @@
-//! Recursive operation traversal utilities for arena IR.
+//! Operation traversal utilities for arena IR.
 //!
-//! Provides `walk_*` functions for traversing nested operations in the arena,
-//! analogous to the Salsa-based `walk.rs` but operating on `IrContext` + refs.
+//! [`preorder`] and [`preorder_region`] iterate nested operations with an
+//! explicit stack, and the `walk_*` functions drive the same iterator with a
+//! callback that may skip a subtree or stop the walk.
 
 use std::ops::ControlFlow;
 
 use rustc_hash::FxHashSet as HashSet;
+use smallvec::SmallVec;
 
-use super::context::IrContext;
+use super::context::{IrContext, RegionList};
 use super::ops::DialectOp;
 use super::refs::{BlockRef, OpRef, RegionRef, TypeRef};
 
@@ -20,45 +22,136 @@ pub enum WalkAction {
     Skip,
 }
 
-/// Walk all operations in a region recursively.
+/// Walk all operations in a region and the regions nested in them, each
+/// before its nested operations.
 pub fn walk_region<B>(
     ctx: &IrContext,
     region: RegionRef,
     f: &mut dyn FnMut(OpRef) -> ControlFlow<B, WalkAction>,
 ) -> ControlFlow<B, ()> {
-    for &block in &ctx.region(region).blocks {
-        walk_block(ctx, block, f)?;
-    }
-    ControlFlow::Continue(())
+    walk(preorder_region(ctx, region), f)
 }
 
-/// Walk all operations in a block recursively.
+/// Walk all operations in a block and the regions nested in them, each
+/// before its nested operations.
 pub fn walk_block<B>(
     ctx: &IrContext,
     block: BlockRef,
     f: &mut dyn FnMut(OpRef) -> ControlFlow<B, WalkAction>,
 ) -> ControlFlow<B, ()> {
-    for &op in &ctx.block(block).ops {
-        walk_op(ctx, op, f)?;
-    }
-    ControlFlow::Continue(())
+    let mut ops = Preorder::empty(ctx);
+    ops.push_block(block);
+    walk(ops, f)
 }
 
-/// Walk an operation and its nested regions recursively.
+/// Walk an operation and its nested regions, each operation before its
+/// nested operations.
 pub fn walk_op<B>(
     ctx: &IrContext,
     op: OpRef,
     f: &mut dyn FnMut(OpRef) -> ControlFlow<B, WalkAction>,
 ) -> ControlFlow<B, ()> {
-    match f(op) {
-        ControlFlow::Break(b) => return ControlFlow::Break(b),
-        ControlFlow::Continue(WalkAction::Skip) => return ControlFlow::Continue(()),
-        ControlFlow::Continue(WalkAction::Advance) => {}
-    }
-    for region in ctx.op_regions(op) {
-        walk_region(ctx, region, f)?;
+    walk(preorder(ctx, op), f)
+}
+
+/// Call `f` on each operation `ops` yields, skipping the nested operations
+/// of one it answers [`WalkAction::Skip`] for and stopping at a break.
+fn walk<B>(
+    mut ops: Preorder<'_>,
+    f: &mut dyn FnMut(OpRef) -> ControlFlow<B, WalkAction>,
+) -> ControlFlow<B, ()> {
+    while let Some(op) = ops.next() {
+        if f(op)? == WalkAction::Skip {
+            ops.skip_subtree();
+        }
     }
     ControlFlow::Continue(())
+}
+
+/// Call `f` on each operation [`preorder_region`] yields.
+pub fn for_each_op(ctx: &IrContext, region: RegionRef, f: &mut impl FnMut(OpRef)) {
+    preorder_region(ctx, region).for_each(f);
+}
+
+/// `op` and the operations nested in it, each before its nested operations,
+/// in the order [`walk_op`] visits them.
+///
+/// The iterator borrows the context; collect it first to change the IR
+/// while going through the operations.
+pub fn preorder(ctx: &IrContext, op: OpRef) -> Preorder<'_> {
+    let mut preorder = Preorder::empty(ctx);
+    preorder.stack.push(op);
+    preorder
+}
+
+/// The operations in `region` and in the regions nested in them, each
+/// before its nested operations, in the order [`walk_region`] visits them.
+pub fn preorder_region(ctx: &IrContext, region: RegionRef) -> Preorder<'_> {
+    let mut preorder = Preorder::empty(ctx);
+    preorder.push_region(region);
+    preorder
+}
+
+/// The iterator [`preorder`] returns.
+///
+/// It keeps its own stack rather than recursing, so the depth of the IR
+/// does not grow the call stack. An operation's nested operations are
+/// read when the iterator moves past it, unless
+/// [`skip_subtree`](Self::skip_subtree) said to skip them.
+#[derive(Clone)]
+pub struct Preorder<'a> {
+    ctx: &'a IrContext,
+    /// The operations still to visit, the next one last. Typical IR keeps
+    /// it inline; only a wide or deep region moves it to the heap.
+    stack: SmallVec<[OpRef; 16]>,
+    /// The operation `next` returned last, whose nested operations come
+    /// next unless skipped.
+    last: Option<OpRef>,
+}
+
+impl<'a> Preorder<'a> {
+    fn empty(ctx: &'a IrContext) -> Self {
+        Preorder {
+            ctx,
+            stack: SmallVec::new(),
+            last: None,
+        }
+    }
+
+    /// Skip the operations nested in the one `next` returned last, as
+    /// [`WalkAction::Skip`] does for a walk.
+    pub fn skip_subtree(&mut self) {
+        self.last = None;
+    }
+
+    /// Stack the operations of `region` so that its first one pops first.
+    fn push_region(&mut self, region: RegionRef) {
+        for &block in self.ctx.region(region).blocks.iter().rev() {
+            self.push_block(block);
+        }
+    }
+
+    /// Stack the operations of `block` so that its first one pops first.
+    fn push_block(&mut self, block: BlockRef) {
+        self.stack
+            .extend(self.ctx.block(block).ops.iter().rev().copied());
+    }
+}
+
+impl Iterator for Preorder<'_> {
+    type Item = OpRef;
+
+    fn next(&mut self) -> Option<OpRef> {
+        if let Some(last) = self.last.take() {
+            let regions: RegionList = self.ctx.op_regions(last).collect();
+            for &region in regions.iter().rev() {
+                self.push_region(region);
+            }
+        }
+        let op = self.stack.pop()?;
+        self.last = Some(op);
+        Some(op)
+    }
 }
 
 /// Walk operations of a specific dialect type in a region.
@@ -204,6 +297,160 @@ mod tests {
             ControlFlow::Continue(WalkAction::Advance)
         });
         assert_eq!(count, 2);
+    }
+
+    const NESTED_IF: &str = r#"core.module @test {
+  func.func @f(%c: core.i1) -> core.i32 {
+    %a = arith.constant 1 : core.i32
+    %b = arith.constant 2 : core.i32
+    %r = scf.if %c -> (core.i32) {
+      scf.yield %a
+    } else {
+      scf.yield %b
+    }
+    func.return %r
+  }
+}"#;
+
+    fn names(ctx: &IrContext, ops: &[OpRef]) -> Vec<String> {
+        ops.iter()
+            .map(|&op| ctx.op(op).name.display(ctx).to_string())
+            .collect()
+    }
+
+    #[test]
+    fn skip_leaves_out_the_nested_operations_of_one_operation() {
+        use crate::parser::parse_test_module;
+
+        let mut ctx = IrContext::new();
+        let module = parse_test_module(&mut ctx, NESTED_IF);
+        let is_if = |ctx: &IrContext, op: OpRef| ctx.op(op).name.is(ctx, "scf.if");
+        let expected = [
+            "core.module",
+            "func.func",
+            "arith.constant",
+            "arith.constant",
+            "scf.if",
+            "func.return",
+        ];
+
+        let mut walked = Vec::new();
+        let _ = walk_op::<()>(&ctx, module.op(), &mut |op| {
+            walked.push(op);
+            ControlFlow::Continue(if is_if(&ctx, op) {
+                WalkAction::Skip
+            } else {
+                WalkAction::Advance
+            })
+        });
+        assert_eq!(names(&ctx, &walked), expected);
+
+        let mut ops = preorder(&ctx, module.op());
+        let mut iterated = Vec::new();
+        while let Some(op) = ops.next() {
+            iterated.push(op);
+            if is_if(&ctx, op) {
+                ops.skip_subtree();
+            }
+        }
+        assert_eq!(iterated, walked);
+    }
+
+    #[test]
+    fn walk_does_not_recurse_into_deep_nesting() {
+        let (mut ctx, loc) = test_ctx();
+        let depth = 200_000;
+        let leaf = OperationDataBuilder::new(loc, "test.leaf").build(&mut ctx);
+        let mut inner = ctx.create_op(leaf);
+        for _ in 0..depth {
+            let block = ctx.create_block(BlockData {
+                location: loc,
+                args: vec![],
+                ops: smallvec![],
+                parent_region: None,
+            });
+            ctx.push_op(block, inner);
+            let region = ctx.create_region(RegionData {
+                location: loc,
+                blocks: smallvec![block],
+                parent_op: None,
+            });
+            let data = OperationDataBuilder::new(loc, "test.wrap")
+                .region(region)
+                .build(&mut ctx);
+            inner = ctx.create_op(data);
+        }
+
+        let mut visited = 0;
+        let _ = walk_op::<()>(&ctx, inner, &mut |_| {
+            visited += 1;
+            ControlFlow::Continue(WalkAction::Advance)
+        });
+        assert_eq!(visited, depth + 1);
+    }
+
+    #[test]
+    fn preorder_visits_each_operation_before_its_nested_ones() {
+        use crate::parser::parse_test_module;
+
+        let mut ctx = IrContext::new();
+        let module = parse_test_module(
+            &mut ctx,
+            r#"core.module @test {
+  func.func @f(%c: core.i1) -> core.i32 {
+    %a = arith.constant 1 : core.i32
+    %b = arith.constant 2 : core.i32
+    %r = scf.if %c -> (core.i32) {
+      scf.yield %a
+    } else {
+      scf.yield %b
+    }
+    func.return %r
+  }
+  func.func @g() -> core.i32 {
+    %0 = arith.constant 3 : core.i32
+    func.return %0
+  }
+}"#,
+        );
+        let nested = [
+            "func.func",
+            "arith.constant",
+            "arith.constant",
+            "scf.if",
+            "scf.yield",
+            "scf.yield",
+            "func.return",
+            "func.func",
+            "arith.constant",
+            "func.return",
+        ];
+
+        let ops: Vec<_> = preorder(&ctx, module.op()).collect();
+        assert_eq!(ops[0], module.op());
+        assert_eq!(names(&ctx, &ops[1..]), nested);
+
+        let body = module.body(&ctx).expect("module has a body");
+        let region_ops: Vec<_> = preorder_region(&ctx, body).collect();
+        assert_eq!(region_ops, ops[1..]);
+
+        fn record(walked: &mut Vec<OpRef>) -> impl FnMut(OpRef) -> ControlFlow<(), WalkAction> {
+            |op| {
+                walked.push(op);
+                ControlFlow::Continue(WalkAction::Advance)
+            }
+        }
+        let mut walked = Vec::new();
+        let _ = walk_op(&ctx, module.op(), &mut record(&mut walked));
+        assert_eq!(walked, ops);
+        walked.clear();
+        let _ = walk_region(&ctx, body, &mut record(&mut walked));
+        assert_eq!(walked, ops[1..]);
+        let f_body = ctx.op_region(ops[1], 0).expect("@f has a body");
+        let f_entry = ctx.region(f_body).blocks[0];
+        walked.clear();
+        let _ = walk_block(&ctx, f_entry, &mut record(&mut walked));
+        assert_eq!(walked, ops[2..8]);
     }
 
     #[test]
