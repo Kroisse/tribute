@@ -23,7 +23,9 @@ use trunk_ir::refs::{OpRef, TypeRef};
 use trunk_ir::rewrite::{
     Module, OpRewritePattern, PatternApplicator, PatternRewriter, RewritePattern, TypeConverter,
 };
-use trunk_ir::transforms::boolean_signed::BooleanSignedArithPattern;
+use trunk_ir::transforms::boolean_signed::{
+    BooleanDivsiPattern, BooleanRemsiPattern, BooleanShrsiPattern,
+};
 use trunk_ir::types::Attribute;
 
 /// Lower arith dialect to wasm dialect using arena IR.
@@ -34,7 +36,9 @@ pub fn lower(ctx: &mut IrContext, module: Module, type_converter: TypeConverter)
     // Signed boolean arithmetic becomes the unsigned arithmetic that reads
     // a `core.i1` held as 0 or 1.
     PatternApplicator::new(TypeConverter::new())
-        .add_pattern(BooleanSignedArithPattern)
+        .add_pattern(BooleanDivsiPattern)
+        .add_pattern(BooleanRemsiPattern)
+        .add_pattern(BooleanShrsiPattern)
         .apply_partial(ctx, module);
     let applicator = PatternApplicator::new(type_converter)
         .add_pattern(ArithIndexPattern)

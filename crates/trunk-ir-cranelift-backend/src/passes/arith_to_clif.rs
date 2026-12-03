@@ -27,7 +27,9 @@ use trunk_ir::rewrite::{
     ConversionError, ConversionTarget, Module, OpRewritePattern, PatternApplicator,
     PatternRewriter, RewritePattern, TypeConverter,
 };
-use trunk_ir::transforms::boolean_signed::BooleanSignedArithPattern;
+use trunk_ir::transforms::boolean_signed::{
+    BooleanDivsiPattern, BooleanRemsiPattern, BooleanShrsiPattern,
+};
 use trunk_ir::types::{Attribute, TypeDataBuilder};
 
 /// Lower arith dialect to clif dialect.
@@ -41,7 +43,9 @@ pub fn lower(
     PatternApplicator::new(TypeConverter::new())
         .add_pattern(BooleanSignedCmpPattern)
         .add_pattern(BooleanSignedConversionPattern)
-        .add_pattern(BooleanSignedArithPattern)
+        .add_pattern(BooleanDivsiPattern)
+        .add_pattern(BooleanRemsiPattern)
+        .add_pattern(BooleanShrsiPattern)
         .apply_partial(ctx, module);
     let applicator = PatternApplicator::new(type_converter)
         .with_auto_type_conversion(true)
