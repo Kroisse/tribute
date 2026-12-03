@@ -304,59 +304,71 @@ fn select(ctx: &mut IrContext, module: Module) -> Result<(), SelectionError> {
         ctx.block_mut(block).args[index].attrs = attrs;
     }
 
-    for op in ops {
-        place_box_access(ctx, op)?;
+    // Every built value is boxed before any read is placed, so a read sees
+    // a box whatever order the blocks are listed in.
+    for &op in &ops {
+        box_built_value(ctx, op)?;
+    }
+    for &op in &ops {
+        unbox_accessed_value(ctx, op);
         cast_boxes(ctx, op);
     }
     record_boxed_structs(ctx, module);
     Ok(())
 }
 
-/// Unbox the aggregate `op` accesses and box the aggregate it builds.
-fn place_box_access(ctx: &mut IrContext, op: OpRef) -> Result<(), SelectionError> {
-    let Some(access) = DynValueAccess::get(ctx, op) else {
+/// Put the aggregate `op` builds into a box.
+fn box_built_value(ctx: &mut IrContext, op: OpRef) -> Result<(), SelectionError> {
+    if !DynValueAccess::get(ctx, op).is_some_and(|access| access.builds(ctx)) {
         return Ok(());
-    };
+    }
     let block = op
         .parent_block(ctx)
-        .expect("an operation that accesses a value belongs to a block");
-    let location = ctx.op(op).location;
-    if let Some(index) = access.accessed_operand(ctx) {
-        let accessed = ctx.op_operands(op)[index as usize];
-        // A box this pass just put a value into gives that value back, so
-        // later struct read forwarding still sees the construction.
-        let just_boxed = match ctx.value_def(accessed) {
-            ValueDef::OpResult(producer, _) => heap::BoxValue::from_op(ctx, producer)
-                .ok()
-                .map(|boxed| boxed.value(ctx)),
-            ValueDef::BlockArg(..) => None,
-        };
-        if let Some(value) = just_boxed {
-            ctx.set_op_operand(op, index, value);
-        } else if heap::Box::matches(ctx, ctx.value_ty(accessed)) {
-            let unboxed = heap::UnboxValue::operands(accessed).build(ctx, location);
-            ctx.insert_op_before(block, op, unboxed.op_ref());
-            ctx.set_op_operand(op, index, unboxed.result(ctx));
-        }
-    }
-    if access.builds(ctx) {
-        let value: ValueRef = ctx.op_result(op, 0);
-        let boxed_ty = box_of(ctx, ctx.value_ty(value))?;
-        let boxed = heap::BoxValue::operands(value)
-            .results(boxed_ty)
-            .build(ctx, location);
-        let ops = &ctx.block(block).ops;
-        let after = ops
-            .iter()
-            .position(|&candidate| candidate == op)
-            .and_then(|position| ops.get(position + 1).copied())
-            .expect("a value-building operation is followed by its block's terminator");
-        ctx.insert_op_before(block, after, boxed.op_ref());
-        let result = boxed.result(ctx);
-        ctx.replace_all_uses(value, result);
-        ctx.set_op_operand(boxed.op_ref(), 0, value);
-    }
+        .expect("a value-building operation belongs to a block");
+    let value: ValueRef = ctx.op_result(op, 0);
+    let boxed_ty = box_of(ctx, ctx.value_ty(value))?;
+    let boxed = heap::BoxValue::operands(value)
+        .results(boxed_ty)
+        .build(ctx, ctx.op(op).location);
+    let ops = &ctx.block(block).ops;
+    let after = ops
+        .iter()
+        .position(|&candidate| candidate == op)
+        .and_then(|position| ops.get(position + 1).copied())
+        .expect("a value-building operation is followed by its block's terminator");
+    ctx.insert_op_before(block, after, boxed.op_ref());
+    let result = boxed.result(ctx);
+    ctx.replace_all_uses(value, result);
+    ctx.set_op_operand(boxed.op_ref(), 0, value);
     Ok(())
+}
+
+/// Take the aggregate `op` accesses out of its box.
+fn unbox_accessed_value(ctx: &mut IrContext, op: OpRef) {
+    let Some(index) = DynValueAccess::get(ctx, op).and_then(|access| access.accessed_operand(ctx))
+    else {
+        return;
+    };
+    let accessed = ctx.op_operands(op)[index as usize];
+    // A box this pass just put a value into gives that value back, so later
+    // struct read forwarding still sees the construction. That value
+    // dominates the box, which dominates this read.
+    let just_boxed = match ctx.value_def(accessed) {
+        ValueDef::OpResult(producer, _) => heap::BoxValue::from_op(ctx, producer)
+            .ok()
+            .map(|boxed| boxed.value(ctx)),
+        ValueDef::BlockArg(..) => None,
+    };
+    if let Some(value) = just_boxed {
+        ctx.set_op_operand(op, index, value);
+    } else if heap::Box::matches(ctx, ctx.value_ty(accessed)) {
+        let block = op
+            .parent_block(ctx)
+            .expect("an operation that accesses a value belongs to a block");
+        let unboxed = heap::UnboxValue::operands(accessed).build(ctx, ctx.op(op).location);
+        ctx.insert_op_before(block, op, unboxed.op_ref());
+        ctx.set_op_operand(op, index, unboxed.result(ctx));
+    }
 }
 
 /// Replace an unrealized cast between two boxes that `heap.cast` relates,
@@ -541,6 +553,28 @@ mod tests {
         );
         assert!(output.contains("adt.struct_get %1"), "{output}");
         assert!(!output.contains("heap.unbox_value"), "{output}");
+    }
+
+    #[test]
+    fn a_read_listed_before_the_value_it_reads_still_unboxes() {
+        // `^read` is listed before `^build`, which dominates it.
+        let output = selected(
+            r#"core.module @test {
+  !A = adt.array<core.i32>
+  func.func @f(%x: core.i32) -> core.index {
+    ^entry:
+      cf.br [^build]
+    ^read:
+      %n = adt.array_len %a : core.index
+      func.return %n
+    ^build:
+      %a = adt.array_of %x, %x {type = !A} : !A
+      cf.br [^read]
+  }
+}"#,
+        );
+        assert!(output.contains("adt.array_len %"), "{output}");
+        assert!(output.contains("heap.box_value"), "{output}");
     }
 
     #[test]
