@@ -21,7 +21,8 @@ use trunk_ir::analysis::AnalysisCache;
 use trunk_ir::dialect::core;
 use trunk_ir::op_def::OpDef;
 use trunk_ir::op_interface::{
-    CallLike, CallableExit, DynCallableExit, DynRegionBranch, RegionBranchPoint, RegionSuccessor,
+    CallOp, CallableExit, Callee, DynCallableExit, DynRegionBranch, RegionBranchPoint,
+    RegionSuccessor,
 };
 use trunk_ir::op_schema::OpSchema;
 use trunk_ir::ops::{DialectOp, DialectType};
@@ -480,7 +481,7 @@ mod tribute_control {
     /// - **Location:** the source call span, including the callee and the
     ///   arguments.
     #[verify]
-    #[implements(CallLike, CallableResultOrigin)]
+    #[implements(CallOp, CallableResultOrigin)]
     #[asm_format(callee "(" args ")" attr_dict ":" functional_type(args, result))]
     fn call(
         callee: Attr<SymbolRef>,
@@ -581,7 +582,7 @@ mod tribute_control {
     ///   the call.
     #[verify]
     #[flags(Terminator)]
-    #[implements(CallLike, CallableExit, LocalValidation)]
+    #[implements(CallOp, CallableExit, LocalValidation)]
     #[asm_format(callee "(" args ")" attr_dict ":" functional_type(args))]
     fn tail_call(callee: Attr<SymbolRef>, row_args: Option<Attr<[Row]>>, args: Variadic<_>) {}
 

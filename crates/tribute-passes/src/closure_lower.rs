@@ -35,7 +35,7 @@ use trunk_ir::analysis::AnalysisCache;
 use trunk_ir::context::IrContext;
 use trunk_ir::dialect::core;
 use trunk_ir::dialect::func;
-use trunk_ir::op_interface::DynIndirectCallLike;
+use trunk_ir::op_interface::{Callee, DynCallOp, DynIndirectCallLike};
 use trunk_ir::ops::{DialectOp, DialectType};
 use trunk_ir::pass::{Pass, PassRunResult};
 use trunk_ir::refs::{OpRef, TypeRef, ValueRef};
@@ -489,8 +489,10 @@ fn tagged_closure_transfers_are_legal(ctx: &mut IrContext, func_op: func::Func) 
         if func::Func::matches(ctx, op) {
             return ControlFlow::Continue(WalkAction::Skip);
         }
-        if let Some(call) = DynIndirectCallLike::get(ctx, op) {
-            transfers.push(call);
+        if let Some(call) = DynCallOp::get(ctx, op)
+            && let Callee::Value(callee) = call.callable_for_callee(ctx)
+        {
+            transfers.push((op, callee, call.arg_operands(ctx).to_vec()));
         }
         ControlFlow::Continue(WalkAction::Advance)
     });
@@ -498,13 +500,7 @@ fn tagged_closure_transfers_are_legal(ctx: &mut IrContext, func_op: func::Func) 
         return true;
     }
 
-    transfers.into_iter().all(|call| {
-        let op = call.op();
-        let callee = call.indirect_callee(ctx);
-        let args = call.indirect_arguments(ctx).map(<[_]>::to_vec);
-        let (Some(callee), Some(args)) = (callee, args) else {
-            return false;
-        };
+    transfers.into_iter().all(|(op, callee, args)| {
         if physical_closure_type_for_callee(ctx, callee).is_none() {
             return true;
         }

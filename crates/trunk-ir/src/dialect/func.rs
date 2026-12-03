@@ -3,40 +3,15 @@
 use crate::attr_kind::SymbolRef;
 use crate::op_flag::{IsolatedFromAbove, Pure, Terminator};
 use crate::op_interface::{
-    self, CallableExit, CallableOwner, ControlFlowInterfaceError, IndirectCallLike,
+    self, CallOp, CallableExit, CallableOwner, Callee, ControlFlowInterfaceError, IndirectCallLike,
 };
 use crate::ops::{DialectOp, DialectType};
 use crate::parser::{AsmParser, ParseResult};
-use crate::{Attribute, AttributeMap, IrContext, SymbolPath, TypeDataBuilder, TypeRef};
+use crate::{Attribute, AttributeMap, IrContext, TypeDataBuilder, TypeRef};
 
 /// The exact callable signature retained after a typed indirect callee becomes
 /// a runtime function or table index.
 const INDIRECT_CALL_SIGNATURE_ATTR: &str = "signature";
-
-/// Shared accessors for function calls with ordinary results or arguments.
-///
-/// This is a static Rust interface over the four `func.*call*` operations;
-/// it does not participate in dynamic operation dispatch.
-pub trait CallLike: crate::ops::DialectOp {
-    /// Arguments supplied to the callable, excluding an indirect callee.
-    fn call_args<'a>(&self, ctx: &'a crate::IrContext) -> &'a [crate::ValueRef];
-
-    /// Result types produced by this call.
-    fn call_result_types<'a>(&self, ctx: &'a crate::IrContext) -> &'a [crate::TypeRef] {
-        ctx.op_result_types(self.op_ref())
-    }
-}
-
-/// Marker and resultless query for proper-tail transfers.
-///
-/// Exact callable signatures belong only to `IndirectCallLike`, keeping
-/// CPS/tail legality independent from indirect-call metadata.
-pub trait TailCallLike: CallLike {
-    /// Proper tail transfers cannot produce SSA results.
-    fn is_resultless(&self, ctx: &crate::IrContext) -> bool {
-        self.call_result_types(ctx).is_empty()
-    }
-}
 
 #[trunk_ir::dialect]
 mod func {
@@ -67,13 +42,13 @@ mod func {
     /// ```text
     /// %r = func.call @f(%a, %b) : (core.i32, core.i64) -> core.i32
     /// ```
-    #[implements(op_interface::CallLike)]
+    #[implements(CallOp)]
     #[asm_format(callee "(" args ")" attr_dict ":" functional_type(args, results))]
     fn call(callee: Attr<SymbolRef>, args: Variadic<_>) -> Variadic<_> {}
 
     #[verify]
     #[asm_format(callee "(" args ")" attr_dict ":" signature(signature))]
-    #[implements(IndirectCallLike)]
+    #[implements(CallOp, IndirectCallLike)]
     fn call_indirect<S: FuncSig>(
         signature: Attr<TypeOf<S>>,
         callee: Value<_>,
@@ -87,14 +62,14 @@ mod func {
     /// func.tail_call @f(%a) : (core.i32) -> ()
     /// ```
     #[flags(Terminator)]
-    #[implements(CallableExit, op_interface::CallLike)]
+    #[implements(CallableExit, CallOp)]
     #[asm_format(callee "(" args ")" attr_dict ":" functional_type(args))]
     fn tail_call(callee: Attr<SymbolRef>, args: Variadic<_>) {}
 
     #[verify]
     #[asm_format(callee "(" args ")" attr_dict ":" signature(signature))]
     #[flags(Terminator)]
-    #[implements(CallableExit, IndirectCallLike)]
+    #[implements(CallableExit, CallOp, IndirectCallLike)]
     fn tail_call_indirect<S: FuncSig>(
         signature: Attr<TypeOf<S>>,
         callee: Value<_>,
@@ -685,14 +660,22 @@ pub fn func_sig_with_attrs(
         .expect("func.func_sig constructor must produce a valid type")
 }
 
-impl CallLike for Call {
-    fn call_args<'a>(&self, ctx: &'a crate::IrContext) -> &'a [crate::ValueRef] {
+impl CallOp for Call {
+    fn callable_for_callee<'a>(&self, ctx: &'a IrContext) -> Callee<'a> {
+        Callee::Symbol(self.callee(ctx))
+    }
+
+    fn arg_operands<'a>(&self, ctx: &'a IrContext) -> &'a [crate::ValueRef] {
         self.args(ctx)
     }
 }
 
-impl CallLike for CallIndirect {
-    fn call_args<'a>(&self, ctx: &'a crate::IrContext) -> &'a [crate::ValueRef] {
+impl CallOp for CallIndirect {
+    fn callable_for_callee<'a>(&self, ctx: &'a IrContext) -> Callee<'a> {
+        Callee::Value(self.callee(ctx))
+    }
+
+    fn arg_operands<'a>(&self, ctx: &'a IrContext) -> &'a [crate::ValueRef] {
         self.args(ctx)
     }
 }
@@ -774,16 +757,22 @@ fn verify_typed_callee(
     Ok(())
 }
 
-impl CallLike for TailCall {
-    fn call_args<'a>(&self, ctx: &'a crate::IrContext) -> &'a [crate::ValueRef] {
+impl CallOp for TailCall {
+    fn callable_for_callee<'a>(&self, ctx: &'a IrContext) -> Callee<'a> {
+        Callee::Symbol(self.callee(ctx))
+    }
+
+    fn arg_operands<'a>(&self, ctx: &'a IrContext) -> &'a [crate::ValueRef] {
         self.args(ctx)
     }
 }
 
-impl TailCallLike for TailCall {}
+impl CallOp for TailCallIndirect {
+    fn callable_for_callee<'a>(&self, ctx: &'a IrContext) -> Callee<'a> {
+        Callee::Value(self.callee(ctx))
+    }
 
-impl CallLike for TailCallIndirect {
-    fn call_args<'a>(&self, ctx: &'a crate::IrContext) -> &'a [crate::ValueRef] {
+    fn arg_operands<'a>(&self, ctx: &'a IrContext) -> &'a [crate::ValueRef] {
         self.args(ctx)
     }
 }
@@ -797,8 +786,6 @@ impl IndirectCallLike for TailCallIndirect {
         set_indirect_call_signature(ctx, self.op_ref(), signature)
     }
 }
-
-impl TailCallLike for TailCallIndirect {}
 
 impl CallableExit for Return {
     fn returns_to_caller(&self, _ctx: &crate::IrContext) -> bool {
@@ -865,17 +852,6 @@ impl CallableExit for Unreachable {
 }
 
 impl CallableExit for Trap {}
-
-impl op_interface::CallLike for Call {
-    fn direct_callee<'a>(&self, ctx: &'a IrContext) -> &'a SymbolPath {
-        self.callee(ctx)
-    }
-}
-impl op_interface::CallLike for TailCall {
-    fn direct_callee<'a>(&self, ctx: &'a IrContext) -> &'a SymbolPath {
-        self.callee(ctx)
-    }
-}
 
 /// Attach an exact callable contract to a `func` indirect transfer.
 ///
@@ -947,7 +923,7 @@ impl op_interface::SymbolDefinition for Func {
 mod tests {
     use super::*;
     use crate::SymbolPath;
-    use crate::op_interface::{DynCallableExit, DynIndirectCallLike};
+    use crate::op_interface::{Callee, DynCallOp, DynCallableExit, DynIndirectCallLike};
     use crate::ops::DialectOp;
     use crate::parser::parse_test_module;
 
@@ -1187,13 +1163,16 @@ mod tests {
             .ops[0];
 
         for op in [ordinary_op, tail_op] {
-            let call = DynIndirectCallLike::get(&ctx, op).expect("indirect call");
+            let indirect = DynIndirectCallLike::get(&ctx, op).expect("indirect call");
+            assert!(indirect.exact_signature(&ctx).is_some());
+            let call = DynCallOp::get(&ctx, op).expect("call");
             let operands = ctx.op_operands(op);
-            assert!(call.exact_signature(&ctx).is_some());
-            assert_eq!(call.indirect_callee(&ctx), Some(operands[0]));
-            assert_eq!(call.indirect_arguments(&ctx), Some(&operands[1..]));
+            assert_eq!(call.callable_for_callee(&ctx), Callee::Value(operands[0]));
+            assert_eq!(call.arg_operands(&ctx), &operands[1..]);
         }
         assert!(DynIndirectCallLike::get(&ctx, direct_op).is_none());
+        let direct = DynCallOp::get(&ctx, direct_op);
+        assert!(direct.is_none(), "func.return is not a call");
     }
 
     #[test]
@@ -1349,8 +1328,8 @@ mod result_list_tests {
             let indirect = CallIndirect::operands(callee, [])
                 .signature(signature)
                 .build(&mut ctx, loc);
-            assert_eq!(direct.call_result_types(&ctx), results);
-            assert_eq!(indirect.call_result_types(&ctx), results);
+            assert_eq!(ctx.op_result_types(direct.op_ref()), results);
+            assert_eq!(ctx.op_result_types(indirect.op_ref()), results);
             assert_eq!(direct.single_result(&ctx).is_some(), results.len() == 1);
         }
     }

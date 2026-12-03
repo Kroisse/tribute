@@ -17,7 +17,7 @@ use tribute_ir::dialect::{ability, closure, effect, heap, tribute_rt};
 use trunk_ir::analysis::AnalysisCache;
 use trunk_ir::context::{BlockArgData, IrContext};
 use trunk_ir::dialect::{arith, core, func, scf};
-use trunk_ir::op_interface::DynIndirectCallLike;
+use trunk_ir::op_interface::{Callee, DynCallOp, DynIndirectCallLike};
 use trunk_ir::ops::{DialectOp, DialectType, VariadicResults};
 use trunk_ir::pass::{Pass, PassRunResult};
 use trunk_ir::refs::{BlockRef, OpRef, TypeRef, ValueRef};
@@ -210,10 +210,11 @@ pub(crate) fn lower_cps_signatures_to_physical(
         // Transfers were validated against their callee above. Closure
         // lowering still reads the convention of a closure transfer; no later
         // pass reads any other transfer's.
-        if is_transfer(converter.ctx, op)
+        if let Some(call) = DynCallOp::get(converter.ctx, op)
             && exact_convention(converter.ctx, op)?.is_some()
-            && indirect
-                .and_then(|call| call.indirect_callee(converter.ctx))
+            && call
+                .callable_for_callee(converter.ctx)
+                .value()
                 .is_none_or(|callee| {
                     crate::closure_lower::physical_closure_type_for_callee(converter.ctx, callee)
                         .is_none()
@@ -1475,9 +1476,10 @@ fn validate_transfers(
             .and_then(|signature| func::FuncSig::from_type_ref(ctx, signature))
             .expect("a schema-valid indirect transfer declares a func signature");
         let signature = callable.as_type_ref();
-        let callee = call
-            .indirect_callee(ctx)
-            .ok_or_else(|| TargetAbiError::new("target ABI: indirect transfer lacks callee"))?;
+        let transfer = DynCallOp::get(ctx, op).expect("an indirect call implements CallOp");
+        let Callee::Value(callee) = transfer.callable_for_callee(ctx) else {
+            unreachable!("an indirect call calls a value");
+        };
         // A closure callee's type is not its entry ABI, so only a function
         // pointer's type is compared with the signature.
         let callee_type = ctx.value_ty(callee);
@@ -1486,9 +1488,7 @@ fn validate_transfers(
                 "target ABI: indirect signature differs from typed callee",
             ));
         }
-        let args = call.indirect_arguments(ctx).ok_or_else(|| {
-            TargetAbiError::new("target ABI: indirect transfer has malformed operands")
-        })?;
+        let args = transfer.arg_operands(ctx);
         if !operands_match(ctx, args, callable.inputs(ctx)) {
             return Err(TargetAbiError::new(
                 "target ABI: indirect transfer operands differ from exact callable signature",
@@ -1513,13 +1513,6 @@ fn validate_transfers(
         }
     }
     Ok(())
-}
-
-fn is_transfer(ctx: &IrContext, op: OpRef) -> bool {
-    func::Call::matches(ctx, op)
-        || func::TailCall::matches(ctx, op)
-        || func::CallIndirect::matches(ctx, op)
-        || func::TailCallIndirect::matches(ctx, op)
 }
 
 fn operands_match(ctx: &IrContext, operands: &[ValueRef], params: &[TypeRef]) -> bool {
@@ -2170,7 +2163,7 @@ mod tests {
                 // Every internal signature gains the tail machine
                 // convention; only its results matter here.
                 let mut attributes = ctx.op(op).attributes.clone();
-                if is_transfer(&ctx, op) {
+                if DynCallOp::get(&ctx, op).is_some() {
                     attributes
                         .view_mut(&mut ctx)
                         .remove(CALLING_CONVENTION_ATTR);

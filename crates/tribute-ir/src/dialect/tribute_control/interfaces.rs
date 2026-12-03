@@ -2,14 +2,23 @@
 
 use super::*;
 
-impl CallLike for Call {
-    fn direct_callee<'a>(&self, ctx: &'a IrContext) -> &'a SymbolPath {
-        self.callee(ctx)
+impl CallOp for Call {
+    fn callable_for_callee<'a>(&self, ctx: &'a IrContext) -> Callee<'a> {
+        Callee::Symbol(self.callee(ctx))
+    }
+
+    fn arg_operands<'a>(&self, ctx: &'a IrContext) -> &'a [ValueRef] {
+        self.args(ctx)
     }
 }
-impl CallLike for TailCall {
-    fn direct_callee<'a>(&self, ctx: &'a IrContext) -> &'a SymbolPath {
-        self.callee(ctx)
+
+impl CallOp for TailCall {
+    fn callable_for_callee<'a>(&self, ctx: &'a IrContext) -> Callee<'a> {
+        Callee::Symbol(self.callee(ctx))
+    }
+
+    fn arg_operands<'a>(&self, ctx: &'a IrContext) -> &'a [ValueRef] {
+        self.args(ctx)
     }
 }
 

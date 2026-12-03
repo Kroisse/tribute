@@ -13,7 +13,7 @@ use tracing::debug;
 use trunk_ir::OpName;
 use trunk_ir::context::IrContext;
 use trunk_ir::dialect::func;
-use trunk_ir::op_interface::DynIndirectCallLike;
+use trunk_ir::op_interface::{DynCallOp, DynIndirectCallLike};
 use trunk_ir::ops::DialectType;
 use trunk_ir::refs::OpRef;
 use trunk_ir::rewrite::{
@@ -89,7 +89,7 @@ impl RewritePattern for IndirectCallSignaturePattern {
         let signature = func::FuncSig::from_type_ref(ctx, signature_ty)?;
         let declared = signature.inputs(ctx).to_vec();
         let results = signature.results(ctx).to_vec();
-        let arguments = call.indirect_arguments(ctx)?;
+        let arguments = DynCallOp::get(ctx, op)?.arg_operands(ctx);
         let arguments: Vec<_> = arguments.iter().map(|&arg| ctx.value_ty(arg)).collect();
         rewriter.ensure(
             arguments.len() == declared.len(),

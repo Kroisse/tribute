@@ -4,7 +4,7 @@ use super::facts::{
     is_internal_closure_layout, root_value,
 };
 use super::*;
-use trunk_ir::op_interface::DynIndirectCallLike;
+use trunk_ir::op_interface::{Callee, DynCallOp, DynIndirectCallLike};
 
 pub(super) struct ActionInputs<'a> {
     pub facts: &'a NativeOwnershipFunctionFacts,
@@ -468,12 +468,8 @@ impl ActionPlanner<'_> {
         if let Some(roles) = operand_roles(self.ir, op)? {
             return self.plan_operand_roles(op, &roles);
         }
-        if func::Call::matches(self.ir, op)
-            || func::CallIndirect::matches(self.ir, op)
-            || func::TailCall::matches(self.ir, op)
-            || func::TailCallIndirect::matches(self.ir, op)
-        {
-            return self.plan_call(op, transferred);
+        if let Some(call) = DynCallOp::get(self.ir, op) {
+            return self.plan_call(call, transferred);
         }
         if func::Return::matches(self.ir, op) {
             let mut counts = HashMap::<ValueRef, u32>::default();
@@ -762,22 +758,17 @@ fn is_closure_alias(ctx: &IrContext, value: ValueRef) -> bool {
 impl ActionPlanner<'_> {
     fn plan_call(
         &mut self,
-        op: OpRef,
+        call: DynCallOp,
         transferred: &mut HashSet<ValueRef>,
     ) -> Result<(), OwnershipPlanError> {
-        let indirect = DynIndirectCallLike::get(self.ir, op);
+        let op = call.op();
         let tail =
             func::TailCall::matches(self.ir, op) || func::TailCallIndirect::matches(self.ir, op);
-        let operands = self.ir.op_operands(op);
-        let args = if let Some(call) = indirect {
-            call.indirect_arguments(self.ir)
-                .ok_or_else(|| OwnershipPlanError::new("indirect call has malformed operands"))?
-        } else {
-            operands
-        };
-        let entries = if let Some(call) = indirect {
-            let signature = call
-                .exact_signature(self.ir)
+        let args = call.arg_operands(self.ir);
+        let entries = match call.callable_for_callee(self.ir) {
+            Callee::Value(_) => {
+                let signature = DynIndirectCallLike::get(self.ir, op)
+                .and_then(|call| call.exact_signature(self.ir))
                 .and_then(|ty| func::FuncSig::from_type_ref(self.ir, ty))
                 .ok_or_else(|| {
                     OwnershipPlanError::new(format!(
@@ -790,54 +781,55 @@ impl ActionPlanner<'_> {
                             .collect::<Vec<_>>()
                     ))
                 })?;
-            if signature.inputs(self.ir).len() != args.len() {
-                return Err(OwnershipPlanError::new("indirect call arity is malformed"));
-            }
-            validate_call_contract(self.ir, op, signature, args, self.managed_layouts)?;
-            // The exact signature states the callee's entry contract; an
-            // unmarked managed input has the retained callable contract.
-            signature
-                .inputs(self.ir)
-                .iter()
-                .zip(consumed_inputs(self.ir, signature)?)
-                .map(|(&ty, consumed)| {
-                    if !is_typed_managed_reference(self.ir, ty, self.managed_layouts) {
-                        EntryOwnership::Plain
-                    } else if consumed {
-                        EntryOwnership::Consumed
-                    } else {
-                        EntryOwnership::Retained
-                    }
-                })
-                .collect::<Vec<_>>()
-        } else {
-            let callee = self
-                .ir
-                .op_attrs(op)
-                .get_symbol_ref("callee")
-                .ok_or_else(|| OwnershipPlanError::new("direct call lacks callee identity"))?;
-            let Some(callee_op) = self.module.callee(self.ir, op, callee) else {
-                if args
-                    .iter()
-                    .any(|&value| is_managed_value(self.ir, value, self.managed_layouts))
-                {
-                    return Err(OwnershipPlanError::new(format!(
-                        "unclassified direct call {op:?} to @{callee} carries a managed reference"
-                    )));
+                if signature.inputs(self.ir).len() != args.len() {
+                    return Err(OwnershipPlanError::new("indirect call arity is malformed"));
                 }
-                return Ok(());
-            };
-            let signature = self
-                .ir
-                .op_attrs(callee_op)
-                .get_type("type")
-                .and_then(|ty| func::FuncSig::from_type_ref(self.ir, ty))
-                .ok_or_else(|| OwnershipPlanError::new("direct callee lacks exact signature"))?;
-            validate_call_contract(self.ir, op, signature, args, self.managed_layouts)?;
-            self.entry_contracts
-                .get(&callee_op)
-                .cloned()
-                .ok_or_else(|| OwnershipPlanError::new("callee has no trusted entry contract"))?
+                validate_call_contract(self.ir, op, signature, args, self.managed_layouts)?;
+                // The exact signature states the callee's entry contract; an
+                // unmarked managed input has the retained callable contract.
+                signature
+                    .inputs(self.ir)
+                    .iter()
+                    .zip(consumed_inputs(self.ir, signature)?)
+                    .map(|(&ty, consumed)| {
+                        if !is_typed_managed_reference(self.ir, ty, self.managed_layouts) {
+                            EntryOwnership::Plain
+                        } else if consumed {
+                            EntryOwnership::Consumed
+                        } else {
+                            EntryOwnership::Retained
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            }
+            Callee::Symbol(callee) => {
+                let Some(callee_op) = self.module.callee(self.ir, op, callee) else {
+                    if args
+                        .iter()
+                        .any(|&value| is_managed_value(self.ir, value, self.managed_layouts))
+                    {
+                        return Err(OwnershipPlanError::new(format!(
+                            "unclassified direct call {op:?} to @{callee} carries a managed reference"
+                        )));
+                    }
+                    return Ok(());
+                };
+                let signature = self
+                    .ir
+                    .op_attrs(callee_op)
+                    .get_type("type")
+                    .and_then(|ty| func::FuncSig::from_type_ref(self.ir, ty))
+                    .ok_or_else(|| {
+                        OwnershipPlanError::new("direct callee lacks exact signature")
+                    })?;
+                validate_call_contract(self.ir, op, signature, args, self.managed_layouts)?;
+                self.entry_contracts
+                    .get(&callee_op)
+                    .cloned()
+                    .ok_or_else(|| {
+                        OwnershipPlanError::new("callee has no trusted entry contract")
+                    })?
+            }
         };
         if entries.len() != args.len() {
             return Err(OwnershipPlanError::new(

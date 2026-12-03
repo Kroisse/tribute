@@ -361,7 +361,7 @@ Typed accessors do not check the schema; for an optional region or result,
 inspect the operation before calling the accessor. An interface queried on
 unverified IR, such as `Branch` for the validator, reads attributes fallibly
 and reports failure in its result; an interface queried only on IR that
-satisfies its schema, such as `CallLike`, reads through the accessors.
+satisfies its schema, such as `CallOp`, reads through the accessors.
 
 ### Printing
 
@@ -504,7 +504,7 @@ Each method takes `&self`, then the context (`&IrContext` or
 `&mut IrContext`), and may be generic over lifetimes only; default bodies
 are dispatched like other methods. A result borrowed from the context names
 the context's lifetime, since elision would tie it to `&self`, as
-`direct_callee` does below. The trait hooks a declaration opts into, such as
+`arg_operands` does below. The trait hooks a declaration opts into, such as
 `Verify` and `OpAsmFormat`, take `&self` the same way. `#[implements(..)]`
 registers the implementation by the operation's name, and a missing `impl`
 is reported at its entry. The paths resolve where the `#[dialect]` module is declared.
@@ -531,8 +531,8 @@ such as `DynRegionBranch::value_transfer(ctx, op, point, successor)` and
 directly, getting the handle once when they ask it several things:
 
 ```rust
-let call = DynIndirectCallLike::get(ctx, op)?;
-let (callee, signature) = (call.indirect_callee(ctx)?, call.exact_signature(ctx));
+let call = DynCallOp::get(ctx, op)?;
+let (callee, args) = (call.callable_for_callee(ctx), call.arg_operands(ctx));
 ```
 
 Any crate can declare an interface; an implementation follows the orphan
@@ -833,24 +833,30 @@ A compiler-owned runtime item is identified by its canonical path under
 dictionary through `tribute_ir::metadata`. See
 [the runtime module](../../design/modules.md#compiler-소유-runtime-모듈).
 
-A direct call operation implements the `CallLike`
+A call operation implements the `CallOp`
 [operation interface](#operation-interfaces), declared with
-`#[implements(CallLike)]`, so analyses can tell its callee
-from an address reference. Each implementation names its callee through the
-wrapper's accessor:
+`#[implements(CallOp)]`, as MLIR's `CallOpInterface` is. It names the callee,
+a symbol for a direct call or a value for an indirect one, and the arguments
+through the wrapper's accessors:
 
 ```rust
-impl CallLike for Call {
-    fn direct_callee<'a>(&self, ctx: &'a IrContext) -> &'a SymbolPath {
-        self.callee(ctx)
+impl CallOp for Call {
+    fn callable_for_callee<'a>(&self, ctx: &'a IrContext) -> Callee<'a> {
+        Callee::Symbol(self.callee(ctx))
+    }
+
+    fn arg_operands<'a>(&self, ctx: &'a IrContext) -> &'a [ValueRef] {
+        self.args(ctx)
     }
 }
 
-let callee = DynCallLike::get(ctx, op).map(|call| call.direct_callee(ctx));
+let callee = DynCallOp::get(ctx, op).and_then(|call| call.callable_for_callee(ctx).symbol());
 ```
 
-Every other reference an operation holds takes its target's address, which
-the call graph records as an escape.
+A symbol callee lets analyses tell a call from an address reference: every
+other reference an operation holds takes its target's address, which the call
+graph records as an escape. An indirect call's exact signature is a separate
+interface, `IndirectCallLike`.
 
 Per-parameter attributes (`param_attrs`, see
 [the type model](../../design/ir.md#타입-매개변수-속성)) are built with the
