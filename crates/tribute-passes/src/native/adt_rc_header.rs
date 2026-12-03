@@ -60,10 +60,9 @@ impl<Op: DialectOp> OpRewritePattern for SamePointerPattern<Op> {
         op: Self::Op,
         rewriter: &mut PatternRewriter<'_>,
     ) -> Option<()> {
-        let [operand] = ctx.op_operands(op.op_ref()) else {
-            return None;
-        };
-        rewriter.erase_op(vec![*operand]);
+        // Each of these operations declares exactly one operand.
+        let operand = ctx.op_operands(op.op_ref())[0];
+        rewriter.erase_op(vec![operand]);
         Some(())
     }
 }

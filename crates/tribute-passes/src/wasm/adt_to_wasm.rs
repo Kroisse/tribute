@@ -1068,9 +1068,8 @@ impl<Op: DialectOp> OpRewritePattern for ReferenceCastPattern<Op> {
         rewriter: &mut PatternRewriter<'_>,
     ) -> Option<()> {
         let op = op.op_ref();
-        let [operand] = *ctx.op_operands(op) else {
-            return None;
-        };
+        // Each of these operations declares exactly one operand.
+        let operand = ctx.op_operands(op)[0];
         let result_ty = ctx.op_result_types(op)[0];
         let cast = core::UnrealizedConversionCast::operands(operand)
             .results(result_ty)
