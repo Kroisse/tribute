@@ -215,7 +215,7 @@ pub(crate) fn apply_mutations(
                 .all(|&value| !ctx.has_uses(value))
         );
     }
-    let parent_block = ctx.op(original_op).parent_block;
+    let parent_block = original_op.parent_block(ctx);
 
     // 1. Insert prefix ops before the original op
     if let Some(block) = parent_block {

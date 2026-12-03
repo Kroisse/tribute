@@ -267,7 +267,7 @@ fn target_still_alive<T: DialectOp>(ctx: &IrContext, op: OpRef, pre_attached: bo
     if !T::matches(ctx, op) {
         return false;
     }
-    !pre_attached || ctx.op(op).parent_block.is_some()
+    !pre_attached || op.parent_block(ctx).is_some()
 }
 
 fn collect_targets<T: DialectOp>(ctx: &IrContext, root: OpRef) -> Vec<T> {
@@ -325,15 +325,10 @@ fn verify_ir_invariants(
 }
 
 /// The innermost `core.module` enclosing `op`, including `op` itself.
-fn enclosing_module(ctx: &IrContext, mut op: OpRef) -> Option<Module> {
-    loop {
-        if let Some(module) = Module::new(ctx, op) {
-            return Some(module);
-        }
-        let block = ctx.op(op).parent_block?;
-        let region = ctx.block(block).parent_region?;
-        op = ctx.region(region).parent_op?;
-    }
+fn enclosing_module(ctx: &IrContext, op: OpRef) -> Option<Module> {
+    std::iter::once(op)
+        .chain(op.ancestors(ctx))
+        .find_map(|op| Module::new(ctx, op))
 }
 
 /// One registered step of a [`PassManager`]: a pass on the root, or a nested
@@ -812,10 +807,7 @@ mod tests {
                 target: func::Func,
                 analyses: &mut AnalysisCache,
             ) -> PassRunResult {
-                let module = ctx
-                    .op(target.op_ref())
-                    .parent_block
-                    .and_then(|block| ctx.region(ctx.block(block).parent_region?).parent_op);
+                let module = target.op_ref().parent_op(ctx);
                 let cached = analyses.get_cached::<SymbolTable>(ctx, module.expect("module"));
                 assert!(cached.is_some(), "unchanged IR keeps the earlier analysis");
                 self.observed.set(self.observed.get() + 1);

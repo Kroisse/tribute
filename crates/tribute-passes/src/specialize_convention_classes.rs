@@ -232,9 +232,8 @@ fn has_cps_operations(ctx: &IrContext, module: Module) -> bool {
 
 /// Insert `op` right after `anchor`.
 fn insert_after(ctx: &mut IrContext, anchor: OpRef, op: OpRef) {
-    let block = ctx
-        .op(anchor)
-        .parent_block
+    let block = anchor
+        .parent_block(ctx)
         .expect("an anchor lives in a block");
     let ops = &ctx.block(block).ops;
     let next = ops
@@ -545,7 +544,7 @@ impl Instance<'_> {
             written.push(<CallingConvention as trunk_ir::attr_kind::AttrKind>::write(
                 ctx, convention,
             ));
-            if ctx.region(body).parent_op.is_some() {
+            if body.parent_op(ctx).is_some() {
                 ctx.detach_region(body);
             }
             builder = builder.region(body);
@@ -554,10 +553,7 @@ impl Instance<'_> {
             .attr(tribute_cps::CONVENTIONS_ATTR, Attribute::List(written))
             .build(ctx);
         let replacement = ctx.create_op(data);
-        let block = ctx
-            .op(lambda)
-            .parent_block
-            .expect("a lambda lives in a block");
+        let block = lambda.parent_block(ctx).expect("a lambda lives in a block");
         ctx.insert_op_before(block, lambda, replacement);
         ctx.replace_all_uses(ctx.op_results(lambda)[0], ctx.op_results(replacement)[0]);
         ctx.remove_op_from_block(block, lambda);

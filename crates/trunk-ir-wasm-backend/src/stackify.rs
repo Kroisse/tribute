@@ -109,7 +109,7 @@ impl Stackify {
                     self.dropped.insert(result);
                 } else if pushed.len() == 1
                     && let [only] = uses
-                    && ctx.op(only.user).parent_block == Some(block)
+                    && only.user.parent_block(ctx) == Some(block)
                 {
                     pending.push(Entry {
                         value: result,
@@ -191,7 +191,7 @@ impl BlockOps<'_> {
         match ctx.value_def(value) {
             ValueDef::BlockArg(..) => true,
             ValueDef::OpResult(def, _) => {
-                ctx.op(def).parent_block != Some(self.block)
+                def.parent_block(ctx) != Some(self.block)
                     || self.positions.get(&def).is_some_and(|&at| at < position)
             }
         }

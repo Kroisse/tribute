@@ -80,9 +80,8 @@ pub fn inline_single_call(
 
     if is_tail {
         // Replace the tail-call terminator with an equivalent `func.return`.
-        let caller_block = ctx
-            .op(call_op)
-            .parent_block
+        let caller_block = call_op
+            .parent_block(ctx)
             .ok_or(InlineError::CallOpDetached)?;
         let new_ret = func::Return::operands(ret_values).build(ctx, call_loc);
         ctx.insert_op_before(caller_block, call_op, new_ret.op_ref());
@@ -123,9 +122,8 @@ fn splice_callee_body_before(
         return Err(InlineError::NotAFunc);
     }
 
-    let caller_block = ctx
-        .op(call_op)
-        .parent_block
+    let caller_block = call_op
+        .parent_block(ctx)
         .ok_or(InlineError::CallOpDetached)?;
 
     // Callee body & entry block (must be single-block).
