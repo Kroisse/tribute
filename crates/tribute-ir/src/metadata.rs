@@ -60,15 +60,10 @@ pub fn take_root_entry(ctx: &mut IrContext, module: OpRef) -> Option<SymbolPath>
 /// Whether `op` is the definition its root module names as the entry
 /// function.
 pub fn is_root_entry(ctx: &IrContext, op: OpRef) -> bool {
-    let Some(module) = ctx
-        .op(op)
-        .parent_block
-        .and_then(|block| ctx.block(block).parent_region)
-        .and_then(|region| ctx.region(region).parent_op)
-    else {
+    let Some(module) = op.parent_op(ctx) else {
         return false;
     };
-    let is_root = core::Module::matches(ctx, module) && ctx.op(module).parent_block.is_none();
+    let is_root = core::Module::matches(ctx, module) && module.parent_block(ctx).is_none();
     is_root
         && root_entry(ctx, module)
             .and_then(SymbolPath::as_simple)

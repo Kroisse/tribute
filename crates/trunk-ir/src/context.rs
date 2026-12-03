@@ -120,7 +120,9 @@ pub struct OperationData {
     /// Read through [`IrContext::op_successors`] and change through the
     /// context's successor methods.
     pub(crate) successors: SuccessorList,
-    pub parent_block: Option<BlockRef>,
+    /// Set when a block takes the operation; read through
+    /// [`OpRef::parent_block`].
+    pub(crate) parent_block: Option<BlockRef>,
 }
 
 /// Data for a single SSA value.
@@ -147,7 +149,9 @@ pub struct BlockData {
     pub location: Location,
     pub args: Vec<BlockArgData>,
     pub ops: OpList,
-    pub parent_region: Option<RegionRef>,
+    /// Set when a region takes the block; read through
+    /// [`BlockRef::parent_region`].
+    pub(crate) parent_region: Option<RegionRef>,
 }
 
 /// Data for a region (list of blocks).
@@ -155,7 +159,9 @@ pub struct BlockData {
 pub struct RegionData {
     pub location: Location,
     pub blocks: BlockList,
-    pub parent_op: Option<OpRef>,
+    /// Set when an operation takes the region; read through
+    /// [`RegionRef::parent_op`].
+    pub(crate) parent_op: Option<OpRef>,
 }
 
 /// Why [`IrContext::bind_type_body`] refused a body.
@@ -515,17 +521,6 @@ impl IrContext {
         self.diagnostics.borrow_mut().push(diag);
     }
 
-    /// Report an error diagnostic.
-    pub fn report_error(&self, span: Span, message: impl Into<String>) {
-        self.report(Diagnostic {
-            message: message.into(),
-            span,
-            severity: DiagnosticSeverity::Error,
-            labels: Box::default(),
-            note: None,
-        });
-    }
-
     /// Report a warning diagnostic.
     pub fn report_warning(&self, span: Span, message: impl Into<String>) {
         self.report(Diagnostic {
@@ -537,19 +532,9 @@ impl IrContext {
         });
     }
 
-    /// Take all collected diagnostics, leaving the internal buffer empty.
-    pub fn take_diagnostics(&mut self) -> Vec<Diagnostic> {
-        std::mem::take(self.diagnostics.get_mut())
-    }
-
     /// Return a reference to the collected diagnostics.
     pub fn diagnostics(&self) -> std::cell::Ref<'_, [Diagnostic]> {
         std::cell::Ref::map(self.diagnostics.borrow(), |v| v.as_slice())
-    }
-
-    /// Check whether any diagnostics have been reported.
-    pub fn has_diagnostics(&self) -> bool {
-        !self.diagnostics.borrow().is_empty()
     }
 
     // ========================================================================
@@ -999,11 +984,22 @@ impl IrContext {
     // Block
     // ========================================================================
 
-    /// Create a new block and allocate argument values for it.
-    pub fn create_block(&mut self, data: BlockData) -> BlockRef {
-        let num_args = data.args.len();
+    /// Create a detached block with `args` and no operations, and allocate
+    /// its argument values.
+    pub fn create_block(
+        &mut self,
+        location: Location,
+        args: impl IntoIterator<Item = BlockArgData>,
+    ) -> BlockRef {
+        let args: Vec<BlockArgData> = args.into_iter().collect();
+        let num_args = args.len();
         self.bump_revision();
-        let block = self.blocks.push(data);
+        let block = self.blocks.push(BlockData {
+            location,
+            args,
+            ops: OpList::new(),
+            parent_region: None,
+        });
 
         // Allocate block argument values
         let mut arg_value_list = EntityList::new();
@@ -1189,14 +1185,22 @@ impl IrContext {
     // Region
     // ========================================================================
 
-    /// Create a new region.
+    /// Create a detached region holding `blocks`, and link each block to it.
     ///
     /// # Panics
     ///
-    /// Panics if any block in `data.blocks` already belongs to another region.
-    pub fn create_region(&mut self, data: RegionData) -> RegionRef {
+    /// Panics if any of `blocks` already belongs to another region.
+    pub fn create_region(
+        &mut self,
+        location: Location,
+        blocks: impl IntoIterator<Item = BlockRef>,
+    ) -> RegionRef {
         self.bump_revision();
-        let region = self.regions.push(data);
+        let region = self.regions.push(RegionData {
+            location,
+            blocks: blocks.into_iter().collect(),
+            parent_op: None,
+        });
 
         // Set parent_region on all blocks in this region
         let blocks: BlockList = self.regions[region].blocks.clone();
@@ -1233,6 +1237,58 @@ impl IrContext {
                 self.next_region[before] = after;
             }
         }
+    }
+
+    /// Append a block to the end of a region.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the block already belongs to a region.
+    pub fn push_block(&mut self, region: RegionRef, block: BlockRef) {
+        let pos = self.regions[region].blocks.len();
+        self.insert_block_at(region, pos, block, "push_block");
+    }
+
+    /// Insert a block before `before` in the given region.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the block already belongs to a region, or if `before` is
+    /// not found in the region.
+    pub fn insert_block_before(&mut self, region: RegionRef, before: BlockRef, block: BlockRef) {
+        let pos = self.block_position(region, before, "insert_block_before");
+        self.insert_block_at(region, pos, block, "insert_block_before");
+    }
+
+    pub(crate) fn block_position(
+        &self,
+        region: RegionRef,
+        anchor: BlockRef,
+        caller: &str,
+    ) -> usize {
+        self.regions[region]
+            .blocks
+            .iter()
+            .position(|&b| b == anchor)
+            .unwrap_or_else(|| panic!("{caller}: block {anchor} not found in region {region}"))
+    }
+
+    pub(crate) fn insert_block_at(
+        &mut self,
+        region: RegionRef,
+        pos: usize,
+        block: BlockRef,
+        caller: &str,
+    ) {
+        if let Some(existing) = self.blocks[block].parent_region {
+            panic!(
+                "{caller}: block {block} already belongs to region {existing}; \
+                 detach it from the old region first",
+            );
+        }
+        self.bump_revision();
+        self.regions[region].blocks.insert(pos, block);
+        self.blocks[block].parent_region = Some(region);
     }
 
     /// Get immutable reference to region data.
@@ -1353,12 +1409,7 @@ impl IrContext {
                 .collect();
             let block_loc = self.blocks[src_block].location;
 
-            let new_block = self.create_block(BlockData {
-                location: block_loc,
-                args: arg_data,
-                ops: SmallVec::new(),
-                parent_region: None,
-            });
+            let new_block = self.create_block(block_loc, arg_data);
 
             mapping.map_block(src_block, new_block);
 
@@ -1381,11 +1432,7 @@ impl IrContext {
             }
         }
 
-        self.create_region(RegionData {
-            location: loc,
-            blocks: new_blocks.into(),
-            parent_op: None,
-        })
+        self.create_region(loc, new_blocks)
     }
 
     /// Clone an operation and append it to a destination block.
@@ -1432,6 +1479,102 @@ impl IrContext {
 impl Default for IrContext {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+// ============================================================================
+// Parent queries
+// ============================================================================
+
+impl OpRef {
+    /// The block that contains this operation, as MLIR's `getBlock`. `None`
+    /// for a detached operation.
+    #[inline]
+    pub fn parent_block(self, ctx: &IrContext) -> Option<BlockRef> {
+        ctx.ops[self].parent_block
+    }
+
+    /// The region that contains this operation, as MLIR's
+    /// `getParentRegion`. `None` for a detached operation or one in a
+    /// detached block.
+    #[inline]
+    pub fn parent_region(self, ctx: &IrContext) -> Option<RegionRef> {
+        self.parent_block(ctx)?.parent_region(ctx)
+    }
+
+    /// The operation whose region contains this one, as MLIR's
+    /// `getParentOp`.
+    #[inline]
+    pub fn parent_op(self, ctx: &IrContext) -> Option<OpRef> {
+        self.parent_block(ctx)?.parent_op(ctx)
+    }
+
+    /// The operations enclosing this one, nearest first and `self`
+    /// excluded, up to the root; symbol tables and isolated operations do
+    /// not stop it.
+    pub fn ancestors(self, ctx: &IrContext) -> impl Iterator<Item = OpRef> + '_ {
+        self.ancestors_with_regions(ctx).map(|(_, parent)| parent)
+    }
+
+    /// [`Self::ancestors`] with the region of each that holds the previous
+    /// one: `(region, owner)` pairs, starting with the region that holds
+    /// this operation.
+    pub fn ancestors_with_regions(
+        self,
+        ctx: &IrContext,
+    ) -> impl Iterator<Item = (RegionRef, OpRef)> + '_ {
+        let enclosing = |op: OpRef| {
+            let region = op.parent_region(ctx)?;
+            Some((region, region.parent_op(ctx)?))
+        };
+        std::iter::successors(enclosing(self), move |&(_, owner)| enclosing(owner))
+    }
+
+    /// Whether `other` is this operation or nested in one of its regions, as
+    /// MLIR's `Operation::isAncestor`.
+    pub fn is_ancestor(self, ctx: &IrContext, other: OpRef) -> bool {
+        self == other || self.is_proper_ancestor(ctx, other)
+    }
+
+    /// Whether `other` is nested in one of this operation's regions, as
+    /// MLIR's `Operation::isProperAncestor`.
+    pub fn is_proper_ancestor(self, ctx: &IrContext, other: OpRef) -> bool {
+        other.ancestors(ctx).any(|ancestor| ancestor == self)
+    }
+}
+
+impl BlockRef {
+    /// The region that contains this block, as MLIR's `Block::getParent`.
+    /// `None` for a detached block.
+    #[inline]
+    pub fn parent_region(self, ctx: &IrContext) -> Option<RegionRef> {
+        ctx.blocks[self].parent_region
+    }
+
+    /// The operation whose region contains this block, as MLIR's
+    /// `Block::getParentOp`. `None` for a detached block or one in a
+    /// detached region.
+    #[inline]
+    pub fn parent_op(self, ctx: &IrContext) -> Option<OpRef> {
+        self.parent_region(ctx)?.parent_op(ctx)
+    }
+}
+
+impl RegionRef {
+    /// The operation that owns this region, as MLIR's `Region::getParentOp`.
+    /// `None` for a detached region.
+    #[inline]
+    pub fn parent_op(self, ctx: &IrContext) -> Option<OpRef> {
+        ctx.regions[self].parent_op
+    }
+
+    /// Whether `other` is this region or nested in an operation of it, as
+    /// MLIR's `Region::isAncestor`.
+    pub fn is_ancestor(self, ctx: &IrContext, other: RegionRef) -> bool {
+        std::iter::successors(Some(other), |region| {
+            region.parent_op(ctx)?.parent_region(ctx)
+        })
+        .any(|region| region == self)
     }
 }
 
@@ -1602,7 +1745,7 @@ mod tests {
     use super::*;
     use crate::location::Span;
 
-    use smallvec::{smallvec, smallvec_inline};
+    use smallvec::smallvec_inline;
 
     fn test_location(ctx: &mut IrContext) -> Location {
         let path = ctx.intern_path("file:///test.trb");
@@ -1614,20 +1757,11 @@ mod tests {
     }
 
     fn empty_region(ctx: &mut IrContext, loc: Location) -> RegionRef {
-        ctx.create_region(RegionData {
-            location: loc,
-            blocks: SmallVec::new(),
-            parent_op: None,
-        })
+        ctx.create_region(loc, [])
     }
 
     fn empty_block(ctx: &mut IrContext, loc: Location) -> BlockRef {
-        ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: SmallVec::new(),
-            parent_region: None,
-        })
+        ctx.create_block(loc, [])
     }
 
     fn region_ids(ctx: &IrContext, op: OpRef) -> RegionList {
@@ -1652,11 +1786,7 @@ mod tests {
         assert_eq!(region_ids(&ctx, op), smallvec_inline![a, b, c]);
         assert_eq!(ctx.op_region_count(op), 3);
         assert_eq!(ctx.op_region(op, 2), Some(c));
-        assert!(
-            [a, b, c]
-                .iter()
-                .all(|&r| ctx.region(r).parent_op == Some(op))
-        );
+        assert!([a, b, c].iter().all(|&r| r.parent_op(&ctx) == Some(op)));
 
         // Detaching from the middle, the head, and the tail keeps the rest linked.
         ctx.detach_region(b);
@@ -1666,7 +1796,7 @@ mod tests {
         ctx.push_op_region(op, b);
         ctx.detach_region(b);
         assert_eq!(region_ids(&ctx, op), smallvec_inline![c]);
-        assert_eq!(ctx.region(b).parent_op, None);
+        assert_eq!(b.parent_op(&ctx), None);
 
         // A detached region can be attached elsewhere.
         let name = ctx.intern_op_name("test.op");
@@ -1677,7 +1807,7 @@ mod tests {
 
         ctx.clear_op_regions(op);
         assert!(region_ids(&ctx, op).is_empty());
-        assert_eq!(ctx.region(c).parent_op, None);
+        assert_eq!(c.parent_op(&ctx), None);
         assert_eq!(region_ids(&ctx, other), smallvec_inline![a, b]);
     }
 
@@ -1697,11 +1827,7 @@ mod tests {
         let cloned = region_ids(&ctx, clone);
         assert_eq!(cloned.len(), 3);
         assert!(cloned.iter().all(|r| !regions.contains(r)));
-        assert!(
-            cloned
-                .iter()
-                .all(|&r| ctx.region(r).parent_op == Some(clone))
-        );
+        assert!(cloned.iter().all(|&r| r.parent_op(&ctx) == Some(clone)));
     }
 
     #[test]
@@ -1828,9 +1954,9 @@ mod tests {
         let loc = test_location(&mut ctx);
         let i32_ty = i32_type(&mut ctx);
 
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![
+        let block = ctx.create_block(
+            loc,
+            [
                 BlockArgData {
                     ty: i32_ty,
                     attrs: AttributeMap::new(),
@@ -1840,9 +1966,7 @@ mod tests {
                     attrs: AttributeMap::new(),
                 },
             ],
-            ops: SmallVec::new(),
-            parent_region: None,
-        });
+        );
 
         let args = ctx.block_args(block);
         assert_eq!(args.len(), 2);
@@ -1863,12 +1987,7 @@ mod tests {
         let i32_ty = i32_type(&mut ctx);
 
         // Create a block
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: SmallVec::new(),
-            parent_region: None,
-        });
+        let block = ctx.create_block(loc, []);
 
         // Create an op
         let data = OperationDataBuilder::new(loc, "arith.constant")
@@ -1877,20 +1996,16 @@ mod tests {
         let op = ctx.create_op(data);
 
         // Not in a block yet
-        assert_eq!(ctx.op(op).parent_block, None);
+        assert_eq!(op.parent_block(&ctx), None);
 
         // Push into block
         ctx.push_op(block, op);
-        assert_eq!(ctx.op(op).parent_block, Some(block));
+        assert_eq!(op.parent_block(&ctx), Some(block));
         assert_eq!(ctx.block(block).ops.as_slice(), &[op]);
 
         // Create a region containing the block
-        let region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![block],
-            parent_op: None,
-        });
-        assert_eq!(ctx.block(block).parent_region, Some(region));
+        let region = ctx.create_region(loc, [block]);
+        assert_eq!(block.parent_region(&ctx), Some(region));
     }
 
     #[test]
@@ -1899,12 +2014,7 @@ mod tests {
         let loc = test_location(&mut ctx);
         let i32_ty = i32_type(&mut ctx);
 
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: SmallVec::new(),
-            parent_region: None,
-        });
+        let block = ctx.create_block(loc, []);
 
         let mk_op = |ctx: &mut IrContext, name: &'static str| {
             let data = OperationDataBuilder::new(loc, name)
@@ -1923,7 +2033,7 @@ mod tests {
         ctx.insert_op_before(block, op_c, op_b);
 
         assert_eq!(ctx.block(block).ops.as_slice(), &[op_a, op_b, op_c]);
-        assert_eq!(ctx.op(op_b).parent_block, Some(block));
+        assert_eq!(op_b.parent_block(&ctx), Some(block));
     }
 
     #[test]
@@ -1932,12 +2042,7 @@ mod tests {
         let loc = test_location(&mut ctx);
         let i32_ty = i32_type(&mut ctx);
 
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: SmallVec::new(),
-            parent_region: None,
-        });
+        let block = ctx.create_block(loc, []);
 
         let data = OperationDataBuilder::new(loc, "test.x")
             .result(i32_ty)
@@ -1948,7 +2053,7 @@ mod tests {
         assert_eq!(ctx.block(block).ops.len(), 1);
         ctx.remove_op_from_block(block, op);
         assert!(ctx.block(block).ops.is_empty());
-        assert_eq!(ctx.op(op).parent_block, None);
+        assert_eq!(op.parent_block(&ctx), None);
     }
 
     #[test]
@@ -1959,9 +2064,9 @@ mod tests {
         let f64_ty = TypeDataBuilder::new("core.f64").intern(&mut ctx);
 
         // Create a block with 2 args of type i32
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![
+        let block = ctx.create_block(
+            loc,
+            [
                 BlockArgData {
                     ty: i32_ty,
                     attrs: AttributeMap::new(),
@@ -1971,9 +2076,7 @@ mod tests {
                     attrs: AttributeMap::new(),
                 },
             ],
-            ops: SmallVec::new(),
-            parent_region: None,
-        });
+        );
 
         let old_a0 = ctx.block_arg(block, 0);
         let old_a1 = ctx.block_arg(block, 1);
@@ -2015,12 +2118,7 @@ mod tests {
         let loc = test_location(&mut ctx);
         let i32_ty = i32_type(&mut ctx);
 
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: SmallVec::new(),
-            parent_region: None,
-        });
+        let block = ctx.create_block(loc, []);
 
         let new_arg = ctx.prepend_block_arg(
             block,
@@ -2069,9 +2167,9 @@ mod tests {
         let i32_ty = i32_type(&mut ctx);
         let f64_ty = TypeDataBuilder::new("core.f64").intern(&mut ctx);
 
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![
+        let block = ctx.create_block(
+            loc,
+            [
                 BlockArgData {
                     ty: i32_ty,
                     attrs: AttributeMap::new(),
@@ -2081,9 +2179,7 @@ mod tests {
                     attrs: AttributeMap::new(),
                 },
             ],
-            ops: SmallVec::new(),
-            parent_region: None,
-        });
+        );
 
         let a0 = ctx.block_arg(block, 0);
         let a1 = ctx.block_arg(block, 1);
@@ -2155,20 +2251,11 @@ mod tests {
         let i32_ty = i32_type(&mut ctx);
 
         // Create a block and region first
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: SmallVec::new(),
-            parent_region: None,
-        });
-        let region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![block],
-            parent_op: None,
-        });
+        let block = ctx.create_block(loc, []);
+        let region = ctx.create_region(loc, [block]);
 
         // Region has no parent yet
-        assert_eq!(ctx.region(region).parent_op, None);
+        assert_eq!(region.parent_op(&ctx), None);
 
         // Create an op that owns the region
         let data = OperationDataBuilder::new(loc, "func.func")
@@ -2178,7 +2265,7 @@ mod tests {
         let op = ctx.create_op(data);
 
         // Now the region should be back-linked to the op
-        assert_eq!(ctx.region(region).parent_op, Some(op));
+        assert_eq!(region.parent_op(&ctx), Some(op));
     }
 
     #[test]
@@ -2188,12 +2275,7 @@ mod tests {
         let loc = test_location(&mut ctx);
         let i32_ty = i32_type(&mut ctx);
 
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: SmallVec::new(),
-            parent_region: None,
-        });
+        let block = ctx.create_block(loc, []);
 
         // Manually construct OperationData with parent_block set
         let name = ctx.intern_op_name("test.x");
@@ -2212,17 +2294,8 @@ mod tests {
         let loc = test_location(&mut ctx);
         let i32_ty = i32_type(&mut ctx);
 
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: SmallVec::new(),
-            parent_region: None,
-        });
-        let region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![block],
-            parent_op: None,
-        });
+        let block = ctx.create_block(loc, []);
+        let region = ctx.create_region(loc, [block]);
 
         // First op takes ownership of the region
         let data1 = OperationDataBuilder::new(loc, "func.func")
@@ -2245,26 +2318,54 @@ mod tests {
         let mut ctx = IrContext::new();
         let loc = test_location(&mut ctx);
 
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: SmallVec::new(),
-            parent_region: None,
-        });
+        let block = ctx.create_block(loc, []);
 
         // First region takes ownership of the block
-        let _r1 = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![block],
-            parent_op: None,
-        });
+        let _r1 = ctx.create_region(loc, [block]);
 
         // Second region tries to take the same block — should panic
-        ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![block],
-            parent_op: None,
-        });
+        ctx.create_region(loc, [block]);
+    }
+
+    #[test]
+    fn block_insertion_links_blocks_in_order() {
+        let mut ctx = IrContext::new();
+        let loc = test_location(&mut ctx);
+        let [a, b, c, d] = [(); 4].map(|()| empty_block(&mut ctx, loc));
+        let region = empty_region(&mut ctx, loc);
+
+        ctx.push_block(region, b);
+        ctx.insert_block_before(region, b, a);
+        ctx.push_block(region, d);
+        ctx.insert_block_before(region, d, c);
+
+        assert_eq!(ctx.region(region).blocks[..], [a, b, c, d]);
+        for block in [a, b, c, d] {
+            assert_eq!(block.parent_region(&ctx), Some(region));
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "push_block: block block0 already belongs to region")]
+    fn push_block_panics_when_block_already_owned() {
+        let mut ctx = IrContext::new();
+        let loc = test_location(&mut ctx);
+        let block = empty_block(&mut ctx, loc);
+        let _owner = ctx.create_region(loc, [block]);
+        let other = empty_region(&mut ctx, loc);
+
+        ctx.push_block(other, block);
+    }
+
+    #[test]
+    #[should_panic(expected = "insert_block_before: block block1 not found")]
+    fn insert_block_before_panics_when_anchor_is_elsewhere() {
+        let mut ctx = IrContext::new();
+        let loc = test_location(&mut ctx);
+        let [block, anchor] = [(); 2].map(|()| empty_block(&mut ctx, loc));
+        let region = empty_region(&mut ctx, loc);
+
+        ctx.insert_block_before(region, anchor, block);
     }
 
     // ====================================================================
@@ -2279,6 +2380,45 @@ mod tests {
     #[test]
     fn context_cloned_with_headroom_is_independent() {
         assert_clone_is_independent(IrContext::clone_with_headroom);
+    }
+
+    #[test]
+    fn parent_accessors_and_ancestors() {
+        use crate::parser::parse_test_module;
+
+        let mut ctx = IrContext::new();
+        let module = parse_test_module(
+            &mut ctx,
+            r#"core.module @test {
+  func.func @f() -> core.i32 {
+    %0 = arith.constant 1 : core.i32
+    func.return %0
+  }
+}"#,
+        );
+        let module_op = module.op();
+        let module_region = ctx.op_region(module_op, 0).unwrap();
+        let func = ctx.block(ctx.region(module_region).blocks[0]).ops[0];
+        let func_region = ctx.op_region(func, 0).unwrap();
+        let constant = ctx.block(ctx.region(func_region).blocks[0]).ops[0];
+
+        assert_eq!(constant.parent_region(&ctx), Some(func_region));
+        assert_eq!(constant.parent_op(&ctx), Some(func));
+        assert_eq!(
+            constant.ancestors(&ctx).collect::<Vec<_>>(),
+            [func, module_op]
+        );
+        assert_eq!(module_op.parent_op(&ctx), None);
+        assert_eq!(module_op.ancestors(&ctx).count(), 0);
+
+        assert!(module_op.is_ancestor(&ctx, constant));
+        assert!(module_op.is_proper_ancestor(&ctx, constant));
+        assert!(func.is_ancestor(&ctx, func));
+        assert!(!func.is_proper_ancestor(&ctx, func));
+        assert!(!constant.is_ancestor(&ctx, func));
+        assert!(module_region.is_ancestor(&ctx, func_region));
+        assert!(func_region.is_ancestor(&ctx, func_region));
+        assert!(!func_region.is_ancestor(&ctx, module_region));
     }
 
     fn assert_clone_is_independent(clone_context: fn(&IrContext) -> IrContext) {

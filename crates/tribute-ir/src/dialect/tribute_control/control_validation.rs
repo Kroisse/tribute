@@ -38,28 +38,25 @@ pub(super) fn validate_return_contracts(
     body: RegionRef,
     errors: &mut Vec<ValidationError>,
 ) {
-    walk_region_ops(ctx, body, &mut |op| {
+    for op in preorder_region(ctx, body) {
         if !Return::matches(ctx, op) {
-            return;
+            continue;
         }
-        let mut owner = parent_op(ctx, op);
-        let callable = loop {
-            let Some(current) = owner else {
-                push_op_error(
-                    ctx,
-                    op,
-                    errors,
-                    "return has no containing semantic callable",
-                );
-                return;
-            };
-            if let Some(callable) = DynSourceCallable::get(ctx, current) {
-                break callable.callable_signature(ctx);
-            }
-            owner = parent_op(ctx, current);
+        let Some(callable) = op
+            .ancestors(ctx)
+            .find_map(|owner| DynSourceCallable::get(ctx, owner))
+            .map(|callable| callable.callable_signature(ctx))
+        else {
+            push_op_error(
+                ctx,
+                op,
+                errors,
+                "return has no containing semantic callable",
+            );
+            continue;
         };
         let Some((expected, _)) = callable.and_then(|ty| func_sig_parts(ctx, ty)) else {
-            return;
+            continue;
         };
         if let [value] = ctx.op_operands(op)
             && ctx.value_ty(*value) != expected
@@ -71,7 +68,7 @@ pub(super) fn validate_return_contracts(
                 "return operand type does not match containing semantic callable",
             );
         }
-    });
+    }
 }
 
 pub(super) fn validate_declaration_uses(
@@ -80,14 +77,14 @@ pub(super) fn validate_declaration_uses(
     declarations: &HashMap<(&SymbolPath, StringRef), &OperationDeclaration>,
     errors: &mut Vec<ValidationError>,
 ) {
-    walk_region_ops(ctx, body, &mut |op| {
+    for op in preorder_region(ctx, body) {
         let Some(declared) = DynOperationDeclarationUse::get(ctx, op) else {
-            return;
+            continue;
         };
         for claim in declared.declaration_uses(ctx) {
             validate_declaration_use(ctx, op, &claim, declarations, errors);
         }
-    });
+    }
 }
 
 fn validate_declaration_use(
@@ -140,17 +137,8 @@ fn validate_declaration_use(
 }
 
 fn op_is_within_region(ctx: &IrContext, op: OpRef, target: RegionRef) -> bool {
-    let mut region = parent_region(ctx, op);
-    while let Some(current) = region {
-        if current == target {
-            return true;
-        }
-        region = ctx
-            .region(current)
-            .parent_op
-            .and_then(|owner| parent_region(ctx, owner));
-    }
-    false
+    op.parent_region(ctx)
+        .is_some_and(|region| target.is_ancestor(ctx, region))
 }
 
 /// Whether `op`, a direct call or a source tail call, calls the source
@@ -167,34 +155,34 @@ pub(super) fn direct_call_reenters_enclosing_func(ctx: &IrContext, op: OpRef) ->
     else {
         return false;
     };
-    let mut owner = parent_op(ctx, op);
-    while let Some(current) = owner {
-        if SourceFunc::is_set(ctx, current) {
-            // The call is looked up in the module enclosing the function,
-            // where the function is a symbol under its own name.
-            let Some(module) = parent_op(ctx, current)
-                .filter(|&module| trunk_ir::dialect::core::Module::matches(ctx, module))
-            else {
-                return false;
-            };
-            let Some(module) = trunk_ir::dialect::core::Module::from_op(ctx, module)
-                .ok()
-                .map(Module::from)
-            else {
-                return false;
-            };
-            let target = module.ops(ctx).iter().copied().find(|&candidate| {
-                SourceFunc::is_set(ctx, candidate)
-                    && ctx.op_attrs(candidate).get_str("sym_name") == Some(callee.as_str())
-            });
-            return target.is_some_and(|target| {
-                instance_key_name(ctx, target).is_some()
-                    && instance_key_name(ctx, target) == instance_key_name(ctx, current)
-            });
-        }
-        owner = parent_op(ctx, current);
-    }
-    false
+    let Some(current) = op
+        .ancestors(ctx)
+        .find(|&owner| SourceFunc::is_set(ctx, owner))
+    else {
+        return false;
+    };
+    // The call is looked up in the module enclosing the function,
+    // where the function is a symbol under its own name.
+    let Some(module) = current
+        .parent_op(ctx)
+        .filter(|&module| trunk_ir::dialect::core::Module::matches(ctx, module))
+    else {
+        return false;
+    };
+    let Some(module) = trunk_ir::dialect::core::Module::from_op(ctx, module)
+        .ok()
+        .map(Module::from)
+    else {
+        return false;
+    };
+    let target = module.ops(ctx).iter().copied().find(|&candidate| {
+        SourceFunc::is_set(ctx, candidate)
+            && ctx.op_attrs(candidate).get_str("sym_name") == Some(callee.as_str())
+    });
+    target.is_some_and(|target| {
+        instance_key_name(ctx, target).is_some()
+            && instance_key_name(ctx, target) == instance_key_name(ctx, current)
+    })
 }
 
 /// The name that stands for a function instance's definition and class
@@ -222,8 +210,8 @@ fn validate_affine_lambda_carrier(
     // The lambdas that close over the carrier: each one between a use and
     // the region that defines it.
     let defined_in = match ctx.value_def(carrier) {
-        ValueDef::OpResult(producer, _) => parent_region(ctx, producer),
-        ValueDef::BlockArg(block, _) => ctx.block(block).parent_region,
+        ValueDef::OpResult(producer, _) => producer.parent_region(ctx),
+        ValueDef::BlockArg(block, _) => block.parent_region(ctx),
     };
     let mut captures = Vec::new();
     let mut terminals = Vec::new();
@@ -241,9 +229,9 @@ fn validate_affine_lambda_carrier(
             continue;
         }
         let mut current = use_.user;
-        while let Some(region) = parent_region(ctx, current)
+        while let Some(region) = current.parent_region(ctx)
             && Some(region) != defined_in
-            && let Some(owner) = ctx.region(region).parent_op
+            && let Some(owner) = region.parent_op(ctx)
         {
             if SourceLambda::is_set(ctx, owner) && !captures.contains(&owner) {
                 captures.push(owner);
@@ -278,8 +266,8 @@ fn validate_affine_lambda_carrier(
         .copied()
         .tuple_combinations()
         .any(|(left, right)| {
-            !op_encloses(ctx, left, right)
-                && !op_encloses(ctx, right, left)
+            !left.is_proper_ancestor(ctx, right)
+                && !right.is_proper_ancestor(ctx, left)
                 && !ops_are_mutually_exclusive(ctx, left, right)
         });
     if separate_paths {
@@ -304,7 +292,7 @@ fn validate_affine_lambda_carrier(
             if SourceCallIndirect::is_set(ctx, *terminal)
                 && !captures
                     .iter()
-                    .any(|capture| op_encloses(ctx, *capture, *terminal))
+                    .any(|capture| capture.is_proper_ancestor(ctx, *terminal))
             {
                 push_op_error(
                     ctx,
@@ -340,7 +328,7 @@ fn validate_arm_resumption(
 ) {
     let mut resumes = Vec::new();
     let mut carriers = Vec::new();
-    walk_region_ops(ctx, arm, &mut |op| {
+    for op in preorder_region(ctx, arm) {
         let owns = |resumption: Option<Resumption>| resumption.is_some_and(|r| r.arm == arm);
         if Resume::matches(ctx, op) {
             if owns(DynResumptionRegions::enclosing(ctx, op)) {
@@ -349,7 +337,7 @@ fn validate_arm_resumption(
         } else if owns(DynResumptionRegions::carried_by(ctx, op)) {
             carriers.push(op);
         }
-    });
+    }
     if has_nonexclusive_pair(ctx, &resumes) {
         push_op_error(
             ctx,
@@ -377,26 +365,14 @@ fn has_nonexclusive_pair(ctx: &IrContext, ops: &[OpRef]) -> bool {
         .any(|(left, right)| !ops_are_mutually_exclusive(ctx, left, right))
 }
 
-/// Whether `inner` is nested in a region of `outer`.
-fn op_encloses(ctx: &IrContext, outer: OpRef, inner: OpRef) -> bool {
-    let mut current = parent_op(ctx, inner);
-    while let Some(op) = current {
-        if op == outer {
-            return true;
-        }
-        current = parent_op(ctx, op);
-    }
-    false
-}
-
 /// Whether at most one of `left` and `right` runs: they are on different
 /// branches of a structured conditional, or in different bodies of one
 /// lambda, whose call runs one body. A lambda on a resumption's path is
 /// called at most once.
 pub(super) fn ops_are_mutually_exclusive(ctx: &IrContext, left: OpRef, right: OpRef) -> bool {
-    let mut region = parent_region(ctx, left);
+    let mut region = left.parent_region(ctx);
     while let Some(current) = region {
-        let owner = ctx.region(current).parent_op;
+        let owner = current.parent_op(ctx);
         if let Some(owner) = owner
             && SourceLambda::is_set(ctx, owner)
         {
@@ -429,7 +405,7 @@ pub(super) fn ops_are_mutually_exclusive(ctx: &IrContext, left: OpRef, right: Op
                 return true;
             }
         }
-        region = owner.and_then(|owner| parent_region(ctx, owner));
+        region = owner.and_then(|owner| owner.parent_region(ctx));
     }
     false
 }
@@ -439,9 +415,9 @@ pub(super) fn validate_resume_ownership(
     body: RegionRef,
     errors: &mut Vec<ValidationError>,
 ) {
-    walk_region_ops(ctx, body, &mut |op| {
+    for op in preorder_region(ctx, body) {
         let Ok(handle) = Handle::from_op(ctx, op) else {
-            return;
+            continue;
         };
         for arm in handle.arms(ctx) {
             if matches!(
@@ -451,5 +427,5 @@ pub(super) fn validate_resume_ownership(
                 validate_arm_resumption(ctx, op, arm, errors);
             }
         }
-    });
+    }
 }

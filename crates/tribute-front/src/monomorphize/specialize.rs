@@ -444,15 +444,13 @@ fn substitute_annotation<'db>(
 /// Used when generating specialized field types — the concrete Type
 /// from type checking is mapped back to a source-level annotation.
 fn type_to_annotation(db: &dyn salsa::Database, ty: Type<'_>, id: NodeId) -> TypeAnnotation {
+    if let Some(name) = ty.kind(db).primitive_name() {
+        return TypeAnnotation {
+            id,
+            kind: TypeAnnotationKind::Named(Symbol::new(name)),
+        };
+    }
     let kind = match ty.kind(db) {
-        TypeKind::Int => TypeAnnotationKind::Named(Symbol::new("Int")),
-        TypeKind::Nat => TypeAnnotationKind::Named(Symbol::new("Nat")),
-        TypeKind::Float => TypeAnnotationKind::Named(Symbol::new("Float")),
-        TypeKind::Bool => TypeAnnotationKind::Named(Symbol::new("Bool")),
-        TypeKind::Bytes => TypeAnnotationKind::Named(Symbol::new("Bytes")),
-        TypeKind::Rune => TypeAnnotationKind::Named(Symbol::new("Rune")),
-        TypeKind::Nil => TypeAnnotationKind::Named(Symbol::new("Nil")),
-        TypeKind::Never => TypeAnnotationKind::Named(Symbol::new("Never")),
         TypeKind::Named {
             id: type_id,
             name,

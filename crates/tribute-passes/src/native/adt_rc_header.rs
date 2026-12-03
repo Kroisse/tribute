@@ -461,11 +461,10 @@ mod tests {
     use super::*;
     use trunk_ir::Span;
 
-    use trunk_ir::context::{BlockArgData, BlockData, IrContext, OperationDataBuilder, RegionData};
+    use trunk_ir::context::{BlockArgData, IrContext, OperationDataBuilder};
     use trunk_ir::dialect::core;
     use trunk_ir::dialect::func;
     use trunk_ir::rewrite::Module;
-    use trunk_ir::smallvec::smallvec;
     use trunk_ir::types::Attribute;
     use trunk_ir::types::Location;
 
@@ -495,12 +494,7 @@ mod tests {
             })
             .collect();
 
-        let entry = ctx.create_block(BlockData {
-            location: loc,
-            args,
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let entry = ctx.create_block(loc, args);
 
         // adt.struct_new with field args as operands
         let field_vals: Vec<_> = (0..field_types.len())
@@ -517,11 +511,7 @@ mod tests {
         let ret = func::Return::operands([struct_result]).build(ctx, loc);
         ctx.push_op(entry, ret.op_ref());
 
-        let body = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![entry],
-            parent_op: None,
-        });
+        let body = ctx.create_region(loc, [entry]);
         let func_op = func::Func::operands()
             .sym_name("create_struct")
             .r#type(func_ty)
@@ -529,19 +519,10 @@ mod tests {
             .build(ctx, loc);
 
         // Build module
-        let module_block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let module_block = ctx.create_block(loc, []);
         ctx.push_op(module_block, func_op.op_ref());
 
-        let module_region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![module_block],
-            parent_op: None,
-        });
+        let module_region = ctx.create_region(loc, [module_block]);
 
         let module_data = OperationDataBuilder::new(loc, "core.module")
             .attr("sym_name", Attribute::String(ctx.intern_str("test")))

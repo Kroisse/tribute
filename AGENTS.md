@@ -86,6 +86,17 @@ cargo run -- --log=tribute_front::typeck=trace compile file.trb
 - Flag ownership or callable ABI inferred from symbol spelling, body shape, or
   an erased pointer type. Typed wrappers, interfaces, and declared signatures
   carry that information (`guides/development/conventions.md`).
+- Flag a pass that hands information to another operation, pass, or backend
+  through an operation attribute key that the operation's `#[dialect]`
+  declaration does not declare. Declare the attribute, or carry the
+  information in a type. Block-argument and per-parameter attributes and
+  test-dialect operations are outside this rule.
+- Flag a pass or backend lowering that rechecks what the operation's schema
+  already guarantees, such as its operand and result counts, declared
+  attributes, or a type the declaration fixes; passes assume schema-valid
+  input. Validators, boundary verifiers, interface queries on unverified IR,
+  and inspection of optional regions or results are exempt
+  (`guides/development/ir.md`).
 - For native RC changes, check that every acquire has a matching release or
   transfer on each path, and that the change keeps the acyclic object graph
   contract in `design/rc.md`. Ask for a sanitizer test when ownership
@@ -93,6 +104,11 @@ cargo run -- --log=tribute_front::typeck=trace compile file.trb
 - Flag language rules special-cased for the prelude instead of written in the
   prelude source.
 - Prefer textual IR fixtures over programmatic IR construction in tests.
+- Flag pass tests whose only assertions are that an operation is absent or
+  how many operations there are, when the pass's contract is a specific
+  output. Compare the output IR, or the part under test, with its expected
+  text; an `insta` snapshot counts. Tests of a rejection path, or of a pass
+  whose contract is removal or a count, may assert that directly.
 - Do not comment on formatting or lint findings; `.ci/lint.sh` checks them.
 
 ## Tree-sitter

@@ -45,8 +45,7 @@ pub fn classify_callable_body(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::smallvec::smallvec;
-    use crate::{BlockData, Location, OperationDataBuilder, RegionData, Span};
+    use crate::{Location, OperationDataBuilder, Span};
 
     #[test]
     fn classifies_topology_without_dialect_signature_or_binding() {
@@ -60,41 +59,23 @@ mod tests {
             Ok(CallableBody::Declaration)
         );
 
-        let region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![],
-            parent_op: None,
-        });
+        let region = ctx.create_region(loc, []);
         ctx.push_op_region(op, region);
         assert_eq!(
             classify_callable_body(&ctx, op),
             Err(CallableBodyError::MissingEntryBlock)
         );
 
-        let entry = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: Some(region),
-        });
-        ctx.region_mut(region).blocks.push(entry);
+        let entry = ctx.create_block(loc, []);
+        ctx.push_block(region, entry);
         let definition = CallableBody::Definition { region, entry };
         assert_eq!(classify_callable_body(&ctx, op), Ok(definition));
 
-        let next = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: Some(region),
-        });
-        ctx.region_mut(region).blocks.push(next);
+        let next = ctx.create_block(loc, []);
+        ctx.push_block(region, next);
         assert_eq!(classify_callable_body(&ctx, op), Ok(definition));
 
-        let extra = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![],
-            parent_op: None,
-        });
+        let extra = ctx.create_region(loc, []);
         ctx.push_op_region(op, extra);
         assert_eq!(
             classify_callable_body(&ctx, op),

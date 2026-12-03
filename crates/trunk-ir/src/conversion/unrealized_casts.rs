@@ -177,7 +177,7 @@ fn collect_casts(ctx: &IrContext, module: Module) -> Vec<OpRef> {
 /// The parent block, input, and declared result type of a 1:1 cast still
 /// attached to a block.
 fn cast_parts(ctx: &IrContext, op: OpRef) -> Option<(BlockRef, ValueRef, TypeRef)> {
-    let block = ctx.op(op).parent_block?;
+    let block = op.parent_block(ctx)?;
     let (&[input], &[result_ty]) = (ctx.op_operands(op), ctx.op_result_types(op)) else {
         tracing::warn!(location = ?ctx.op(op).location, "malformed unrealized_conversion_cast");
         return None;

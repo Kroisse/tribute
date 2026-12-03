@@ -247,10 +247,21 @@ pub trait CallableOwner: DialectOp {
 /// The default contract rejects results, raw block successors, and nested
 /// regions. A model may explicitly permit regions and supplies only its
 /// dialect-specific checks; registration alone is never proof of termination.
+///
+/// An exit either returns its operands to the callable's caller, as
+/// `func.return` does, or never returns there: a proper tail transfer hands
+/// the caller's continuation to another callable, and a trap or unreachable
+/// point ends the execution. A returning exit says so through
+/// `returns_to_caller`.
 #[op_interface]
 pub trait CallableExit: DialectOp {
     /// Whether this callable exit may own structured regions.
     fn allows_nested_regions(&self, _ctx: &IrContext) -> bool {
+        false
+    }
+
+    /// Whether this exit returns control to the callable's caller.
+    fn returns_to_caller(&self, _ctx: &IrContext) -> bool {
         false
     }
 
@@ -291,6 +302,25 @@ impl DynCallableExit {
                 ControlFlowInterfaceError::new("operation has no CallableExit registration")
             })?
             .exits_callable(ctx)
+    }
+
+    /// Prove that an operation leaves the current callable without
+    /// returning to its caller: a proper tail transfer, a trap, or an
+    /// unreachable point.
+    pub fn prove_without_return(
+        ctx: &IrContext,
+        op: OpRef,
+    ) -> Result<(), ControlFlowInterfaceError> {
+        let exit = DynCallableExit::get(ctx, op).ok_or_else(|| {
+            ControlFlowInterfaceError::new("operation has no CallableExit registration")
+        })?;
+        exit.exits_callable(ctx)?;
+        if exit.returns_to_caller(ctx) {
+            return Err(ControlFlowInterfaceError::new(
+                "CallableExit returns to the caller",
+            ));
+        }
+        Ok(())
     }
 }
 

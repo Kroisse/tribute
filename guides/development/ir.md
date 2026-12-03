@@ -652,6 +652,44 @@ A hook that core infrastructure reaches through the definition, such as a
 verifier, an assembly format, an alias hint, or an identifier, belongs on
 `TypeDef` instead.
 
+### Dialect Interfaces
+
+A dialect interface is the same mechanism for a whole dialect, declared
+with `#[trunk_ir::dialect_interface]` on a trait over `ops::Dialect`.
+`#[dialect]` generates a `Dialect` marker in each dialect's module, which
+implements the interface and is registered with `register_interfaces!`:
+
+```rust
+#[dialect_interface]
+pub trait ConstantMaterializer: Dialect {
+    fn materialize_constant(&self, ctx: &mut IrContext, value: Attribute,
+                            ty: TypeRef, location: Location) -> Option<OpRef>;
+}
+
+impl ConstantMaterializer for arith::Dialect { .. }
+register_interfaces!(arith::Dialect: ConstantMaterializer);
+
+let materializer = DynConstantMaterializer::get(op_name.dialect(ctx));
+```
+
+The registry is keyed by dialect name, so `DynX::get(dialect)` and
+`DynX::is_implemented(dialect)` take the name alone. Use one for a question
+the dialect answers without an operation to ask, such as which operation
+holds its constants.
+
+### Folding
+
+An operation folds by implementing the `Fold` interface of
+`transforms::canonicalize`; the doc comment on `Fold` states the contract.
+A fold reads an operand's constant with `constant_value` or
+`const_int_value`, which accept any operation implementing `ConstantLike`,
+and returns `FoldResult::Constant(attr)` for a constant result. The
+canonicalize driver builds that constant through the folded operation's
+dialect's `ConstantMaterializer`
+([folding](../../design/ir.md#folding과-상수-materialization)). The
+materializer returns a detached operation, or `None` without changing the
+IR when the dialect has no constant for the value and type.
+
 ## Working with IR
 
 A declared type is built like an operation: start from its parameters in
@@ -892,6 +930,25 @@ Read a name's text through the context, the way a string attribute is read:
 with `name.is(ctx, "dialect.name")` only for a name no wrapper declares.
 Compare a dialect with the constant `#[dialect]` generates for it,
 `name.dialect(ctx) == wasm::DIALECT_NAME`, rather than a string literal.
+
+A query about one entity is a method of its reference that takes the
+context, as a typed wrapper's accessor is, so the same question has one
+name on each kind of entity. The parent queries take this form:
+`op.parent_block(ctx)`, `op.parent_region(ctx)`, and `op.parent_op(ctx)`,
+`block.parent_region(ctx)` and `block.parent_op(ctx)`, and
+`region.parent_op(ctx)`, as MLIR's `getBlock`, `getParentRegion`, and
+`getParentOp` are. `op.ancestors(ctx)` iterates the enclosing operations,
+nearest first, and `op.ancestors_with_regions(ctx)` pairs each with the
+region that holds the previous one, for a walk that asks which region of an
+owner it came from. `a.is_ancestor(ctx, b)` asks whether `b` is `a` or
+nested in it, and `is_proper_ancestor` excludes `a` itself, as MLIR's
+`isAncestor` and `isProperAncestor` do; regions have `is_ancestor`. Write a
+new query in this form; the context's `op_*`,
+`block_*`, and `value_*` accessors predate it.
+
+The context keeps the parent links. Attach operations and blocks through
+its methods (`push_op`, `push_block`, ..) rather than by editing a
+block's `ops` or a region's `blocks`, which would leave the links behind.
 
 An operation's regions and successors are read through the context, not
 through `OperationData`: `ctx.op_regions(op)` and `ctx.op_successors(op)`

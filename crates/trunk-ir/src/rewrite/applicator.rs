@@ -373,7 +373,7 @@ impl<'p> PatternApplicator<'p> {
             if !self.is_offered(ctx, op, regions) {
                 continue;
             }
-            let block = ctx.op(op).parent_block.expect("offered op is attached");
+            let block = op.parent_block(ctx).expect("offered op is attached");
             changes += self.rewrite_op(ctx, block, op, module_first_block, worklist);
         }
         changes
@@ -387,16 +387,13 @@ impl<'p> PatternApplicator<'p> {
             if self.target.has_constraints() && self.target.is_recursively_legal(ctx, current) {
                 return false;
             }
-            let Some(block) = ctx.op(current).parent_block else {
-                return false;
-            };
-            let Some(region) = ctx.block(block).parent_region else {
+            let Some(region) = current.parent_region(ctx) else {
                 return false;
             };
             if regions.contains(&region) {
                 return true;
             }
-            let Some(parent) = ctx.region(region).parent_op else {
+            let Some(parent) = region.parent_op(ctx) else {
                 return false;
             };
             current = parent;
@@ -432,7 +429,7 @@ impl<'p> PatternApplicator<'p> {
 
         for op in ops {
             // Skip ops that have been removed from their block
-            if ctx.op(op).parent_block != Some(block) {
+            if op.parent_block(ctx) != Some(block) {
                 continue;
             }
 
@@ -447,7 +444,7 @@ impl<'p> PatternApplicator<'p> {
             }
 
             // Skip ops that were removed during nested processing
-            if ctx.op(op).parent_block != Some(block) {
+            if op.parent_block(ctx) != Some(block) {
                 continue;
             }
 
@@ -565,16 +562,7 @@ impl<'p> PatternApplicator<'p> {
                 worklist.push(definer);
             }
         }
-        let mut current = op;
-        while let Some(parent) = ctx
-            .op(current)
-            .parent_block
-            .and_then(|block| ctx.block(block).parent_region)
-            .and_then(|region| ctx.region(region).parent_op)
-        {
-            worklist.push(parent);
-            current = parent;
-        }
+        worklist.extend(op.ancestors(ctx));
     }
 
     /// Queue an operation a rewrite inserted, after the operations nested
@@ -735,7 +723,7 @@ impl<'p> PatternApplicator<'p> {
             {
                 continue;
             }
-            let Some(block) = ctx.op(user).parent_block else {
+            let Some(block) = user.parent_block(ctx) else {
                 continue;
             };
             let loc = ctx.op(user).location;
@@ -839,7 +827,6 @@ mod tests {
     use crate::rewrite::conversion_target::ConversionTarget;
 
     use crate::*;
-    use smallvec::smallvec;
     use std::cell::RefCell;
 
     fn test_ctx() -> (IrContext, Location) {
@@ -854,20 +841,11 @@ mod tests {
     }
 
     fn make_module(ctx: &mut IrContext, loc: Location, ops: Vec<OpRef>) -> Module {
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let block = ctx.create_block(loc, []);
         for op in ops {
             ctx.push_op(block, op);
         }
-        let region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![block],
-            parent_op: None,
-        });
+        let region = ctx.create_region(loc, [block]);
         let module_data = OperationDataBuilder::new(loc, "core.module")
             .attr("sym_name", Attribute::String(ctx.intern_str("test")))
             .region(region)
@@ -877,20 +855,11 @@ mod tests {
     }
 
     fn make_container(ctx: &mut IrContext, loc: Location, nested_ops: Vec<OpRef>) -> OpRef {
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let block = ctx.create_block(loc, []);
         for op in nested_ops {
             ctx.push_op(block, op);
         }
-        let region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![block],
-            parent_op: None,
-        });
+        let region = ctx.create_region(loc, [block]);
         let container_data = OperationDataBuilder::new(loc, "test.container")
             .region(region)
             .build(ctx);
@@ -903,20 +872,11 @@ mod tests {
         name: &'static str,
         nested_ops: Vec<OpRef>,
     ) -> func::Func {
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let block = ctx.create_block(loc, []);
         for op in nested_ops {
             ctx.push_op(block, op);
         }
-        let region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![block],
-            parent_op: None,
-        });
+        let region = ctx.create_region(loc, [block]);
         let nil_ty = crate::dialect::core::Nil::params()
             .intern(ctx)
             .as_type_ref();
@@ -936,20 +896,11 @@ mod tests {
         name: &'static str,
         nested_ops: Vec<OpRef>,
     ) -> wasm::Func {
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
+        let block = ctx.create_block(loc, []);
         for op in nested_ops {
             ctx.push_op(block, op);
         }
-        let region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![block],
-            parent_op: None,
-        });
+        let region = ctx.create_region(loc, [block]);
         let nil_ty = crate::dialect::core::Nil::params()
             .intern(ctx)
             .as_type_ref();
@@ -1548,7 +1499,7 @@ mod tests {
             if !ctx.op(op).name.is(ctx, "test.source") {
                 return None;
             }
-            let block = ctx.op(op).parent_block.unwrap();
+            let block = op.parent_block(ctx).unwrap();
             for sibling in ctx.block(block).ops.clone() {
                 if ctx.op(sibling).name.is(ctx, "test.waiting") {
                     ctx.op_attrs_mut(sibling)
@@ -1619,20 +1570,14 @@ mod tests {
             }
             let loc = ctx.op(op).location;
             let i32_ty = i32_type(ctx);
-            let block = ctx.create_block(BlockData {
-                location: loc,
-                args: vec![BlockArgData {
+            let block = ctx.create_block(
+                loc,
+                [BlockArgData {
                     ty: i32_ty,
                     attrs: Default::default(),
                 }],
-                ops: smallvec![],
-                parent_region: None,
-            });
-            let region = ctx.create_region(RegionData {
-                location: loc,
-                blocks: smallvec![block],
-                parent_op: None,
-            });
+            );
+            let region = ctx.create_region(loc, [block]);
             let data = OperationDataBuilder::new(loc, "test.container")
                 .region(region)
                 .build(ctx);

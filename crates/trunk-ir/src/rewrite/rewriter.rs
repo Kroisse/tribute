@@ -193,14 +193,6 @@ impl<'a> PatternRewriter<'a> {
         let raw_ty = ctx.value_ty(value);
         self.type_converter.convert_type_or_identity(ctx, raw_ty)
     }
-
-    // === Convenience helpers ===
-
-    /// Replace the current op and also insert prefix ops in one call.
-    pub fn replace_with_prefix(&mut self, prefix: Vec<OpRef>, replacement: OpRef) {
-        self.prefix_ops.extend(prefix);
-        self.replace_op(replacement);
-    }
 }
 
 /// Apply mutations to the IR context.
@@ -223,7 +215,7 @@ pub(crate) fn apply_mutations(
                 .all(|&value| !ctx.has_uses(value))
         );
     }
-    let parent_block = ctx.op(original_op).parent_block;
+    let parent_block = original_op.parent_block(ctx);
 
     // 1. Insert prefix ops before the original op
     if let Some(block) = parent_block {

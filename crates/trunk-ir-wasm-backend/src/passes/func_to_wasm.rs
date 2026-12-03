@@ -26,15 +26,12 @@ use trunk_ir::dialect::func::{self, CallLike, TailCallLike};
 use trunk_ir::dialect::wasm as wasm_dialect;
 use trunk_ir::op_interface::IndirectCallLike;
 use trunk_ir::ops::{DialectOp, DialectType};
-use trunk_ir::refs::{OpRef, RegionRef, TypeRef};
+use trunk_ir::refs::{OpRef, TypeRef};
 use trunk_ir::rewrite::{
     Module, OpRewritePattern, PatternApplicator, PatternRewriter, TypeConverter, clone_attrs_except,
 };
 use trunk_ir::types::{Attribute, TypeDataBuilder};
 use trunk_ir::walk::{WalkAction, walk_op};
-use trunk_ir::{BlockData, RegionData};
-
-use trunk_ir::smallvec::smallvec;
 
 /// Lower func dialect to wasm dialect using arena IR.
 ///
@@ -165,7 +162,11 @@ fn materialize_nested_callable_value_types(
 fn collect_func_constant_refs(ctx: &IrContext, module: Module) -> Vec<SymbolPath> {
     let mut funcs = Vec::new();
     if let Some(body) = module.body(ctx) {
-        collect_refs_in_region(ctx, body, &mut funcs);
+        for op in trunk_ir::walk::preorder_region(ctx, body) {
+            if let Ok(const_op) = func::Constant::from_op(ctx, op) {
+                funcs.push(const_op.value(ctx).clone());
+            }
+        }
     }
 
     // Deduplicate while preserving order
@@ -173,22 +174,6 @@ fn collect_func_constant_refs(ctx: &IrContext, module: Module) -> Vec<SymbolPath
     funcs.retain(|sym| seen.insert(sym.clone()));
 
     funcs
-}
-
-fn collect_refs_in_region(ctx: &IrContext, region: RegionRef, refs: &mut Vec<SymbolPath>) {
-    for &block in ctx.region(region).blocks.iter() {
-        for &op in ctx.block(block).ops.iter() {
-            // Check for func.constant
-            if let Ok(const_op) = func::Constant::from_op(ctx, op) {
-                refs.push(const_op.value(ctx).clone());
-            }
-
-            // Recurse into nested regions
-            for nested in ctx.op_regions(op) {
-                collect_refs_in_region(ctx, nested, refs);
-            }
-        }
-    }
 }
 
 /// Add wasm.table and wasm.elem operations to the module for the function table.
@@ -221,20 +206,11 @@ fn add_function_table(ctx: &mut IrContext, module: Module, funcs: &[SymbolPath],
         .collect();
 
     // Create the funcs region for wasm.elem
-    let funcs_block = ctx.create_block(BlockData {
-        location,
-        args: vec![],
-        ops: smallvec![],
-        parent_region: None,
-    });
+    let funcs_block = ctx.create_block(location, []);
     for ref_op in &func_ref_ops {
         ctx.push_op(funcs_block, *ref_op);
     }
-    let funcs_region = ctx.create_region(RegionData {
-        location,
-        blocks: smallvec![funcs_block],
-        parent_op: None,
-    });
+    let funcs_region = ctx.create_region(location, [funcs_block]);
 
     // Create wasm.elem at the default table 0 and offset 0
     let elem_op = wasm_dialect::Elem::operands()
@@ -922,11 +898,7 @@ mod tests {
         );
         let invalid = module.ops(&ctx)[0];
         let location = ctx.op(invalid).location;
-        let extra_region = ctx.create_region(RegionData {
-            location,
-            blocks: Default::default(),
-            parent_op: None,
-        });
+        let extra_region = ctx.create_region(location, []);
         ctx.push_op_region(invalid, extra_region);
 
         lower(&mut ctx, module, TypeConverter::new());

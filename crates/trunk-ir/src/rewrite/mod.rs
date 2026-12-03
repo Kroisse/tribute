@@ -95,7 +95,6 @@ mod tests {
     use crate::location::Span;
 
     use crate::*;
-    use smallvec::smallvec;
 
     fn test_ctx() -> (IrContext, Location) {
         let mut ctx = IrContext::new();
@@ -131,17 +130,8 @@ mod tests {
     #[test]
     fn module_body_returns_region() {
         let (mut ctx, loc) = test_ctx();
-        let block = ctx.create_block(BlockData {
-            location: loc,
-            args: vec![],
-            ops: smallvec![],
-            parent_region: None,
-        });
-        let region = ctx.create_region(RegionData {
-            location: loc,
-            blocks: smallvec![block],
-            parent_op: None,
-        });
+        let block = ctx.create_block(loc, []);
+        let region = ctx.create_region(loc, [block]);
         let op_data = OperationDataBuilder::new(loc, "core.module")
             .attr("sym_name", Attribute::String(ctx.intern_str("m")))
             .region(region)

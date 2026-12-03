@@ -3,6 +3,8 @@
 //! Translates `clif.*` dialect operations within a single function body
 //! to Cranelift IR instructions using `FunctionBuilder`.
 
+use std::sync::LazyLock;
+
 use rustc_hash::FxHashMap as HashMap;
 
 use cranelift_codegen::ir::types as cl_types;
@@ -11,11 +13,11 @@ use cranelift_codegen::isa::CallConv;
 use cranelift_frontend::FunctionBuilder;
 use cranelift_module::{DataId, FuncId, Module as _};
 use cranelift_object::ObjectModule;
-use trunk_ir::SymbolPath;
 use trunk_ir::context::IrContext;
 use trunk_ir::dialect::{clif, func};
 use trunk_ir::ops::{DialectOp, DialectType};
 use trunk_ir::refs::{BlockRef, OpRef, TypeRef, ValueRef};
+use trunk_ir::{OpName, SymbolPath};
 
 use crate::{CompilationError, CompilationResult};
 
@@ -239,7 +241,7 @@ impl<'a> FunctionTranslator<'a> {
             let def_info = match val_def {
                 trunk_ir::refs::ValueDef::OpResult(op, idx) => {
                     let op_data = self.ctx.op(op);
-                    let parent_block = op_data.parent_block;
+                    let parent_block = op.parent_block(self.ctx);
                     let in_block_map = parent_block.map(|b| self.block_map.contains_key(&b)).unwrap_or(false);
                     format!("op={:?} idx={} name={} parent_block={:?} in_block_map={}",
                         op, idx, op_data.name.display(self.ctx), parent_block, in_block_map)
@@ -321,7 +323,38 @@ impl<'a> FunctionTranslator<'a> {
 
     /// Translate a single `clif.*` arena operation to Cranelift IR.
     pub(crate) fn translate_op(&mut self, op: OpRef) -> CompilationResult<()> {
+        if let Some(val) = self.emit_op(op)? {
+            let result = self.ctx.op_result(op, 0);
+            self.values.insert(result, val);
+        }
+        Ok(())
+    }
+
+    /// Emits `op` and returns the value of its single result, or `None` when
+    /// it defines no runtime value.
+    fn emit_op(&mut self, op: OpRef) -> CompilationResult<Option<cl_ir::Value>> {
         let ctx = self.ctx;
+
+        if let Some(simple) = SIMPLE_OPS.get(&ctx.op(op).name) {
+            let operands = ctx.op_operands(op);
+            let val = match *simple {
+                SimpleOp::Unary(emit) => {
+                    let operand = self.lookup(operands[0])?;
+                    emit(&mut self.builder, operand)
+                }
+                SimpleOp::Binary(emit) => {
+                    let lhs = self.lookup(operands[0])?;
+                    let rhs = self.lookup(operands[1])?;
+                    emit(&mut self.builder, lhs, rhs)
+                }
+                SimpleOp::Convert(emit) => {
+                    let ty = translate_type(ctx, ctx.op_result_types(op)[0], self.ptr_ty)?;
+                    let operand = self.lookup(operands[0])?;
+                    emit(&mut self.builder, ty, operand)
+                }
+            };
+            return Ok(Some(val));
+        }
 
         // === Constants ===
         if let Ok(c) = clif::Iconst::from_op(ctx, op) {
@@ -329,81 +362,16 @@ impl<'a> FunctionTranslator<'a> {
             // Nil constants have no runtime representation — skip emission.
             let td = ctx.get_type(result_ty);
             if td.name.is(ctx, "core.nil") {
-                return Ok(());
+                return Ok(None);
             }
             let ty = translate_type(ctx, result_ty, self.ptr_ty)?;
-            let val = self.builder.ins().iconst(ty, c.value(ctx));
-            let result = ctx.op_result(op, 0);
-            self.values.insert(result, val);
-            return Ok(());
+            return Ok(Some(self.builder.ins().iconst(ty, c.value(ctx))));
         }
         if let Ok(c) = clif::F32const::from_op(ctx, op) {
-            let val = self.builder.ins().f32const(c.value(ctx));
-            let result = ctx.op_result(op, 0);
-            self.values.insert(result, val);
-            return Ok(());
+            return Ok(Some(self.builder.ins().f32const(c.value(ctx))));
         }
         if let Ok(c) = clif::F64const::from_op(ctx, op) {
-            let val = self.builder.ins().f64const(c.value(ctx));
-            let result = ctx.op_result(op, 0);
-            self.values.insert(result, val);
-            return Ok(());
-        }
-
-        // === Integer Arithmetic ===
-        if clif::Iadd::from_op(ctx, op).is_ok() {
-            let ops = ctx.op_operands(op);
-            return self.emit_binary(ops[0], ops[1], op, |b, a, c| b.ins().iadd(a, c));
-        }
-        if clif::Isub::from_op(ctx, op).is_ok() {
-            let ops = ctx.op_operands(op);
-            return self.emit_binary(ops[0], ops[1], op, |b, a, c| b.ins().isub(a, c));
-        }
-        if clif::Imul::from_op(ctx, op).is_ok() {
-            let ops = ctx.op_operands(op);
-            return self.emit_binary(ops[0], ops[1], op, |b, a, c| b.ins().imul(a, c));
-        }
-        if clif::Sdiv::from_op(ctx, op).is_ok() {
-            let ops = ctx.op_operands(op);
-            return self.emit_binary(ops[0], ops[1], op, |b, a, c| b.ins().sdiv(a, c));
-        }
-        if clif::Udiv::from_op(ctx, op).is_ok() {
-            let ops = ctx.op_operands(op);
-            return self.emit_binary(ops[0], ops[1], op, |b, a, c| b.ins().udiv(a, c));
-        }
-        if clif::Srem::from_op(ctx, op).is_ok() {
-            let ops = ctx.op_operands(op);
-            return self.emit_binary(ops[0], ops[1], op, |b, a, c| b.ins().srem(a, c));
-        }
-        if clif::Urem::from_op(ctx, op).is_ok() {
-            let ops = ctx.op_operands(op);
-            return self.emit_binary(ops[0], ops[1], op, |b, a, c| b.ins().urem(a, c));
-        }
-        if clif::Ineg::from_op(ctx, op).is_ok() {
-            let ops = ctx.op_operands(op);
-            return self.emit_unary(ops[0], op, |b, v| b.ins().ineg(v));
-        }
-
-        // === Floating Point Arithmetic ===
-        if clif::Fadd::from_op(ctx, op).is_ok() {
-            let ops = ctx.op_operands(op);
-            return self.emit_binary(ops[0], ops[1], op, |b, a, c| b.ins().fadd(a, c));
-        }
-        if clif::Fsub::from_op(ctx, op).is_ok() {
-            let ops = ctx.op_operands(op);
-            return self.emit_binary(ops[0], ops[1], op, |b, a, c| b.ins().fsub(a, c));
-        }
-        if clif::Fmul::from_op(ctx, op).is_ok() {
-            let ops = ctx.op_operands(op);
-            return self.emit_binary(ops[0], ops[1], op, |b, a, c| b.ins().fmul(a, c));
-        }
-        if clif::Fdiv::from_op(ctx, op).is_ok() {
-            let ops = ctx.op_operands(op);
-            return self.emit_binary(ops[0], ops[1], op, |b, a, c| b.ins().fdiv(a, c));
-        }
-        if clif::Fneg::from_op(ctx, op).is_ok() {
-            let ops = ctx.op_operands(op);
-            return self.emit_unary(ops[0], op, |b, v| b.ins().fneg(v));
+            return Ok(Some(self.builder.ins().f64const(c.value(ctx))));
         }
 
         // === Call ===
@@ -418,7 +386,8 @@ impl<'a> FunctionTranslator<'a> {
 
             let inst = self.builder.ins().call(func_ref, &args);
             let results = self.builder.inst_results(inst).to_vec();
-            return self.map_call_results(op, &results);
+            self.map_call_results(op, &results)?;
+            return Ok(None);
         }
 
         // === Return ===
@@ -435,13 +404,12 @@ impl<'a> FunctionTranslator<'a> {
                 }
             }
             self.builder.ins().return_(&vals);
-            return Ok(());
+            return Ok(None);
         }
 
         // === Control Flow ===
-        if clif::Jump::from_op(ctx, op).is_ok() {
-            let ir_dest = clif::Jump::from_op(ctx, op).unwrap().dest(ctx);
-            let cl_dest = self.lookup_block(ir_dest)?;
+        if let Ok(jump) = clif::Jump::from_op(ctx, op) {
+            let cl_dest = self.lookup_block(jump.dest(ctx))?;
             let operands = ctx.op_operands(op);
             let args: Vec<cl_ir::BlockArg> = self
                 .runtime_values(operands)?
@@ -457,16 +425,15 @@ impl<'a> FunctionTranslator<'a> {
                 )));
             }
             self.builder.ins().jump(cl_dest, &args);
-            return Ok(());
+            return Ok(None);
         }
-        if clif::Brif::from_op(ctx, op).is_ok() {
+        if let Ok(brif) = clif::Brif::from_op(ctx, op) {
             let operands = ctx.op_operands(op);
             let cond = self.lookup(operands[0])?;
-            let brif = clif::Brif::from_op(ctx, op).unwrap();
             let cl_then = self.lookup_block(brif.then_dest(ctx))?;
             let cl_else = self.lookup_block(brif.else_dest(ctx))?;
             self.builder.ins().brif(cond, cl_then, &[], cl_else, &[]);
-            return Ok(());
+            return Ok(None);
         }
 
         if let Ok(br_table) = clif::BrTable::from_op(ctx, op) {
@@ -480,7 +447,7 @@ impl<'a> FunctionTranslator<'a> {
                 .builder
                 .create_jump_table(cl_ir::JumpTableData::new(default, &table));
             self.builder.ins().br_table(index, jump_table);
-            return Ok(());
+            return Ok(None);
         }
 
         if let Ok(switch) = clif::Switch::from_op(ctx, op) {
@@ -499,7 +466,7 @@ impl<'a> FunctionTranslator<'a> {
             }
             let default = self.argless_successor(switch.default(ctx), "clif.switch")?;
             emitter.emit(&mut self.builder, index, default);
-            return Ok(());
+            return Ok(None);
         }
 
         // === Comparisons ===
@@ -508,20 +475,14 @@ impl<'a> FunctionTranslator<'a> {
             let operands = ctx.op_operands(op);
             let lhs = self.lookup(operands[0])?;
             let rhs = self.lookup(operands[1])?;
-            let val = self.builder.ins().icmp(cond, lhs, rhs);
-            let result = ctx.op_result(op, 0);
-            self.values.insert(result, val);
-            return Ok(());
+            return Ok(Some(self.builder.ins().icmp(cond, lhs, rhs)));
         }
         if let Ok(o) = clif::Fcmp::from_op(ctx, op) {
             let cond = float_cc(o.cond(ctx));
             let operands = ctx.op_operands(op);
             let lhs = self.lookup(operands[0])?;
             let rhs = self.lookup(operands[1])?;
-            let val = self.builder.ins().fcmp(cond, lhs, rhs);
-            let result = ctx.op_result(op, 0);
-            self.values.insert(result, val);
-            return Ok(());
+            return Ok(Some(self.builder.ins().fcmp(cond, lhs, rhs)));
         }
 
         // === Memory ===
@@ -529,30 +490,29 @@ impl<'a> FunctionTranslator<'a> {
             let result_ty = ctx.op_result_types(op)[0];
             let td = ctx.get_type(result_ty);
             if td.name.is(ctx, "core.nil") {
-                return Ok(());
+                return Ok(None);
             }
             let operands = ctx.op_operands(op);
             let addr = self.lookup(operands[0])?;
             let ty = translate_type(ctx, result_ty, self.ptr_ty)?;
-            let val =
-                self.builder
-                    .ins()
-                    .load(ty, cl_ir::MemFlagsData::new(), addr, load.offset(ctx));
-            let result = ctx.op_result(op, 0);
-            self.values.insert(result, val);
-            return Ok(());
+            return Ok(Some(self.builder.ins().load(
+                ty,
+                cl_ir::MemFlagsData::new(),
+                addr,
+                load.offset(ctx),
+            )));
         }
         if let Ok(store) = clif::Store::from_op(ctx, op) {
             let operands = ctx.op_operands(op);
             if self.is_nil_typed(operands[0]) {
-                return Ok(());
+                return Ok(None);
             }
             let value = self.lookup(operands[0])?;
             let addr = self.lookup(operands[1])?;
             self.builder
                 .ins()
                 .store(cl_ir::MemFlagsData::new(), value, addr, store.offset(ctx));
-            return Ok(());
+            return Ok(None);
         }
 
         if let Ok(armw) = clif::AtomicRmw::from_op(ctx, op) {
@@ -568,13 +528,13 @@ impl<'a> FunctionTranslator<'a> {
                 addr = self.builder.ins().iadd_imm_s(addr, i64::from(offset));
             }
             let rmw_op = parse_atomic_rmw_op(armw.bin_op(ctx))?;
-            let val =
-                self.builder
-                    .ins()
-                    .atomic_rmw(ty, cl_ir::MemFlagsData::new(), rmw_op, addr, value);
-            let result = ctx.op_result(op, 0);
-            self.values.insert(result, val);
-            return Ok(());
+            return Ok(Some(self.builder.ins().atomic_rmw(
+                ty,
+                cl_ir::MemFlagsData::new(),
+                rmw_op,
+                addr,
+                value,
+            )));
         }
 
         // === Symbol Address ===
@@ -591,20 +551,18 @@ impl<'a> FunctionTranslator<'a> {
                     sym
                 )));
             };
-            let result = ctx.op_result(op, 0);
-            self.values.insert(result, val);
-            return Ok(());
+            return Ok(Some(val));
         }
 
         // === Trap ===
         if clif::Trap::from_op(ctx, op).is_ok() {
             self.builder.ins().trap(TrapCode::unwrap_user(1));
-            return Ok(());
+            return Ok(None);
         }
         if let Ok(trapnz) = clif::Trapnz::from_op(ctx, op) {
             let cond = self.lookup(trapnz.cond(ctx))?;
             self.builder.ins().trapnz(cond, TrapCode::unwrap_user(1));
-            return Ok(());
+            return Ok(None);
         }
 
         // === Return Call (tail call) ===
@@ -618,7 +576,7 @@ impl<'a> FunctionTranslator<'a> {
             let args = self.runtime_values(operands)?;
 
             self.builder.ins().return_call(func_ref, &args);
-            return Ok(());
+            return Ok(None);
         }
 
         // === Return Call Indirect (indirect tail call) ===
@@ -634,7 +592,7 @@ impl<'a> FunctionTranslator<'a> {
             self.builder
                 .ins()
                 .return_call_indirect(sig_ref, callee, &args);
-            return Ok(());
+            return Ok(None);
         }
 
         // === Indirect Call ===
@@ -649,153 +607,138 @@ impl<'a> FunctionTranslator<'a> {
 
             let inst = self.builder.ins().call_indirect(sig_ref, callee, &args);
             let results = self.builder.inst_results(inst).to_vec();
-            return self.map_call_results(op, &results);
+            self.map_call_results(op, &results)?;
+            return Ok(None);
         }
 
-        // === Type Conversions ===
-        if clif::Ireduce::from_op(ctx, op).is_ok() {
-            let operands = ctx.op_operands(op);
-            let result_ty = ctx.op_result_types(op)[0];
-            let ty = translate_type(ctx, result_ty, self.ptr_ty)?;
-            let val = self.lookup(operands[0])?;
-            let cl_val = self.builder.ins().ireduce(ty, val);
-            self.values.insert(ctx.op_result(op, 0), cl_val);
-            return Ok(());
-        }
-        if clif::Uextend::from_op(ctx, op).is_ok() {
-            let operands = ctx.op_operands(op);
-            let result_ty = ctx.op_result_types(op)[0];
-            let ty = translate_type(ctx, result_ty, self.ptr_ty)?;
-            let val = self.lookup(operands[0])?;
-            let cl_val = self.builder.ins().uextend(ty, val);
-            self.values.insert(ctx.op_result(op, 0), cl_val);
-            return Ok(());
-        }
-        if clif::Sextend::from_op(ctx, op).is_ok() {
-            let operands = ctx.op_operands(op);
-            let result_ty = ctx.op_result_types(op)[0];
-            let ty = translate_type(ctx, result_ty, self.ptr_ty)?;
-            let val = self.lookup(operands[0])?;
-            let cl_val = self.builder.ins().sextend(ty, val);
-            self.values.insert(ctx.op_result(op, 0), cl_val);
-            return Ok(());
-        }
-        if clif::Fpromote::from_op(ctx, op).is_ok() {
-            let operands = ctx.op_operands(op);
-            let result_ty = ctx.op_result_types(op)[0];
-            let ty = translate_type(ctx, result_ty, self.ptr_ty)?;
-            let val = self.lookup(operands[0])?;
-            let cl_val = self.builder.ins().fpromote(ty, val);
-            self.values.insert(ctx.op_result(op, 0), cl_val);
-            return Ok(());
-        }
-        if clif::Fdemote::from_op(ctx, op).is_ok() {
-            let operands = ctx.op_operands(op);
-            let result_ty = ctx.op_result_types(op)[0];
-            let ty = translate_type(ctx, result_ty, self.ptr_ty)?;
-            let val = self.lookup(operands[0])?;
-            let cl_val = self.builder.ins().fdemote(ty, val);
-            self.values.insert(ctx.op_result(op, 0), cl_val);
-            return Ok(());
-        }
-        if clif::FcvtToSint::from_op(ctx, op).is_ok() {
-            let operands = ctx.op_operands(op);
-            let result_ty = ctx.op_result_types(op)[0];
-            let ty = translate_type(ctx, result_ty, self.ptr_ty)?;
-            let val = self.lookup(operands[0])?;
-            let cl_val = self.builder.ins().fcvt_to_sint(ty, val);
-            self.values.insert(ctx.op_result(op, 0), cl_val);
-            return Ok(());
-        }
-        if clif::FcvtFromSint::from_op(ctx, op).is_ok() {
-            let operands = ctx.op_operands(op);
-            let result_ty = ctx.op_result_types(op)[0];
-            let ty = translate_type(ctx, result_ty, self.ptr_ty)?;
-            let val = self.lookup(operands[0])?;
-            let cl_val = self.builder.ins().fcvt_from_sint(ty, val);
-            self.values.insert(ctx.op_result(op, 0), cl_val);
-            return Ok(());
-        }
-        if clif::FcvtToUint::from_op(ctx, op).is_ok() {
-            let operands = ctx.op_operands(op);
-            let result_ty = ctx.op_result_types(op)[0];
-            let ty = translate_type(ctx, result_ty, self.ptr_ty)?;
-            let val = self.lookup(operands[0])?;
-            let cl_val = self.builder.ins().fcvt_to_uint(ty, val);
-            self.values.insert(ctx.op_result(op, 0), cl_val);
-            return Ok(());
-        }
-        if clif::FcvtFromUint::from_op(ctx, op).is_ok() {
-            let operands = ctx.op_operands(op);
-            let result_ty = ctx.op_result_types(op)[0];
-            let ty = translate_type(ctx, result_ty, self.ptr_ty)?;
-            let val = self.lookup(operands[0])?;
-            let cl_val = self.builder.ins().fcvt_from_uint(ty, val);
-            self.values.insert(ctx.op_result(op, 0), cl_val);
-            return Ok(());
-        }
-
-        // === Bitwise Operations ===
-        if clif::Band::from_op(ctx, op).is_ok() {
-            let ops = ctx.op_operands(op);
-            return self.emit_binary(ops[0], ops[1], op, |b, a, c| b.ins().band(a, c));
-        }
-        if clif::Bor::from_op(ctx, op).is_ok() {
-            let ops = ctx.op_operands(op);
-            return self.emit_binary(ops[0], ops[1], op, |b, a, c| b.ins().bor(a, c));
-        }
-        if clif::Bxor::from_op(ctx, op).is_ok() {
-            let ops = ctx.op_operands(op);
-            return self.emit_binary(ops[0], ops[1], op, |b, a, c| b.ins().bxor(a, c));
-        }
-        if clif::Ishl::from_op(ctx, op).is_ok() {
-            let ops = ctx.op_operands(op);
-            return self.emit_binary(ops[0], ops[1], op, |b, a, c| b.ins().ishl(a, c));
-        }
-        if clif::Sshr::from_op(ctx, op).is_ok() {
-            let ops = ctx.op_operands(op);
-            return self.emit_binary(ops[0], ops[1], op, |b, a, c| b.ins().sshr(a, c));
-        }
-        if clif::Ushr::from_op(ctx, op).is_ok() {
-            let ops = ctx.op_operands(op);
-            return self.emit_binary(ops[0], ops[1], op, |b, a, c| b.ins().ushr(a, c));
-        }
-
-        let op_data = ctx.op(op);
         Err(CompilationError::codegen(format!(
             "unsupported operation: {}",
-            op_data.name.display(ctx),
+            ctx.op(op).name.display(ctx),
         )))
     }
-
-    fn emit_binary(
-        &mut self,
-        lhs_ir: ValueRef,
-        rhs_ir: ValueRef,
-        op: OpRef,
-        f: impl FnOnce(&mut FunctionBuilder<'a>, cl_ir::Value, cl_ir::Value) -> cl_ir::Value,
-    ) -> CompilationResult<()> {
-        let lhs = self.lookup(lhs_ir)?;
-        let rhs = self.lookup(rhs_ir)?;
-        let cl_val = f(&mut self.builder, lhs, rhs);
-        let result = self.ctx.op_result(op, 0);
-        self.values.insert(result, cl_val);
-        Ok(())
-    }
-
-    fn emit_unary(
-        &mut self,
-        operand_ir: ValueRef,
-        op: OpRef,
-        f: impl FnOnce(&mut FunctionBuilder<'a>, cl_ir::Value) -> cl_ir::Value,
-    ) -> CompilationResult<()> {
-        let operand = self.lookup(operand_ir)?;
-        let cl_val = f(&mut self.builder, operand);
-        let result = self.ctx.op_result(op, 0);
-        self.values.insert(result, cl_val);
-        Ok(())
-    }
 }
+
+/// How a `clif` operation with one result and no attributes or regions emits
+/// its instruction from the looked-up operands, returning the result's value.
+enum SimpleOp {
+    Unary(fn(&mut FunctionBuilder<'_>, cl_ir::Value) -> cl_ir::Value),
+    Binary(fn(&mut FunctionBuilder<'_>, cl_ir::Value, cl_ir::Value) -> cl_ir::Value),
+    /// The instruction takes the result type, as `ireduce` and `fcvt_to_sint` do.
+    Convert(fn(&mut FunctionBuilder<'_>, cl_ir::Type, cl_ir::Value) -> cl_ir::Value),
+}
+
+static SIMPLE_OPS: LazyLock<HashMap<OpName, SimpleOp>> = LazyLock::new(|| {
+    [
+        (
+            clif::Iadd::NAME,
+            SimpleOp::Binary(|b, x, y| b.ins().iadd(x, y)),
+        ),
+        (
+            clif::Isub::NAME,
+            SimpleOp::Binary(|b, x, y| b.ins().isub(x, y)),
+        ),
+        (
+            clif::Imul::NAME,
+            SimpleOp::Binary(|b, x, y| b.ins().imul(x, y)),
+        ),
+        (
+            clif::Sdiv::NAME,
+            SimpleOp::Binary(|b, x, y| b.ins().sdiv(x, y)),
+        ),
+        (
+            clif::Udiv::NAME,
+            SimpleOp::Binary(|b, x, y| b.ins().udiv(x, y)),
+        ),
+        (
+            clif::Srem::NAME,
+            SimpleOp::Binary(|b, x, y| b.ins().srem(x, y)),
+        ),
+        (
+            clif::Urem::NAME,
+            SimpleOp::Binary(|b, x, y| b.ins().urem(x, y)),
+        ),
+        (clif::Ineg::NAME, SimpleOp::Unary(|b, x| b.ins().ineg(x))),
+        (
+            clif::Fadd::NAME,
+            SimpleOp::Binary(|b, x, y| b.ins().fadd(x, y)),
+        ),
+        (
+            clif::Fsub::NAME,
+            SimpleOp::Binary(|b, x, y| b.ins().fsub(x, y)),
+        ),
+        (
+            clif::Fmul::NAME,
+            SimpleOp::Binary(|b, x, y| b.ins().fmul(x, y)),
+        ),
+        (
+            clif::Fdiv::NAME,
+            SimpleOp::Binary(|b, x, y| b.ins().fdiv(x, y)),
+        ),
+        (clif::Fneg::NAME, SimpleOp::Unary(|b, x| b.ins().fneg(x))),
+        (
+            clif::Band::NAME,
+            SimpleOp::Binary(|b, x, y| b.ins().band(x, y)),
+        ),
+        (
+            clif::Bor::NAME,
+            SimpleOp::Binary(|b, x, y| b.ins().bor(x, y)),
+        ),
+        (
+            clif::Bxor::NAME,
+            SimpleOp::Binary(|b, x, y| b.ins().bxor(x, y)),
+        ),
+        (
+            clif::Ishl::NAME,
+            SimpleOp::Binary(|b, x, y| b.ins().ishl(x, y)),
+        ),
+        (
+            clif::Sshr::NAME,
+            SimpleOp::Binary(|b, x, y| b.ins().sshr(x, y)),
+        ),
+        (
+            clif::Ushr::NAME,
+            SimpleOp::Binary(|b, x, y| b.ins().ushr(x, y)),
+        ),
+        (
+            clif::Ireduce::NAME,
+            SimpleOp::Convert(|b, t, x| b.ins().ireduce(t, x)),
+        ),
+        (
+            clif::Uextend::NAME,
+            SimpleOp::Convert(|b, t, x| b.ins().uextend(t, x)),
+        ),
+        (
+            clif::Sextend::NAME,
+            SimpleOp::Convert(|b, t, x| b.ins().sextend(t, x)),
+        ),
+        (
+            clif::Fpromote::NAME,
+            SimpleOp::Convert(|b, t, x| b.ins().fpromote(t, x)),
+        ),
+        (
+            clif::Fdemote::NAME,
+            SimpleOp::Convert(|b, t, x| b.ins().fdemote(t, x)),
+        ),
+        (
+            clif::FcvtToSint::NAME,
+            SimpleOp::Convert(|b, t, x| b.ins().fcvt_to_sint(t, x)),
+        ),
+        (
+            clif::FcvtFromSint::NAME,
+            SimpleOp::Convert(|b, t, x| b.ins().fcvt_from_sint(t, x)),
+        ),
+        (
+            clif::FcvtToUint::NAME,
+            SimpleOp::Convert(|b, t, x| b.ins().fcvt_to_uint(t, x)),
+        ),
+        (
+            clif::FcvtFromUint::NAME,
+            SimpleOp::Convert(|b, t, x| b.ins().fcvt_from_uint(t, x)),
+        ),
+    ]
+    .into_iter()
+    .collect()
+});
 
 #[cfg(test)]
 mod tests {

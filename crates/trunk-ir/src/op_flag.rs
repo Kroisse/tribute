@@ -124,24 +124,11 @@ impl VerifyFlag for IsolatedFromAbove {
 
 /// Whether `value` is defined in a region nested under `owner`.
 fn is_defined_within(ctx: &IrContext, value: ValueRef, owner: OpRef) -> bool {
-    let block = match ctx.value_def(value) {
-        ValueDef::OpResult(op, _) => ctx.op(op).parent_block,
-        ValueDef::BlockArg(block, _) => Some(block),
+    let enclosing = match ctx.value_def(value) {
+        ValueDef::OpResult(op, _) => op.parent_op(ctx),
+        ValueDef::BlockArg(block, _) => block.parent_op(ctx),
     };
-    let mut region = block.and_then(|block| ctx.block(block).parent_region);
-    while let Some(current) = region {
-        let Some(parent) = ctx.region(current).parent_op else {
-            return false;
-        };
-        if parent == owner {
-            return true;
-        }
-        region = ctx
-            .op(parent)
-            .parent_block
-            .and_then(|block| ctx.block(block).parent_region);
-    }
-    false
+    enclosing.is_some_and(|enclosing| owner.is_ancestor(ctx, enclosing))
 }
 
 /// Operations that must be the last operation of their block, as MLIR's
@@ -156,9 +143,8 @@ pub struct Terminator;
 
 impl VerifyFlag for Terminator {
     fn verify(ctx: &IrContext, op: OpRef) -> Result<(), VerificationError> {
-        let last = ctx
-            .op(op)
-            .parent_block
+        let last = op
+            .parent_block(ctx)
             .and_then(|block| ctx.block(block).ops.last().copied());
         if last == Some(op) {
             Ok(())

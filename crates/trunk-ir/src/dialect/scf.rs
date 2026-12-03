@@ -21,9 +21,9 @@ mod scf {
     ///   `else_region` when it is 0. Each region ends in `scf.yield`, whose
     ///   values become the results in order, or in its own terminator.
     /// - **Verification:** each region is one block ending in `scf.yield`.
-    ///   An arm of an operation with results may instead end in a callable
-    ///   exit, and an arm of an operation whose one result is `core.never`
-    ///   in a proper tail terminator.
+    ///   An arm of an operation with results, including one whose one result
+    ///   is `core.never`, may instead end in an operation proven to be a
+    ///   `CallableExit`.
     #[verify]
     #[asm_format(cond ("->" "(" types(results)^ ")")? attr_dict region(then_region) "else" region(else_region))]
     #[implements(RegionBranch, Fold)]
@@ -113,28 +113,11 @@ use crate::op_interface::{
     RegionBranchTerminator, RegionSuccessor, RegionSuccessors,
 };
 
-fn op_parent_region(ctx: &IrContext, op: OpRef) -> Option<crate::refs::RegionRef> {
-    ctx.op(op)
-        .parent_block
-        .and_then(|block| ctx.block(block).parent_region)
-}
-
 impl Loop {
     fn enclosing(ctx: &IrContext, op: OpRef) -> Option<Self> {
-        let mut region = op_parent_region(ctx, op);
-        while let Some(current) = region {
-            let owner = ctx.region(current).parent_op?;
-            if let Ok(loop_op) = Self::from_op(ctx, owner) {
-                return Some(loop_op);
-            }
-            region = op_parent_region(ctx, owner);
-        }
-        None
+        op.ancestors(ctx)
+            .find_map(|owner| Self::from_op(ctx, owner).ok())
     }
-}
-
-fn immediate_region_owner(ctx: &IrContext, op: OpRef) -> Option<OpRef> {
-    op_parent_region(ctx, op).and_then(|region| ctx.region(region).parent_op)
 }
 
 impl If {
@@ -163,7 +146,7 @@ impl RegionBranch for If {
             ])),
             RegionBranchPoint::Terminator(terminator)
                 if Yield::matches(ctx, terminator)
-                    && immediate_region_owner(ctx, terminator) == Some(self.op_ref()) =>
+                    && terminator.parent_op(ctx) == Some(self.op_ref()) =>
             {
                 Ok(RegionSuccessors::new([RegionSuccessor::Parent]))
             }
@@ -292,10 +275,7 @@ impl IndexSwitch {
 impl crate::ops::Verify for If {
     /// Each region is one block ending in `scf.yield` or a permitted exit.
     fn verify(&self, ctx: &IrContext) -> Result<(), crate::ops::VerificationError> {
-        use crate::ops::DialectType;
         let results = ctx.op_result_types(self.op_ref());
-        let never_result =
-            matches!(results, [ty] if crate::dialect::core::Never::matches(ctx, *ty));
         let mut failures = Vec::new();
         for (name, region) in [
             ("then_region", self.then_region(ctx)),
@@ -309,7 +289,6 @@ impl crate::ops::Verify for If {
             let last = ctx.block(*block).ops.last().copied();
             let ends_well = last.is_some_and(|last| {
                 Yield::matches(ctx, last)
-                    || (never_result && crate::validation::is_proper_tail_terminator(ctx, last))
                     // An arm may leave the callable instead of yielding; the
                     // result then comes from the arms that yield.
                     || (!results.is_empty()
@@ -356,7 +335,8 @@ impl RegionBranch for IndexSwitch {
             )),
             RegionBranchPoint::Terminator(terminator)
                 if Yield::matches(ctx, terminator)
-                    && op_parent_region(ctx, terminator)
+                    && terminator
+                        .parent_region(ctx)
                         .is_some_and(|region| regions.contains(&region)) =>
             {
                 Ok(RegionSuccessors::new([RegionSuccessor::Parent]))
@@ -533,14 +513,14 @@ impl RegionBranchTerminator for Break {
 // =========================================================================
 
 use crate::context::IrContext;
-use crate::dialect::arith::const_int_value;
 use crate::dialect::core::{I1, IntegerOrIndex};
 use crate::ops::DialectOp;
 use crate::refs::{OpRef, ValueRef};
-use crate::transforms::canonicalize::{Fold, FoldResult};
+use crate::transforms::canonicalize::{Fold, FoldResult, const_int_value};
 use crate::types::Attribute;
 
-/// `scf.if(arith.constant Int(c) : core.i1)` → splice the chosen region's
+/// `scf.if(const Int(c) : core.i1)`, a condition any `ConstantLike`
+/// operation defines → splice the chosen region's
 /// body into the parent block.
 ///
 /// When the condition is a compile-time constant, exactly one branch
@@ -560,13 +540,14 @@ impl Fold for If {
         let if_op = self;
         let cond = if_op.cond(ctx);
         let cond_value = const_int_value(ctx, cond)?;
-        // The schema types cond as `core.i1`, whose only valid payloads
-        // are 0 and 1. Reject anything else (e.g.
-        // `arith.constant value=2 : core.i1`) so the validator surfaces the
-        // malformed const instead of the fold silently picking a branch.
+        // The schema types cond as `core.i1`, which a `ConstantLike` reports
+        // sign-extended: true is -1. Anything else (e.g.
+        // `arith.constant value=2 : core.i1`, reported as written) is
+        // rejected so the validator surfaces the malformed const instead of
+        // the fold silently picking a branch.
         let active_region = match cond_value {
             0 => if_op.else_region(ctx),
-            1 => if_op.then_region(ctx),
+            -1 => if_op.then_region(ctx),
             _ => return None,
         };
 
@@ -592,7 +573,7 @@ impl Fold for If {
     }
 }
 
-/// `scf.index_switch(arith.constant Int(c))` → splice the selected region's
+/// `scf.index_switch(const Int(c))` → splice the selected region's
 /// body into the parent block.
 ///
 /// The region is the case region whose value equals the selector, or the
@@ -636,7 +617,7 @@ impl Fold for IndexSwitch {
                 results,
             });
         }
-        let parent = ctx.op(op).parent_block?;
+        let parent = op.parent_block(ctx)?;
         if !ctx.op_results(op).is_empty() || ctx.block(parent).ops.last() != Some(&op) {
             return None;
         }
