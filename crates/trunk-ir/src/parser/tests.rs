@@ -40,7 +40,7 @@ fn make_func_type(ctx: &mut IrContext, params: &[TypeRef], ret: TypeRef) -> Type
 }
 
 fn wrap_in_module(ctx: &mut IrContext, loc: Location, func_ops: Vec<OpRef>) -> OpRef {
-    let mod_block = ctx.create_block(loc, vec![]);
+    let mod_block = ctx.create_block(loc, []);
     for op in func_ops {
         ctx.push_op(mod_block, op);
     }
@@ -63,7 +63,7 @@ fn test_roundtrip_simple_module() {
     let i32_ty = make_i32_type(&mut ctx);
     let func_ty = make_func_type(&mut ctx, &[], i32_ty);
 
-    let entry = ctx.create_block(loc, vec![]);
+    let entry = ctx.create_block(loc, []);
     let c = arith::Constant::operands()
         .value(Attribute::Int(42))
         .results(i32_ty)
@@ -265,7 +265,7 @@ fn test_roundtrip_with_params() {
 
     let entry = ctx.create_block(
         loc,
-        vec![
+        [
             BlockArgData {
                 ty: i32_ty,
                 attrs: Default::default(),
@@ -305,7 +305,7 @@ fn test_roundtrip_nested_regions() {
     // Entry block with param
     let entry = ctx.create_block(
         loc,
-        vec![BlockArgData {
+        [BlockArgData {
             ty: i32_ty,
             attrs: Default::default(),
         }],
@@ -321,7 +321,7 @@ fn test_roundtrip_nested_regions() {
     let cond_val = cond.result(&ctx);
 
     // Then region: scf.yield %param
-    let then_block = ctx.create_block(loc, vec![]);
+    let then_block = ctx.create_block(loc, []);
     let yield_then = OperationDataBuilder::new(loc, "scf.yield")
         .operand(param)
         .build(&mut ctx);
@@ -330,7 +330,7 @@ fn test_roundtrip_nested_regions() {
     let then_region = ctx.create_region(loc, [then_block]);
 
     // Else region: const 1, add param+1, yield
-    let else_block = ctx.create_block(loc, vec![]);
+    let else_block = ctx.create_block(loc, []);
     let c1 = arith::Constant::operands()
         .value(Attribute::Int(1))
         .results(i32_ty)
@@ -379,7 +379,7 @@ fn test_roundtrip_effects() {
     let i32_ty = make_i32_type(&mut ctx);
     let func_ty = make_func_type(&mut ctx, &[], i32_ty);
 
-    let entry = ctx.create_block(loc, vec![]);
+    let entry = ctx.create_block(loc, []);
     let c = arith::Constant::operands()
         .value(Attribute::Int(7))
         .results(i32_ty)
@@ -408,7 +408,7 @@ fn test_roundtrip_multiple_functions() {
 
     let mut funcs = vec![];
     for (name, val) in &[("foo", 1i128), ("bar", 2)] {
-        let entry = ctx.create_block(loc, vec![]);
+        let entry = ctx.create_block(loc, []);
         let c = arith::Constant::operands()
             .value(Attribute::Int(*val))
             .results(i32_ty)
@@ -438,7 +438,7 @@ fn test_roundtrip_func_call() {
 
     // fn callee() -> i32 { return 42 }
     let callee_ty = make_func_type(&mut ctx, &[], i32_ty);
-    let entry1 = ctx.create_block(loc, vec![]);
+    let entry1 = ctx.create_block(loc, []);
     let c = arith::Constant::operands()
         .value(Attribute::Int(42))
         .results(i32_ty)
@@ -456,7 +456,7 @@ fn test_roundtrip_func_call() {
 
     // fn main() -> i32 { call @callee, return result }
     let main_ty = make_func_type(&mut ctx, &[], i32_ty);
-    let entry2 = ctx.create_block(loc, vec![]);
+    let entry2 = ctx.create_block(loc, []);
     let call = func::Call::operands([])
         .callee(SymbolPath::new(["callee"]))
         .results([i32_ty])
@@ -1031,7 +1031,7 @@ fn test_programmatic_type_alias() {
     let func_ty = make_func_type(&mut ctx, &[tuple_ty], tuple_ty);
     let entry = ctx.create_block(
         loc,
-        vec![BlockArgData {
+        [BlockArgData {
             ty: tuple_ty,
             attrs: Default::default(),
         }],

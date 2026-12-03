@@ -423,7 +423,7 @@ mod tests {
             .as_type_ref();
         let block = ir.create_block(
             location,
-            vec![BlockArgData {
+            [BlockArgData {
                 ty: nil_ty,
                 attrs: Default::default(),
             }],

@@ -283,7 +283,7 @@ pub(super) fn lower_struct_accessors<'db>(
             .unwrap_or_else(|| panic!("missing logical struct accessor field type"));
         let entry = ir.create_block(
             location,
-            vec![BlockArgData {
+            [BlockArgData {
                 ty: struct_type,
                 attrs: Default::default(),
             }],
@@ -330,12 +330,10 @@ pub(super) fn lower_struct_accessors<'db>(
         ] {
             let entry = ir.create_block(
                 location,
-                [struct_type, argument_ty]
-                    .map(|ty| BlockArgData {
-                        ty,
-                        attrs: Default::default(),
-                    })
-                    .to_vec(),
+                [struct_type, argument_ty].map(|ty| BlockArgData {
+                    ty,
+                    attrs: Default::default(),
+                }),
             );
             let subject = ir.block_arg(entry, 0);
             let argument = ir.block_arg(entry, 1);

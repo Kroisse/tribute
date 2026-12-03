@@ -412,7 +412,7 @@ mod tests {
     }
 
     fn make_module(ctx: &mut IrContext, loc: Location) -> (Module, BlockRef) {
-        let module_block = ctx.create_block(loc, vec![]);
+        let module_block = ctx.create_block(loc, []);
         let module_region = ctx.create_region(loc, [module_block]);
         let module_op = OperationDataBuilder::new(loc, "core.module")
             .attr("sym_name", Attribute::String(ctx.intern_str("test")))
@@ -451,7 +451,7 @@ mod tests {
         let x_attrs = make_bind_name_attrs(&mut ctx, "x");
         let lambda_entry = ctx.create_block(
             loc,
-            vec![BlockArgData {
+            [BlockArgData {
                 ty: i32_ty,
                 attrs: x_attrs,
             }],
@@ -486,7 +486,7 @@ mod tests {
             .build(&mut ctx, loc);
 
         // Wrap in a func.func
-        let outer_entry = ctx.create_block(loc, vec![]);
+        let outer_entry = ctx.create_block(loc, []);
         ctx.push_op(outer_entry, lambda_op.op_ref());
 
         let outer_body = ctx.create_region(loc, [outer_entry]);
@@ -551,14 +551,14 @@ mod tests {
             let evidence_attrs = make_bind_name_attrs(&mut ctx, "evidence");
             let outer_entry = ctx.create_block(
                 loc,
-                vec![BlockArgData {
+                [BlockArgData {
                     ty: evidence_ty,
                     attrs: evidence_attrs,
                 }],
             );
             let outer_evidence = ctx.block_arg(outer_entry, 0);
 
-            let lambda_entry = ctx.create_block(loc, vec![]);
+            let lambda_entry = ctx.create_block(loc, []);
             let cast = core::UnrealizedConversionCast::operands(outer_evidence)
                 .results(anyref_ty)
                 .build(&mut ctx, loc);
@@ -617,7 +617,7 @@ mod tests {
         let a_attrs = make_bind_name_attrs(&mut ctx, "a");
         let outer_entry = ctx.create_block(
             loc,
-            vec![BlockArgData {
+            [BlockArgData {
                 ty: i32_ty,
                 attrs: a_attrs,
             }],
@@ -628,7 +628,7 @@ mod tests {
         let x_attrs = make_bind_name_attrs(&mut ctx, "x");
         let lambda_entry = ctx.create_block(
             loc,
-            vec![BlockArgData {
+            [BlockArgData {
                 ty: i32_ty,
                 attrs: x_attrs,
             }],

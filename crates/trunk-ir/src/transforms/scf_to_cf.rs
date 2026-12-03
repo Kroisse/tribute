@@ -559,7 +559,7 @@ impl SwitchDispatch<'_> {
                     default_entry
                 } else {
                     // Create next check block
-                    let next_block = ctx.create_block(loc, vec![]);
+                    let next_block = ctx.create_block(loc, []);
                     // Insert subsequent checks alongside the already-inlined arms.
                     let boundary = insert_before
                         .filter(|&boundary| boundary.parent_region(ctx) == Some(parent_region));
@@ -756,7 +756,7 @@ mod tests {
     }
 
     fn build_module(ctx: &mut IrContext, loc: Location, func_ops: Vec<OpRef>) -> Module {
-        let block = ctx.create_block(loc, vec![]);
+        let block = ctx.create_block(loc, []);
         for op in func_ops {
             ctx.push_op(block, op);
         }
@@ -835,7 +835,7 @@ mod tests {
         let i1_ty = i1_type(ctx);
         let fn_ty = fn_type(ctx);
 
-        let entry = ctx.create_block(loc, vec![]);
+        let entry = ctx.create_block(loc, []);
 
         let cond_const = arith::Constant::operands()
             .value(Attribute::Bool(true))
@@ -843,12 +843,12 @@ mod tests {
             .build(ctx, loc);
         ctx.push_op(entry, cond_const.op_ref());
 
-        let then_block = ctx.create_block(loc, vec![]);
+        let then_block = ctx.create_block(loc, []);
         let then_yield = scf::Yield::operands(std::iter::empty()).build(ctx, loc);
         ctx.push_op(then_block, then_yield.op_ref());
         let then_region = ctx.create_region(loc, [then_block]);
 
-        let else_block = ctx.create_block(loc, vec![]);
+        let else_block = ctx.create_block(loc, []);
         let else_yield = scf::Yield::operands(std::iter::empty()).build(ctx, loc);
         ctx.push_op(else_block, else_yield.op_ref());
         let else_region = ctx.create_region(loc, [else_block]);
@@ -874,7 +874,7 @@ mod tests {
         let i1_ty = i1_type(&mut ctx);
         let fn_ty = fn_type(&mut ctx);
 
-        let entry = ctx.create_block(loc, vec![]);
+        let entry = ctx.create_block(loc, []);
 
         // %cond = arith.constant true
         let cond_const = arith::Constant::operands()
@@ -884,7 +884,7 @@ mod tests {
         ctx.push_op(entry, cond_const.op_ref());
 
         // then region: yield 42
-        let then_block = ctx.create_block(loc, vec![]);
+        let then_block = ctx.create_block(loc, []);
         let then_val = arith::Constant::operands()
             .value(Attribute::Int(42))
             .results(i32_ty)
@@ -896,7 +896,7 @@ mod tests {
         let then_region = ctx.create_region(loc, [then_block]);
 
         // else region: yield 0
-        let else_block = ctx.create_block(loc, vec![]);
+        let else_block = ctx.create_block(loc, []);
         let else_val = arith::Constant::operands()
             .value(Attribute::Int(0))
             .results(i32_ty)
@@ -1012,7 +1012,7 @@ mod tests {
         let i1_ty = i1_type(&mut ctx);
         let fn_ty = fn_type(&mut ctx);
 
-        let entry = ctx.create_block(loc, vec![]);
+        let entry = ctx.create_block(loc, []);
 
         let cond_const = arith::Constant::operands()
             .value(Attribute::Bool(true))
@@ -1021,12 +1021,12 @@ mod tests {
         ctx.push_op(entry, cond_const.op_ref());
 
         // then/else: yield nothing
-        let then_block = ctx.create_block(loc, vec![]);
+        let then_block = ctx.create_block(loc, []);
         let then_yield = scf::Yield::operands(std::iter::empty()).build(&mut ctx, loc);
         ctx.push_op(then_block, then_yield.op_ref());
         let then_region = ctx.create_region(loc, [then_block]);
 
-        let else_block = ctx.create_block(loc, vec![]);
+        let else_block = ctx.create_block(loc, []);
         let else_yield = scf::Yield::operands(std::iter::empty()).build(&mut ctx, loc);
         ctx.push_op(else_block, else_yield.op_ref());
         let else_region = ctx.create_region(loc, [else_block]);
@@ -1788,7 +1788,7 @@ mod tests {
         let i32_ty = i32_type(&mut ctx);
         let fn_ty = fn_type(&mut ctx);
 
-        let entry = ctx.create_block(loc, vec![]);
+        let entry = ctx.create_block(loc, []);
 
         // init value
         let init = arith::Constant::operands()
@@ -1800,7 +1800,7 @@ mod tests {
         // Loop body: loop_arg -> break(loop_arg)
         let body_block = ctx.create_block(
             loc,
-            vec![BlockArgData {
+            [BlockArgData {
                 ty: i32_ty,
                 attrs: Default::default(),
             }],
@@ -1852,7 +1852,7 @@ mod tests {
         let i32_ty = i32_type(&mut ctx);
         let fn_ty = fn_type(&mut ctx);
 
-        let entry = ctx.create_block(loc, vec![]);
+        let entry = ctx.create_block(loc, []);
         let init = arith::Constant::operands()
             .value(Attribute::Int(0))
             .results(i32_ty)
@@ -1861,7 +1861,7 @@ mod tests {
 
         let body_block = ctx.create_block(
             loc,
-            vec![BlockArgData {
+            [BlockArgData {
                 ty: i32_ty,
                 attrs: Default::default(),
             }],
@@ -2123,7 +2123,7 @@ mod tests {
         let i32_ty = i32_type(&mut ctx);
         let fn_ty = fn_type(&mut ctx);
 
-        let entry = ctx.create_block(loc, vec![]);
+        let entry = ctx.create_block(loc, []);
         let val = arith::Constant::operands()
             .value(Attribute::Int(1))
             .results(i32_ty)
@@ -2156,7 +2156,7 @@ mod tests {
         let i1_ty = i1_type(&mut ctx);
         let fn_ty = fn_type(&mut ctx);
 
-        let entry = ctx.create_block(loc, vec![]);
+        let entry = ctx.create_block(loc, []);
 
         let cond = arith::Constant::operands()
             .value(Attribute::Bool(true))
@@ -2165,7 +2165,7 @@ mod tests {
         ctx.push_op(entry, cond.op_ref());
 
         // then: yield 1
-        let then_block = ctx.create_block(loc, vec![]);
+        let then_block = ctx.create_block(loc, []);
         let t_val = arith::Constant::operands()
             .value(Attribute::Int(1))
             .results(i32_ty)
@@ -2177,7 +2177,7 @@ mod tests {
         let then_region = ctx.create_region(loc, [then_block]);
 
         // else: yield 2
-        let else_block = ctx.create_block(loc, vec![]);
+        let else_block = ctx.create_block(loc, []);
         let e_val = arith::Constant::operands()
             .value(Attribute::Int(2))
             .results(i32_ty)

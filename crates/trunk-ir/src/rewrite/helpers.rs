@@ -51,7 +51,7 @@ pub fn split_block(ctx: &mut IrContext, block: BlockRef, before_op: OpRef) -> Bl
         .expect("split_block: block must belong to a region");
 
     ctx.set_block_ops(block, head_ops);
-    let new_block = ctx.create_block(loc, vec![]);
+    let new_block = ctx.create_block(loc, []);
     ctx.set_block_ops(new_block, tail_ops);
     ctx.insert_block_after(region, block, new_block);
 
@@ -144,7 +144,7 @@ mod tests {
         let op_b = make_const(&mut ctx, loc, i32_ty, 2);
         let op_c = make_const(&mut ctx, loc, i32_ty, 3);
 
-        let block = ctx.create_block(loc, vec![]);
+        let block = ctx.create_block(loc, []);
         ctx.push_op(block, op_a);
         ctx.push_op(block, op_b);
         ctx.push_op(block, op_c);
@@ -178,7 +178,7 @@ mod tests {
         let op_a = make_const(&mut ctx, loc, i32_ty, 1);
         let op_b = make_const(&mut ctx, loc, i32_ty, 2);
 
-        let block = ctx.create_block(loc, vec![]);
+        let block = ctx.create_block(loc, []);
         ctx.push_op(block, op_a);
         ctx.push_op(block, op_b);
 
@@ -197,9 +197,9 @@ mod tests {
     fn inline_region_blocks_at_end() {
         let (mut ctx, loc) = test_ctx();
 
-        let block_a = ctx.create_block(loc, vec![]);
-        let block_b = ctx.create_block(loc, vec![]);
-        let block_c = ctx.create_block(loc, vec![]);
+        let block_a = ctx.create_block(loc, []);
+        let block_b = ctx.create_block(loc, []);
+        let block_c = ctx.create_block(loc, []);
 
         let dest_region = ctx.create_region(loc, [block_a]);
         let src_region = ctx.create_region(loc, [block_b, block_c]);
@@ -220,9 +220,9 @@ mod tests {
     fn inline_region_blocks_before() {
         let (mut ctx, loc) = test_ctx();
 
-        let block_a = ctx.create_block(loc, vec![]);
-        let block_b = ctx.create_block(loc, vec![]);
-        let block_c = ctx.create_block(loc, vec![]);
+        let block_a = ctx.create_block(loc, []);
+        let block_b = ctx.create_block(loc, []);
+        let block_c = ctx.create_block(loc, []);
 
         let dest_region = ctx.create_region(loc, [block_a]);
         let src_region = ctx.create_region(loc, [block_b, block_c]);
@@ -239,8 +239,8 @@ mod tests {
     fn inline_region_blocks_same_region_is_noop() {
         let (mut ctx, loc) = test_ctx();
 
-        let block_a = ctx.create_block(loc, vec![]);
-        let block_b = ctx.create_block(loc, vec![]);
+        let block_a = ctx.create_block(loc, []);
+        let block_b = ctx.create_block(loc, []);
 
         let region = ctx.create_region(loc, [block_a, block_b]);
 
@@ -262,7 +262,7 @@ mod tests {
 
         let op = make_const(&mut ctx, loc, i32_ty, 42);
 
-        let block = ctx.create_block(loc, vec![]);
+        let block = ctx.create_block(loc, []);
         ctx.push_op(block, op);
 
         assert_eq!(ctx.block(block).ops.len(), 1);
@@ -277,7 +277,7 @@ mod tests {
         let (mut ctx, loc) = test_ctx();
         let i32_ty = i32_type(&mut ctx);
 
-        let block = ctx.create_block(loc, vec![]);
+        let block = ctx.create_block(loc, []);
 
         assert_eq!(ctx.block_args(block).len(), 0);
 

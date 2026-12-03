@@ -986,7 +986,12 @@ impl IrContext {
 
     /// Create a detached block with `args` and no operations, and allocate
     /// its argument values.
-    pub fn create_block(&mut self, location: Location, args: Vec<BlockArgData>) -> BlockRef {
+    pub fn create_block(
+        &mut self,
+        location: Location,
+        args: impl IntoIterator<Item = BlockArgData>,
+    ) -> BlockRef {
+        let args: Vec<BlockArgData> = args.into_iter().collect();
         let num_args = args.len();
         self.bump_revision();
         let block = self.blocks.push(BlockData {
@@ -1756,7 +1761,7 @@ mod tests {
     }
 
     fn empty_block(ctx: &mut IrContext, loc: Location) -> BlockRef {
-        ctx.create_block(loc, vec![])
+        ctx.create_block(loc, [])
     }
 
     fn region_ids(ctx: &IrContext, op: OpRef) -> RegionList {
@@ -1951,7 +1956,7 @@ mod tests {
 
         let block = ctx.create_block(
             loc,
-            vec![
+            [
                 BlockArgData {
                     ty: i32_ty,
                     attrs: AttributeMap::new(),
@@ -1982,7 +1987,7 @@ mod tests {
         let i32_ty = i32_type(&mut ctx);
 
         // Create a block
-        let block = ctx.create_block(loc, vec![]);
+        let block = ctx.create_block(loc, []);
 
         // Create an op
         let data = OperationDataBuilder::new(loc, "arith.constant")
@@ -2009,7 +2014,7 @@ mod tests {
         let loc = test_location(&mut ctx);
         let i32_ty = i32_type(&mut ctx);
 
-        let block = ctx.create_block(loc, vec![]);
+        let block = ctx.create_block(loc, []);
 
         let mk_op = |ctx: &mut IrContext, name: &'static str| {
             let data = OperationDataBuilder::new(loc, name)
@@ -2037,7 +2042,7 @@ mod tests {
         let loc = test_location(&mut ctx);
         let i32_ty = i32_type(&mut ctx);
 
-        let block = ctx.create_block(loc, vec![]);
+        let block = ctx.create_block(loc, []);
 
         let data = OperationDataBuilder::new(loc, "test.x")
             .result(i32_ty)
@@ -2061,7 +2066,7 @@ mod tests {
         // Create a block with 2 args of type i32
         let block = ctx.create_block(
             loc,
-            vec![
+            [
                 BlockArgData {
                     ty: i32_ty,
                     attrs: AttributeMap::new(),
@@ -2113,7 +2118,7 @@ mod tests {
         let loc = test_location(&mut ctx);
         let i32_ty = i32_type(&mut ctx);
 
-        let block = ctx.create_block(loc, vec![]);
+        let block = ctx.create_block(loc, []);
 
         let new_arg = ctx.prepend_block_arg(
             block,
@@ -2164,7 +2169,7 @@ mod tests {
 
         let block = ctx.create_block(
             loc,
-            vec![
+            [
                 BlockArgData {
                     ty: i32_ty,
                     attrs: AttributeMap::new(),
@@ -2246,7 +2251,7 @@ mod tests {
         let i32_ty = i32_type(&mut ctx);
 
         // Create a block and region first
-        let block = ctx.create_block(loc, vec![]);
+        let block = ctx.create_block(loc, []);
         let region = ctx.create_region(loc, [block]);
 
         // Region has no parent yet
@@ -2270,7 +2275,7 @@ mod tests {
         let loc = test_location(&mut ctx);
         let i32_ty = i32_type(&mut ctx);
 
-        let block = ctx.create_block(loc, vec![]);
+        let block = ctx.create_block(loc, []);
 
         // Manually construct OperationData with parent_block set
         let name = ctx.intern_op_name("test.x");
@@ -2289,7 +2294,7 @@ mod tests {
         let loc = test_location(&mut ctx);
         let i32_ty = i32_type(&mut ctx);
 
-        let block = ctx.create_block(loc, vec![]);
+        let block = ctx.create_block(loc, []);
         let region = ctx.create_region(loc, [block]);
 
         // First op takes ownership of the region
@@ -2313,7 +2318,7 @@ mod tests {
         let mut ctx = IrContext::new();
         let loc = test_location(&mut ctx);
 
-        let block = ctx.create_block(loc, vec![]);
+        let block = ctx.create_block(loc, []);
 
         // First region takes ownership of the block
         let _r1 = ctx.create_region(loc, [block]);

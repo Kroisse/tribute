@@ -79,7 +79,7 @@ pub fn declare_abilities<'a>(
         .first_block(ctx)
         .expect("a module that declares ability operations has a body block");
     for ability in instances {
-        let block = ctx.create_block(location, vec![]);
+        let block = ctx.create_block(location, []);
         for declaration in declarations
             .iter()
             .filter(|declaration| declaration.ability == *ability)

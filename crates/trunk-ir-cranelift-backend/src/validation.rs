@@ -461,7 +461,7 @@ mod tests {
         let op_data = OperationDataBuilder::new(loc, name).build(ctx);
         let op = ctx.create_op(op_data);
 
-        let block = ctx.create_block(loc, vec![]);
+        let block = ctx.create_block(loc, []);
         ctx.push_op(block, op);
         let region = ctx.create_region(loc, [block]);
         let module_data = OperationDataBuilder::new(loc, "core.module")

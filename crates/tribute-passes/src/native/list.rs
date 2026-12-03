@@ -79,8 +79,8 @@ fn lower_observation(
     ctx.detach_op(op);
     ctx.remove_op(op);
 
-    let trap_block = ctx.create_block(location, vec![]);
-    let projection_block = ctx.create_block(location, vec![]);
+    let trap_block = ctx.create_block(location, []);
+    let projection_block = ctx.create_block(location, []);
     ctx.insert_block_before(region, continuation, trap_block);
     ctx.insert_block_before(region, continuation, projection_block);
 

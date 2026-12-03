@@ -575,7 +575,7 @@ pub fn tribute_control_to_cps(
     let source_aliases = ctx.type_aliases().to_vec();
     let mut converted_aliases = Vec::with_capacity(source_aliases.len());
     let mut converted_module_attrs = Vec::new();
-    let new_block = ctx.create_block(ctx.block(source_blocks[0]).location, vec![]);
+    let new_block = ctx.create_block(ctx.block(source_blocks[0]).location, []);
     let layout_roots: Vec<_> = trunk_ir::walk::reachable_types(ctx, module.op())
         .into_iter()
         .chain(source_aliases.iter().map(|&(_, ty)| ty))

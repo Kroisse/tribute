@@ -176,13 +176,10 @@ pub(in crate::ast_to_ir::lower) fn function_entry(
         .unwrap_or_else(|| panic!("missing logical signature for function {}", entry.name));
     let block = builder.ir.create_block(
         location,
-        inputs
-            .iter()
-            .map(|ty| BlockArgData {
-                ty: *ty,
-                attrs: Default::default(),
-            })
-            .collect(),
+        inputs.iter().map(|ty| BlockArgData {
+            ty: *ty,
+            attrs: Default::default(),
+        }),
     );
     let params = builder.ir.block_args(block).to_vec();
     let mut body = IrBuilder::new(builder.ctx, builder.ir, block);
@@ -466,7 +463,7 @@ pub(super) fn lower_function<'db>(
     let callable = signature.callable_type(ir);
     let root_entry = crate::is_root_main(&function.name, ctx.module_path());
     let inferred_row = function.effects.is_none() || root_entry;
-    let args = function
+    let args: Vec<_> = function
         .params
         .iter()
         .zip(signature.param_types.iter())
@@ -1043,13 +1040,10 @@ pub(super) fn lower_lambda<'db>(
         .unwrap_or(own_row);
     let entry = builder.ir.create_block(
         location,
-        param_types
-            .iter()
-            .map(|ty| BlockArgData {
-                ty: *ty,
-                attrs: Default::default(),
-            })
-            .collect(),
+        param_types.iter().map(|ty| BlockArgData {
+            ty: *ty,
+            attrs: Default::default(),
+        }),
     );
     {
         let mut scope = builder.ctx.scope();
@@ -1107,7 +1101,7 @@ pub(super) fn lower_handle<'db>(
     declarations: &mut Declarations<'db>,
 ) -> Option<ValueRef> {
     let body_ty = expr_type(builder, &body);
-    let body_block = builder.ir.create_block(location, vec![]);
+    let body_block = builder.ir.create_block(location, []);
     let body_value = lower_expr(
         &mut IrBuilder::new(builder.ctx, builder.ir, body_block),
         body,
@@ -1126,7 +1120,7 @@ pub(super) fn lower_handle<'db>(
     let body_region = builder.ir.create_region(location, [body_block]);
     let completion_block = builder.ir.create_block(
         location,
-        vec![BlockArgData {
+        [BlockArgData {
             ty: body_ty,
             attrs: Default::default(),
         }],

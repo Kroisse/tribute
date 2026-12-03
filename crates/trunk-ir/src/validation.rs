@@ -1413,7 +1413,7 @@ mod tests {
         loc: Location,
         values: impl IntoIterator<Item = ValueRef>,
     ) -> RegionRef {
-        let block = ctx.create_block(loc, vec![]);
+        let block = ctx.create_block(loc, []);
         let mut yield_builder = OperationDataBuilder::new(loc, "scf.yield");
         for value in values {
             yield_builder = yield_builder.operand(value);
@@ -1448,7 +1448,7 @@ mod tests {
             .regions(body)
             .build(ctx, loc);
 
-        let mod_block = ctx.create_block(loc, vec![]);
+        let mod_block = ctx.create_block(loc, []);
         ctx.push_op(mod_block, func_op.op_ref());
         let mod_region = ctx.create_region(loc, [mod_block]);
         let module_op = core::Module::operands()
@@ -1463,7 +1463,7 @@ mod tests {
         let loc = test_location(ctx);
         let i32_ty = make_i32_type(ctx);
 
-        let entry_block = ctx.create_block(loc, vec![]);
+        let entry_block = ctx.create_block(loc, []);
 
         let c0 = arith::Constant::operands()
             .value(Attribute::Int(40))
@@ -1495,7 +1495,7 @@ mod tests {
             .regions(body_region)
             .build(ctx, loc);
 
-        let mod_block = ctx.create_block(loc, vec![]);
+        let mod_block = ctx.create_block(loc, []);
         ctx.push_op(mod_block, func_op.op_ref());
 
         let mod_region = ctx.create_region(loc, [mod_block]);
@@ -1522,7 +1522,7 @@ mod tests {
         let i32_ty = make_i32_type(&mut ctx);
 
         // func_a with a constant
-        let entry_a = ctx.create_block(loc, vec![]);
+        let entry_a = ctx.create_block(loc, []);
         let const_a = arith::Constant::operands()
             .value(Attribute::Int(99))
             .results(i32_ty)
@@ -1541,7 +1541,7 @@ mod tests {
             .build(&mut ctx, loc);
 
         // func_b uses stale_value from func_a
-        let entry_b = ctx.create_block(loc, vec![]);
+        let entry_b = ctx.create_block(loc, []);
         let ret_b = func::Return::operands([stale_value]).build(&mut ctx, loc);
         ctx.push_op(entry_b, ret_b.op_ref());
 
@@ -1553,7 +1553,7 @@ mod tests {
             .build(&mut ctx, loc);
 
         // module
-        let mod_block = ctx.create_block(loc, vec![]);
+        let mod_block = ctx.create_block(loc, []);
         ctx.push_op(mod_block, func_a.op_ref());
         ctx.push_op(mod_block, func_b.op_ref());
         let mod_region = ctx.create_region(loc, [mod_block]);
@@ -1593,7 +1593,7 @@ mod tests {
         // func_a with a parameter
         let entry_a = ctx.create_block(
             loc,
-            vec![BlockArgData {
+            [BlockArgData {
                 ty: i32_ty,
                 attrs: Default::default(),
             }],
@@ -1611,7 +1611,7 @@ mod tests {
             .build(&mut ctx, loc);
 
         // func_b uses the block arg from func_a
-        let entry_b = ctx.create_block(loc, vec![]);
+        let entry_b = ctx.create_block(loc, []);
         let ret_b = func::Return::operands([stale_block_arg]).build(&mut ctx, loc);
         ctx.push_op(entry_b, ret_b.op_ref());
 
@@ -1623,7 +1623,7 @@ mod tests {
             .regions(body_b)
             .build(&mut ctx, loc);
 
-        let mod_block = ctx.create_block(loc, vec![]);
+        let mod_block = ctx.create_block(loc, []);
         ctx.push_op(mod_block, func_a.op_ref());
         ctx.push_op(mod_block, func_b.op_ref());
         let mod_region = ctx.create_region(loc, [mod_block]);
@@ -1650,7 +1650,7 @@ mod tests {
         // func with a param, scf.if that references param from outer scope
         let entry = ctx.create_block(
             loc,
-            vec![BlockArgData {
+            [BlockArgData {
                 ty: i32_ty,
                 attrs: Default::default(),
             }],
@@ -1658,7 +1658,7 @@ mod tests {
         let param = ctx.block_arg(entry, 0);
 
         // then branch: yield param
-        let then_block = ctx.create_block(loc, vec![]);
+        let then_block = ctx.create_block(loc, []);
         let yield_then = OperationDataBuilder::new(loc, "scf.yield")
             .operand(param)
             .build(&mut ctx);
@@ -1667,7 +1667,7 @@ mod tests {
         let then_region = ctx.create_region(loc, [then_block]);
 
         // else branch: const 1, add param+1, yield
-        let else_block = ctx.create_block(loc, vec![]);
+        let else_block = ctx.create_block(loc, []);
         let c1 = arith::Constant::operands()
             .value(Attribute::Int(1))
             .results(i32_ty)
@@ -1715,7 +1715,7 @@ mod tests {
             .regions(body)
             .build(&mut ctx, loc);
 
-        let mod_block = ctx.create_block(loc, vec![]);
+        let mod_block = ctx.create_block(loc, []);
         ctx.push_op(mod_block, func_op.op_ref());
         let mod_region = ctx.create_region(loc, [mod_block]);
         let module_op = core::Module::operands()
@@ -1739,7 +1739,7 @@ mod tests {
         let i32_ty = make_i32_type(&mut ctx);
 
         // func_a
-        let entry_a = ctx.create_block(loc, vec![]);
+        let entry_a = ctx.create_block(loc, []);
         let const_a = arith::Constant::operands()
             .value(Attribute::Int(42))
             .results(i32_ty)
@@ -1757,7 +1757,7 @@ mod tests {
             .build(&mut ctx, loc);
 
         // func_b uses value_from_a (stale!)
-        let entry_b = ctx.create_block(loc, vec![]);
+        let entry_b = ctx.create_block(loc, []);
         let local = arith::Constant::operands()
             .value(Attribute::Int(1))
             .results(i32_ty)
@@ -1775,7 +1775,7 @@ mod tests {
             .regions(body_b)
             .build(&mut ctx, loc);
 
-        let mod_block = ctx.create_block(loc, vec![]);
+        let mod_block = ctx.create_block(loc, []);
         ctx.push_op(mod_block, func_a.op_ref());
         ctx.push_op(mod_block, func_b.op_ref());
         let mod_region = ctx.create_region(loc, [mod_block]);
@@ -1805,7 +1805,7 @@ mod tests {
         let wasm_func_ty = make_func_type(&mut ctx, &[], i32_ty);
 
         // func_a (func.func) with a constant
-        let entry_a = ctx.create_block(loc, vec![]);
+        let entry_a = ctx.create_block(loc, []);
         let const_a = arith::Constant::operands()
             .value(Attribute::Int(99))
             .results(i32_ty)
@@ -1823,7 +1823,7 @@ mod tests {
             .build(&mut ctx, loc);
 
         // func_b (wasm.func) uses stale_value from func_a
-        let entry_b = ctx.create_block(loc, vec![]);
+        let entry_b = ctx.create_block(loc, []);
         let ret_b = func::Return::operands([stale_value]).build(&mut ctx, loc);
         ctx.push_op(entry_b, ret_b.op_ref());
         let body_b = ctx.create_region(loc, [entry_b]);
@@ -1836,7 +1836,7 @@ mod tests {
         let wasm_func_op = ctx.create_op(wasm_func_data);
 
         // module
-        let mod_block = ctx.create_block(loc, vec![]);
+        let mod_block = ctx.create_block(loc, []);
         ctx.push_op(mod_block, func_a.op_ref());
         ctx.push_op(mod_block, wasm_func_op);
         let mod_region = ctx.create_region(loc, [mod_block]);
@@ -1863,10 +1863,10 @@ mod tests {
         let i32_ty = make_i32_type(&mut ctx);
         let i1_ty = TypeDataBuilder::new("core.i1").intern(&mut ctx);
 
-        let entry = ctx.create_block(loc, vec![]);
+        let entry = ctx.create_block(loc, []);
 
         // then region: defines %inner_val
-        let then_block = ctx.create_block(loc, vec![]);
+        let then_block = ctx.create_block(loc, []);
         let inner_const = arith::Constant::operands()
             .value(Attribute::Int(42))
             .results(i32_ty)
@@ -1881,7 +1881,7 @@ mod tests {
         let then_region = ctx.create_region(loc, [then_block]);
 
         // else region: trivial
-        let else_block = ctx.create_block(loc, vec![]);
+        let else_block = ctx.create_block(loc, []);
         let else_const = arith::Constant::operands()
             .value(Attribute::Int(0))
             .results(i32_ty)
@@ -1925,7 +1925,7 @@ mod tests {
             .regions(body)
             .build(&mut ctx, loc);
 
-        let mod_block = ctx.create_block(loc, vec![]);
+        let mod_block = ctx.create_block(loc, []);
         ctx.push_op(mod_block, func_op.op_ref());
         let mod_region = ctx.create_region(loc, [mod_block]);
         let module_op = core::Module::operands()
@@ -3127,7 +3127,7 @@ mod tests {
             single_block_yield_region(ctx, loc, [])
         }
         fn multiblock_yield_region(ctx: &mut IrContext, loc: Location) -> RegionRef {
-            let empty_block = |ctx: &mut IrContext| ctx.create_block(loc, vec![]);
+            let empty_block = |ctx: &mut IrContext| ctx.create_block(loc, []);
             let first = empty_block(ctx);
             let second = empty_block(ctx);
             let yield_op = OperationDataBuilder::new(loc, "scf.yield").build(ctx);
@@ -3164,7 +3164,7 @@ mod tests {
             let i32_ty = make_i32_type(&mut ctx);
             let i1_ty = TypeDataBuilder::new("core.i1").intern(&mut ctx);
 
-            let entry = ctx.create_block(loc, vec![]);
+            let entry = ctx.create_block(loc, []);
             let mut if_op = OperationDataBuilder::new(loc, "scf.if");
             for index in 0..condition_count {
                 let cond = arith::Constant::operands()
@@ -3202,9 +3202,9 @@ mod tests {
         let mut ctx = IrContext::new();
         let loc = test_location(&mut ctx);
         let i32_ty = make_i32_type(&mut ctx);
-        let entry = ctx.create_block(loc, vec![]);
+        let entry = ctx.create_block(loc, []);
 
-        let loop_body = ctx.create_block(loc, vec![]);
+        let loop_body = ctx.create_block(loc, []);
         let loop_region = ctx.create_region(loc, [loop_body]);
         let loop_data = OperationDataBuilder::new(loc, "scf.loop")
             .result(i32_ty)
@@ -3223,7 +3223,7 @@ mod tests {
             .r#type(func_ty)
             .regions(body)
             .build(&mut ctx, loc);
-        let module_block = ctx.create_block(loc, vec![]);
+        let module_block = ctx.create_block(loc, []);
         ctx.push_op(module_block, func_op.op_ref());
         let module_region = ctx.create_region(loc, [module_block]);
         let module_op = core::Module::operands()

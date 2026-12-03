@@ -270,7 +270,7 @@ mod tests {
     }
 
     fn make_module(ctx: &mut IrContext, loc: crate::types::Location, ops: Vec<OpRef>) -> Module {
-        let block = ctx.create_block(loc, vec![]);
+        let block = ctx.create_block(loc, []);
         for op in ops {
             ctx.push_op(block, op);
         }
@@ -293,13 +293,10 @@ mod tests {
     ) -> OpRef {
         let entry_block = ctx.create_block(
             loc,
-            param_types
-                .iter()
-                .map(|&ty| BlockArgData {
-                    ty,
-                    attrs: Default::default(),
-                })
-                .collect(),
+            param_types.iter().map(|&ty| BlockArgData {
+                ty,
+                attrs: Default::default(),
+            }),
         );
         let body = ctx.create_region(loc, [entry_block]);
         let f = func::Func::operands()

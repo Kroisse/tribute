@@ -179,7 +179,7 @@ fn function_table(ctx: &mut IrContext, module: Module) -> Option<(wasm_dialect::
         .min(0)
         .max(Some(0))
         .build(ctx, location);
-    let funcs = ctx.create_block(location, vec![]);
+    let funcs = ctx.create_block(location, []);
     let region = ctx.create_region(location, [funcs]);
     let elem = wasm_dialect::Elem::operands()
         .regions(region)

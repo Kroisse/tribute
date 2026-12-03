@@ -400,7 +400,7 @@ impl<'a> OpAsmParser<'a> {
             }
             return entry.block;
         }
-        let block = self.parser.ctx_mut().create_block(location, vec![]);
+        let block = self.parser.ctx_mut().create_block(location, []);
         self.scopes
             .last_mut()
             .expect("a scope is open")

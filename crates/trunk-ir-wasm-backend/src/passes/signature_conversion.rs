@@ -102,7 +102,7 @@ mod tests {
     }
 
     fn make_module(ctx: &mut IrContext, loc: trunk_ir::types::Location, ops: Vec<OpRef>) -> Module {
-        let block = ctx.create_block(loc, vec![]);
+        let block = ctx.create_block(loc, []);
         for op in ops {
             ctx.push_op(block, op);
         }
@@ -124,13 +124,10 @@ mod tests {
     ) -> OpRef {
         let entry = ctx.create_block(
             loc,
-            inputs
-                .iter()
-                .map(|&ty| BlockArgData {
-                    ty,
-                    attrs: Default::default(),
-                })
-                .collect(),
+            inputs.iter().map(|&ty| BlockArgData {
+                ty,
+                attrs: Default::default(),
+            }),
         );
         let body = ctx.create_region(loc, [entry]);
         wasm::Func::operands()

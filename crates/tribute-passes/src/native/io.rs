@@ -316,7 +316,7 @@ fn op_region(ctx: &mut IrContext, loc: Location, op: OpRef, result: ValueRef) ->
 
 fn ops_region(ctx: &mut IrContext, loc: Location, ops: &[OpRef], result: ValueRef) -> RegionRef {
     let yield_op = scf::Yield::operands([result]).build(ctx, loc);
-    let block = ctx.create_block(loc, vec![]);
+    let block = ctx.create_block(loc, []);
     for &op in ops {
         ctx.push_op(block, op);
     }

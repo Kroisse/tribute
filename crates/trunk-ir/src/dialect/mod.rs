@@ -143,7 +143,7 @@ mod tests {
         let func_ty = make_func_type(&mut ctx);
 
         // Create a region for the function body
-        let block = ctx.create_block(loc, vec![]);
+        let block = ctx.create_block(loc, []);
         let region = ctx.create_region(loc, [block]);
 
         // Constructor order: ctx, location, attrs (sym_name, r#type), regions (body)
@@ -177,10 +177,10 @@ mod tests {
         let cond = cond_op.result(&ctx);
 
         // Create then and else regions
-        let then_block = ctx.create_block(loc, vec![]);
+        let then_block = ctx.create_block(loc, []);
         let then_region = ctx.create_region(loc, [then_block]);
 
-        let else_block = ctx.create_block(loc, vec![]);
+        let else_block = ctx.create_block(loc, []);
         let else_region = ctx.create_region(loc, [else_block]);
 
         let if_op = super::scf::If::operands(cond)
@@ -212,8 +212,8 @@ mod tests {
         let cond = cond_op.result(&ctx);
 
         // Create successor blocks
-        let then_dest = ctx.create_block(loc, vec![]);
-        let else_dest = ctx.create_block(loc, vec![]);
+        let then_dest = ctx.create_block(loc, []);
+        let else_dest = ctx.create_block(loc, []);
 
         let brif = super::clif::Brif::operands(cond)
             .successors(then_dest, else_dest)

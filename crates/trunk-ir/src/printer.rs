@@ -1455,7 +1455,7 @@ mod tests {
         // Build: fn add(x: i32, y: i32) -> i32 { return x + y; }
         let entry_block = ctx.create_block(
             loc,
-            vec![
+            [
                 BlockArgData {
                     ty: i32_ty,
                     attrs: Default::default(),
@@ -1504,7 +1504,7 @@ mod tests {
         let func_ty = make_func_type(&mut ctx, &[], i32_ty);
 
         // Build: fn main() -> i32 { return 42; }
-        let entry = ctx.create_block(loc, vec![]);
+        let entry = ctx.create_block(loc, []);
 
         let c = arith::Constant::operands()
             .value(Attribute::Int(42))
@@ -1524,7 +1524,7 @@ mod tests {
             .build(&mut ctx, loc);
 
         // Module
-        let mod_block = ctx.create_block(loc, vec![]);
+        let mod_block = ctx.create_block(loc, []);
         ctx.push_op(mod_block, f.op_ref());
 
         let mod_region = ctx.create_region(loc, [mod_block]);
@@ -1550,7 +1550,7 @@ mod tests {
         // Inner function: fn get_x(%0: i32) -> i32 { return %0; }
         let inner_entry = ctx.create_block(
             loc,
-            vec![BlockArgData {
+            [BlockArgData {
                 ty: i32_ty,
                 attrs: Default::default(),
             }],
@@ -1567,7 +1567,7 @@ mod tests {
             .build(&mut ctx, loc);
 
         // Inner module: core.module @Point { func.func @get_x ... }
-        let inner_mod_block = ctx.create_block(loc, vec![]);
+        let inner_mod_block = ctx.create_block(loc, []);
         ctx.push_op(inner_mod_block, inner_func.op_ref());
 
         let inner_mod_region = ctx.create_region(loc, [inner_mod_block]);
@@ -1577,7 +1577,7 @@ mod tests {
             .build(&mut ctx, loc);
 
         // Outer function: fn make() -> i32 { return 1; }
-        let outer_entry = ctx.create_block(loc, vec![]);
+        let outer_entry = ctx.create_block(loc, []);
         let one = arith::Constant::operands()
             .value(Attribute::Int(1))
             .results(i32_ty)
@@ -1596,7 +1596,7 @@ mod tests {
             .build(&mut ctx, loc);
 
         // Outer module: core.module @test { core.module @Point { ... }  func.func @make ... }
-        let outer_mod_block = ctx.create_block(loc, vec![]);
+        let outer_mod_block = ctx.create_block(loc, []);
         ctx.push_op(outer_mod_block, inner_module.op_ref());
         ctx.push_op(outer_mod_block, outer_func.op_ref());
 
@@ -1736,7 +1736,7 @@ mod tests {
 
     /// Helper: build a module with given functions.
     fn make_module_with_funcs(ctx: &mut IrContext, loc: Location, funcs: Vec<OpRef>) -> OpRef {
-        let mod_block = ctx.create_block(loc, vec![]);
+        let mod_block = ctx.create_block(loc, []);
         for func_op in funcs {
             ctx.push_op(mod_block, func_op);
         }
@@ -1758,7 +1758,7 @@ mod tests {
     ) -> OpRef {
         let entry = ctx.create_block(
             loc,
-            vec![BlockArgData {
+            [BlockArgData {
                 ty: param_ty,
                 attrs: Default::default(),
             }],

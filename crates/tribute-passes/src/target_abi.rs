@@ -483,7 +483,7 @@ fn compose_root_entry_bridge(ctx: &mut IrContext, module: Module) -> Result<(), 
         rewrite_symbol_refs(ctx, op, &entry, &root_main);
     }
 
-    let entry = ctx.create_block(location, vec![]);
+    let entry = ctx.create_block(location, []);
     let returned = match cps_root {
         Some(contract) => build_cps_root_call(ctx, module_block, entry, contract, root_main)?,
         None => {
@@ -597,7 +597,7 @@ fn compose_value_delimiters(ctx: &mut IrContext, module: Module) -> Result<(), T
         let block = op
             .parent_block(ctx)
             .ok_or_else(|| TargetAbiError::new("initial evidence: operation is detached"))?;
-        let scratch = ctx.create_block(location, vec![]);
+        let scratch = ctx.create_block(location, []);
         let evidence = build_initial_evidence(ctx, scratch, location, evidence_ty);
         for built in ctx.block(scratch).ops.clone() {
             ctx.detach_op(built);
@@ -781,7 +781,7 @@ impl TerminalFunctions {
         let answer_name = bind_name(ctx, "__answer");
         let done_entry = ctx.create_block(
             location,
-            vec![
+            [
                 BlockArgData {
                     ty: answer,
                     attrs: answer_name,
@@ -866,7 +866,7 @@ impl TerminalFunctions {
                         argument_name.clone()
                     },
                 })
-                .collect(),
+                .collect::<Vec<_>>(),
         );
         let dispatch_unreachable = func::Unreachable::operands().build(ctx, location);
         ctx.push_op(dispatch_entry, dispatch_unreachable.op_ref());

@@ -523,7 +523,7 @@ fn unit_sig(ctx: &mut IrContext) -> TypeRef {
 }
 
 fn empty_block(ctx: &mut IrContext, loc: Location) -> BlockRef {
-    ctx.create_block(loc, vec![])
+    ctx.create_block(loc, [])
 }
 
 fn single_block_region(ctx: &mut IrContext, loc: Location, block: BlockRef) -> RegionRef {

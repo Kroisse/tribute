@@ -437,13 +437,10 @@ mod mechanics {
                 .as_type_ref();
         let entry = ctx.create_block(
             loc,
-            param_tys
-                .iter()
-                .map(|&ty| BlockArgData {
-                    ty,
-                    attrs: Default::default(),
-                })
-                .collect(),
+            param_tys.iter().map(|&ty| BlockArgData {
+                ty,
+                attrs: Default::default(),
+            }),
         );
         let args: Vec<_> = ctx.block_args(entry).to_vec();
         body_builder(ctx, entry, &args);
@@ -457,7 +454,7 @@ mod mechanics {
     }
 
     fn build_simple_module(ctx: &mut IrContext, loc: Location, ops: Vec<OpRef>) -> OpRef {
-        let block = ctx.create_block(loc, vec![]);
+        let block = ctx.create_block(loc, []);
         for op in ops {
             ctx.push_op(block, op);
         }
@@ -604,8 +601,8 @@ mod mechanics {
             i32_ty,
             |ctx, entry, args| {
                 // then/else blocks
-                let then_b = ctx.create_block(loc, vec![]);
-                let else_b = ctx.create_block(loc, vec![]);
+                let then_b = ctx.create_block(loc, []);
+                let else_b = ctx.create_block(loc, []);
                 let cond_br = cf::CondBr::operands(args[0])
                     .successors(then_b, else_b)
                     .build(ctx, loc);
@@ -808,13 +805,10 @@ mod pass {
                 .as_type_ref();
         let entry = ctx.create_block(
             loc,
-            param_tys
-                .iter()
-                .map(|&ty| BlockArgData {
-                    ty,
-                    attrs: Default::default(),
-                })
-                .collect(),
+            param_tys.iter().map(|&ty| BlockArgData {
+                ty,
+                attrs: Default::default(),
+            }),
         );
         let args: Vec<_> = ctx.block_args(entry).to_vec();
         body_builder(ctx, entry, &args);
@@ -828,7 +822,7 @@ mod pass {
     }
 
     fn build_module(ctx: &mut IrContext, loc: Location, ops: Vec<OpRef>) -> Module {
-        let block = ctx.create_block(loc, vec![]);
+        let block = ctx.create_block(loc, []);
         for op in ops {
             ctx.push_op(block, op);
         }
@@ -1078,7 +1072,7 @@ mod pass {
         let (mut ctx, loc) = test_ctx();
         let i32_ty = i32_type(&mut ctx);
 
-        let entry = ctx.create_block(loc, vec![]);
+        let entry = ctx.create_block(loc, []);
         let c = crate::dialect::arith::Constant::operands()
             .value(Attribute::Int(1))
             .results(i32_ty)

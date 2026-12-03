@@ -392,7 +392,7 @@ impl StateMachineTest for SuccessorTest {
     fn init_test(_: &SuccessorModel) -> SuccessorSut {
         let mut ctx = IrContext::new();
         let loc = location(&mut ctx);
-        let blocks = (0..BLOCKS).map(|_| ctx.create_block(loc, vec![])).collect();
+        let blocks = (0..BLOCKS).map(|_| ctx.create_block(loc, [])).collect();
         SuccessorSut {
             ctx,
             loc,
@@ -816,12 +816,10 @@ impl ReferenceStateMachine for UseMachine {
 fn new_block(ctx: &mut IrContext, loc: Location, ty: TypeRef, args: usize) -> BlockRef {
     ctx.create_block(
         loc,
-        (0..args)
-            .map(|_| BlockArgData {
-                ty,
-                attrs: AttributeMap::new(),
-            })
-            .collect(),
+        (0..args).map(|_| BlockArgData {
+            ty,
+            attrs: AttributeMap::new(),
+        }),
     )
 }
 

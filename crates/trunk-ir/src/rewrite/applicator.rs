@@ -841,7 +841,7 @@ mod tests {
     }
 
     fn make_module(ctx: &mut IrContext, loc: Location, ops: Vec<OpRef>) -> Module {
-        let block = ctx.create_block(loc, vec![]);
+        let block = ctx.create_block(loc, []);
         for op in ops {
             ctx.push_op(block, op);
         }
@@ -855,7 +855,7 @@ mod tests {
     }
 
     fn make_container(ctx: &mut IrContext, loc: Location, nested_ops: Vec<OpRef>) -> OpRef {
-        let block = ctx.create_block(loc, vec![]);
+        let block = ctx.create_block(loc, []);
         for op in nested_ops {
             ctx.push_op(block, op);
         }
@@ -872,7 +872,7 @@ mod tests {
         name: &'static str,
         nested_ops: Vec<OpRef>,
     ) -> func::Func {
-        let block = ctx.create_block(loc, vec![]);
+        let block = ctx.create_block(loc, []);
         for op in nested_ops {
             ctx.push_op(block, op);
         }
@@ -896,7 +896,7 @@ mod tests {
         name: &'static str,
         nested_ops: Vec<OpRef>,
     ) -> wasm::Func {
-        let block = ctx.create_block(loc, vec![]);
+        let block = ctx.create_block(loc, []);
         for op in nested_ops {
             ctx.push_op(block, op);
         }
@@ -1572,7 +1572,7 @@ mod tests {
             let i32_ty = i32_type(ctx);
             let block = ctx.create_block(
                 loc,
-                vec![BlockArgData {
+                [BlockArgData {
                     ty: i32_ty,
                     attrs: Default::default(),
                 }],

@@ -100,14 +100,10 @@ pub(crate) fn set_evidence_plan(ctx: &mut IrContext, target: OpRef, plan: Option
 pub(crate) fn make_block(ctx: &mut IrContext, location: Location, types: &[TypeRef]) -> BlockRef {
     ctx.create_block(
         location,
-        types
-            .iter()
-            .copied()
-            .map(|ty| BlockArgData {
-                ty,
-                attrs: AttributeMap::new(),
-            })
-            .collect(),
+        types.iter().copied().map(|ty| BlockArgData {
+            ty,
+            attrs: AttributeMap::new(),
+        }),
     )
 }
 

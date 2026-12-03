@@ -161,13 +161,10 @@ fn moving_release_function(
     let inputs = vec![ptr_ty; moved + 1];
     let entry = ctx.create_block(
         location,
-        inputs
-            .iter()
-            .map(|&ty| BlockArgData {
-                ty,
-                attrs: Default::default(),
-            })
-            .collect(),
+        inputs.iter().map(|&ty| BlockArgData {
+            ty,
+            attrs: Default::default(),
+        }),
     );
     let args = ctx.block_args(entry).to_vec();
     let release = tribute_rt::ReleaseMoving::operands(args[0], args[1..].to_vec())
@@ -278,10 +275,10 @@ fn lower_rc_in_block(ctx: &mut IrContext, region: RegionRef, block: BlockRef) {
             let retain_result = ctx.op_result(op, 0);
 
             // Create skip block (continuation)
-            let skip_block = ctx.create_block(loc, vec![]);
+            let skip_block = ctx.create_block(loc, []);
 
             // Create do_retain block
-            let do_retain_block = ctx.create_block(loc, vec![]);
+            let do_retain_block = ctx.create_block(loc, []);
 
             // Generate null check ops in current_block
             let null_val = clif::Iconst::operands()
@@ -331,13 +328,13 @@ fn lower_rc_in_block(ctx: &mut IrContext, region: RegionRef, block: BlockRef) {
             let alloc_size = release_op.alloc_size(ctx);
 
             // Create skip block (continuation)
-            let skip_block = ctx.create_block(loc, vec![]);
+            let skip_block = ctx.create_block(loc, []);
 
             // Create do_release block
-            let do_release_block = ctx.create_block(loc, vec![]);
+            let do_release_block = ctx.create_block(loc, []);
 
             // Create free block
-            let free_block = ctx.create_block(loc, vec![]);
+            let free_block = ctx.create_block(loc, []);
 
             // Generate null check ops in current_block
             let null_val = clif::Iconst::operands()
@@ -395,7 +392,7 @@ fn lower_rc_in_block(ctx: &mut IrContext, region: RegionRef, block: BlockRef) {
             let moved = release.moved(ctx).to_vec();
             let alloc_size = release.alloc_size(ctx);
             let release_offsets = release.release_offsets(ctx).collect::<Vec<_>>();
-            let new_block = |ctx: &mut IrContext| ctx.create_block(loc, vec![]);
+            let new_block = |ctx: &mut IrContext| ctx.create_block(loc, []);
             let check_block = new_block(ctx);
             let unique_block = new_block(ctx);
             let shared_block = new_block(ctx);

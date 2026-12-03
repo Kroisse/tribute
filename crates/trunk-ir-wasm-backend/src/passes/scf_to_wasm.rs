@@ -327,7 +327,7 @@ fn region_with_ops(
     loc: trunk_ir::types::Location,
     ops: Vec<OpRef>,
 ) -> RegionRef {
-    let block = ctx.create_block(loc, vec![]);
+    let block = ctx.create_block(loc, []);
     for op in ops {
         ctx.push_op(block, op);
     }
@@ -757,7 +757,7 @@ impl OpRewritePattern for ScfLoopPattern<'_> {
 
         // The block around the loop is the break target. Its body yields
         // the loop's results, which the body's branches never reach.
-        let block_body_block = ctx.create_block(loc, vec![]);
+        let block_body_block = ctx.create_block(loc, []);
         ctx.push_op(block_body_block, wasm_loop.op_ref());
         let loop_results = ctx.op_results(wasm_loop.op_ref()).to_vec();
         let yield_results = wasm_dialect::Yield::operands(loop_results).build(ctx, loc);

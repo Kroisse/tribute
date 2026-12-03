@@ -565,12 +565,10 @@ impl ArrayLowering {
 fn new_block(ctx: &mut IrContext, loc: Location, args: &[TypeRef]) -> BlockRef {
     ctx.create_block(
         loc,
-        args.iter()
-            .map(|&ty| BlockArgData {
-                ty,
-                attrs: Default::default(),
-            })
-            .collect(),
+        args.iter().map(|&ty| BlockArgData {
+            ty,
+            attrs: Default::default(),
+        }),
     )
 }
 

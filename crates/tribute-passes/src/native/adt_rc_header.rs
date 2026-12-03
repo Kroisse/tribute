@@ -519,7 +519,7 @@ mod tests {
             .build(ctx, loc);
 
         // Build module
-        let module_block = ctx.create_block(loc, vec![]);
+        let module_block = ctx.create_block(loc, []);
         ctx.push_op(module_block, func_op.op_ref());
 
         let module_region = ctx.create_region(loc, [module_block]);

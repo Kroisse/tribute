@@ -19,13 +19,10 @@ fn ability_type(_: &mut IrContext, name: &str) -> SymbolPath {
 fn block(ctx: &mut IrContext, loc: Location, args: &[TypeRef]) -> BlockRef {
     ctx.create_block(
         loc,
-        args.iter()
-            .copied()
-            .map(|ty| BlockArgData {
-                ty,
-                attrs: AttributeMap::new(),
-            })
-            .collect(),
+        args.iter().copied().map(|ty| BlockArgData {
+            ty,
+            attrs: AttributeMap::new(),
+        }),
     )
 }
 

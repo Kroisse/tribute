@@ -590,7 +590,7 @@ mod tests {
 
     /// Build an empty `core.module` with no body.
     fn empty_module(ctx: &mut IrContext, loc: Location) -> core::Module {
-        let block = ctx.create_block(loc, vec![]);
+        let block = ctx.create_block(loc, []);
         let region = ctx.create_region(loc, [block]);
         core::Module::operands()
             .sym_name("test")

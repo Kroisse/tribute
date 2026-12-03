@@ -160,12 +160,10 @@ fn location(ctx: &mut IrContext) -> Location {
 fn block_args(ctx: &mut IrContext, loc: Location, tys: &[TypeRef]) -> Vec<ValueRef> {
     let block = ctx.create_block(
         loc,
-        tys.iter()
-            .map(|&ty| BlockArgData {
-                ty,
-                attrs: Default::default(),
-            })
-            .collect(),
+        tys.iter().map(|&ty| BlockArgData {
+            ty,
+            attrs: Default::default(),
+        }),
     );
     ctx.block_args(block).to_vec()
 }
@@ -399,7 +397,7 @@ fn fluent_builders_group_inputs_by_kind() {
         .build(&mut ctx, loc);
     assert_eq!(no_cases.cases(&ctx).count(), 0);
 
-    let dest = ctx.create_block(loc, Vec::new());
+    let dest = ctx.create_block(loc, []);
     let jump = test_typed::Jump::operands([a])
         .successors(dest)
         .build(&mut ctx, loc);

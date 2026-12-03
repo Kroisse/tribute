@@ -900,7 +900,7 @@ mod tests {
         let f32_ty = core::F32::type_ref(&mut ctx);
         let f64_ty = core::F64::type_ref(&mut ctx);
         let nil_ty = core::Nil::params().intern(&mut ctx).as_type_ref();
-        let body_block = ctx.create_block(location, vec![]);
+        let body_block = ctx.create_block(location, []);
         let address = wasm_dialect::I32Const::operands()
             .value(0)
             .results(i32_ty)
@@ -997,7 +997,7 @@ mod tests {
             ctx.push_op(module_block, op);
         }
 
-        let main_block = ctx.create_block(location, vec![]);
+        let main_block = ctx.create_block(location, []);
         let ret = wasm_dialect::Return::operands(vec![]).build(&mut ctx, location);
         ctx.push_op(main_block, ret.op_ref());
         let main_body = ctx.create_region(location, [main_block]);

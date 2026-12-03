@@ -636,7 +636,7 @@ mod tests {
         // Build body region: ^bb0(%x: i32): func.return %x
         let entry = ctx.create_block(
             loc,
-            vec![BlockArgData {
+            [BlockArgData {
                 ty: i32_ty,
                 attrs: Default::default(),
             }],

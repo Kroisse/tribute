@@ -377,7 +377,7 @@ fn reloc_region(
     if relocs.is_empty() {
         return None;
     }
-    let block = ctx.create_block(loc, vec![]);
+    let block = ctx.create_block(loc, []);
     for (offset, func) in relocs {
         let reloc: OpRef = clif::FuncReloc::operands()
             .offset(u32::try_from(offset).expect("record offset fits u32"))

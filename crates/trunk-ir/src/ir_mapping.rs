@@ -97,7 +97,7 @@ mod tests {
 
         let block = ctx.create_block(
             loc,
-            vec![context::BlockArgData {
+            [context::BlockArgData {
                 ty: i32_ty,
                 attrs: Default::default(),
             }],
@@ -119,14 +119,14 @@ mod tests {
 
         let block1 = ctx.create_block(
             loc,
-            vec![context::BlockArgData {
+            [context::BlockArgData {
                 ty: i32_ty,
                 attrs: Default::default(),
             }],
         );
         let block2 = ctx.create_block(
             loc,
-            vec![context::BlockArgData {
+            [context::BlockArgData {
                 ty: i32_ty,
                 attrs: Default::default(),
             }],

@@ -66,12 +66,12 @@ mod tests {
             Err(CallableBodyError::MissingEntryBlock)
         );
 
-        let entry = ctx.create_block(loc, vec![]);
+        let entry = ctx.create_block(loc, []);
         ctx.push_block(region, entry);
         let definition = CallableBody::Definition { region, entry };
         assert_eq!(classify_callable_body(&ctx, op), Ok(definition));
 
-        let next = ctx.create_block(loc, vec![]);
+        let next = ctx.create_block(loc, []);
         ctx.push_block(region, next);
         assert_eq!(classify_callable_body(&ctx, op), Ok(definition));
 

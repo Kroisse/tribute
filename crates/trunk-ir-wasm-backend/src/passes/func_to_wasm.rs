@@ -206,7 +206,7 @@ fn add_function_table(ctx: &mut IrContext, module: Module, funcs: &[SymbolPath],
         .collect();
 
     // Create the funcs region for wasm.elem
-    let funcs_block = ctx.create_block(location, vec![]);
+    let funcs_block = ctx.create_block(location, []);
     for ref_op in &func_ref_ops {
         ctx.push_op(funcs_block, *ref_op);
     }

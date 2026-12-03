@@ -223,7 +223,7 @@ mod tests {
 
     /// Build a minimal module wrapping the given function ops.
     fn build_module(ctx: &mut IrContext, loc: Location, func_ops: Vec<OpRef>) -> Module {
-        let block = ctx.create_block(loc, vec![]);
+        let block = ctx.create_block(loc, []);
         for op in func_ops {
             ctx.push_op(block, op);
         }
@@ -245,7 +245,7 @@ mod tests {
     ) -> OpRef {
         let fn_ty = fn_type(ctx);
         let sym_name = ctx.intern_str(name);
-        let entry = ctx.create_block(loc, vec![]);
+        let entry = ctx.create_block(loc, []);
         build_body(ctx, loc, entry);
         let body_region = ctx.create_region(loc, [entry]);
         func::Func::operands()
@@ -512,7 +512,7 @@ mod tests {
                 .value(Attribute::Int(99))
                 .results(i32_ty)
                 .build(ctx, loc);
-            let inner_block = ctx.create_block(loc, vec![]);
+            let inner_block = ctx.create_block(loc, []);
             ctx.push_op(inner_block, inner_dead.op_ref());
             let inner_ret = func::Return::operands(std::iter::empty()).build(ctx, loc);
             ctx.push_op(inner_block, inner_ret.op_ref());
@@ -580,7 +580,7 @@ mod tests {
                 .value(Attribute::Int(99))
                 .results(i32_ty)
                 .build(ctx, loc);
-            let inner_block = ctx.create_block(loc, vec![]);
+            let inner_block = ctx.create_block(loc, []);
             ctx.push_op(inner_block, inner_dead.op_ref());
             let inner_ret = func::Return::operands(std::iter::empty()).build(ctx, loc);
             ctx.push_op(inner_block, inner_ret.op_ref());

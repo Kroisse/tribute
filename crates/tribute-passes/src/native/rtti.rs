@@ -368,12 +368,10 @@ fn generate_deep_release_function(ctx: &mut IrContext, loc: Location) -> OpRef {
     let new_block = |ctx: &mut IrContext, args: Vec<TypeRef>| {
         ctx.create_block(
             loc,
-            args.into_iter()
-                .map(|ty| BlockArgData {
-                    ty,
-                    attrs: Default::default(),
-                })
-                .collect(),
+            args.into_iter().map(|ty| BlockArgData {
+                ty,
+                attrs: Default::default(),
+            }),
         )
     };
     let entry = new_block(ctx, vec![tys.ptr, tys.i64]);
@@ -544,7 +542,7 @@ fn generate_fixed_release_function(
     let func_ty = clif::func_sig(ctx, [tys.ptr], [tys.nil]).as_type_ref();
     let entry_block = ctx.create_block(
         loc,
-        vec![BlockArgData {
+        [BlockArgData {
             ty: tys.ptr,
             attrs: Default::default(),
         }],
@@ -675,7 +673,7 @@ fn generate_release_function(
     // Build entry block with payload_ptr argument
     let entry_block = ctx.create_block(
         loc,
-        vec![BlockArgData {
+        [BlockArgData {
             ty: ptr_ty,
             attrs: Default::default(),
         }],
@@ -683,7 +681,7 @@ fn generate_release_function(
     let payload_ptr = ctx.block_arg(entry_block, 0);
 
     // Build dealloc block
-    let dealloc_block = ctx.create_block(loc, vec![]);
+    let dealloc_block = ctx.create_block(loc, []);
     gen_dealloc_and_return_with_size(
         ctx,
         loc,
@@ -720,7 +718,7 @@ fn generate_release_function(
 
     for &offset in managed_field_offsets.iter().rev() {
         // Release block: load field, release, jump to next
-        let release_block = ctx.create_block(loc, vec![]);
+        let release_block = ctx.create_block(loc, []);
         let reload = clif::Load::operands(payload_ptr)
             .offset(offset)
             .results(ptr_ty)
@@ -736,7 +734,7 @@ fn generate_release_function(
         ctx.push_op(release_block, jump.op_ref());
 
         // Check block: load field, null check, branch
-        let check_block = ctx.create_block(loc, vec![]);
+        let check_block = ctx.create_block(loc, []);
         let load = clif::Load::operands(payload_ptr)
             .offset(offset)
             .results(ptr_ty)
@@ -810,12 +808,10 @@ fn generate_reference_array_release_function(
     let new_block = |ctx: &mut IrContext, args: Vec<TypeRef>| {
         ctx.create_block(
             loc,
-            args.into_iter()
-                .map(|ty| BlockArgData {
-                    ty,
-                    attrs: Default::default(),
-                })
-                .collect(),
+            args.into_iter().map(|ty| BlockArgData {
+                ty,
+                attrs: Default::default(),
+            }),
         )
     };
     let iconst = |ctx: &mut IrContext, block: BlockRef, value: i64| {
@@ -1102,7 +1098,7 @@ mod tests {
             .build(ctx, loc);
 
         // Build module
-        let module_block = ctx.create_block(loc, vec![]);
+        let module_block = ctx.create_block(loc, []);
         ctx.push_op(module_block, func_op.op_ref());
 
         let module_region = ctx.create_region(loc, [module_block]);
@@ -1414,7 +1410,7 @@ mod tests {
 
         let entry = ctx.create_block(
             loc,
-            vec![
+            [
                 BlockArgData {
                     ty: i32_ty,
                     attrs: Default::default(),
@@ -1459,7 +1455,7 @@ mod tests {
             .regions(body)
             .build(&mut ctx, loc);
 
-        let module_block = ctx.create_block(loc, vec![]);
+        let module_block = ctx.create_block(loc, []);
         ctx.push_op(module_block, func_op.op_ref());
 
         let module_region = ctx.create_region(loc, [module_block]);

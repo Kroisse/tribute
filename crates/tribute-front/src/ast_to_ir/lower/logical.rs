@@ -91,7 +91,7 @@ pub(super) fn lower_module<'db>(
                 .bytes_equality
                 .map(|id| id.path(db).clone()),
         });
-    let module_block = ir.create_block(location, vec![]);
+    let module_block = ir.create_block(location, []);
     ctx.set_module_block(module_block);
     let mut declarations = Declarations {
         values: vec![],
@@ -219,7 +219,7 @@ mod tests {
             SortedMap::default(),
         );
         let location = Location::new(path, Span::new(0, 0));
-        let block = ir.create_block(location, vec![]);
+        let block = ir.create_block(location, []);
         let value = tribute_rt::Null::operands().build(&mut ir, location);
         ir.push_op(block, value.op_ref());
         let value = value.result(&ir);
@@ -277,7 +277,7 @@ mod tests {
             .row(Row::new([state.clone(), io], Some(0)))
             .intern(&mut ir)
             .as_type_ref();
-        let block = ir.create_block(location, vec![]);
+        let block = ir.create_block(location, []);
         let mut scope = ctx.scope();
         let mut builder = IrBuilder::new(&mut scope, &mut ir, block);
         let entry = FunctionEntry {

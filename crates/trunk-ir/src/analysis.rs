@@ -792,7 +792,7 @@ mod tests {
         let consumer = ctx.create_op(consumer_data);
         let block = ctx.create_block(
             location,
-            vec![BlockArgData {
+            [BlockArgData {
                 ty: i32_ty,
                 attrs: Default::default(),
             }],
@@ -899,7 +899,7 @@ mod tests {
         let _detached = OperationDataBuilder::new(location, "test.unused").build(&mut ctx);
         assert_eq!(ctx.analysis_stamp(), stamp);
 
-        let block = ctx.create_block(location, vec![]);
+        let block = ctx.create_block(location, []);
         let region = ctx.create_region(location, [block]);
         let mut analyses = AnalysisCache::new();
         let _ = analyses.get::<DummyAnalysis>(&ctx, op).unwrap();
@@ -1033,7 +1033,7 @@ mod tests {
         // Repair the analysis input before retrying. An unchanged malformed
         // module would fail again rather than becoming valid by retry alone.
         let location = ctx.op(op).location;
-        let block = ctx.create_block(location, vec![]);
+        let block = ctx.create_block(location, []);
         let body = ctx.create_region(location, [block]);
         ctx.push_op_region(op, body);
 

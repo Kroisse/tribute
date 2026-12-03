@@ -90,13 +90,10 @@ fn next_tag_function(
         .expect("runtime helper declaration must have one result");
     let block = ctx.create_block(
         location,
-        inputs
-            .iter()
-            .map(|&ty| BlockArgData {
-                ty,
-                attrs: Default::default(),
-            })
-            .collect(),
+        inputs.iter().map(|&ty| BlockArgData {
+            ty,
+            attrs: Default::default(),
+        }),
     );
     let current = wasm_dialect::GlobalGet::operands()
         .index(global)

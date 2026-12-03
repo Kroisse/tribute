@@ -215,7 +215,7 @@ fn build_write_helper(ctx: &mut IrContext, loc: Location) -> OpRef {
     let nil_ty = core::Nil::params().intern(ctx).as_type_ref();
     let body = ctx.create_block(
         loc,
-        vec![
+        [
             block_arg(array_ty),
             block_arg(i32_ty),
             block_arg(i32_ty),
@@ -386,7 +386,7 @@ fn copy_loop(ctx: &mut IrContext, input: CopyLoopInput) -> OpRef {
         i32_ty,
         nil_ty,
     } = input;
-    let loop_block = ctx.create_block(loc, vec![block_arg(i32_ty)]);
+    let loop_block = ctx.create_block(loc, [block_arg(i32_ty)]);
     let index = ctx.block_arg(loop_block, 0);
     let done = wasm_dialect::I32GeU::operands(index, len)
         .results(i32_ty)
@@ -429,7 +429,7 @@ fn write_loop(
     i32_ty: TypeRef,
     nil_ty: TypeRef,
 ) -> OpRef {
-    let loop_block = ctx.create_block(loc, vec![block_arg(i32_ty)]);
+    let loop_block = ctx.create_block(loc, [block_arg(i32_ty)]);
     let written = ctx.block_arg(loop_block, 0);
     let done = wasm_dialect::I32GeU::operands(written, total)
         .results(i32_ty)
@@ -534,7 +534,7 @@ fn loop_in_block(
         .results([nil_ty])
         .regions(loop_region)
         .build(ctx, loc);
-    let block = ctx.create_block(loc, vec![]);
+    let block = ctx.create_block(loc, []);
     ctx.push_op(block, loop_op.op_ref());
     let loop_results = ctx.op_results(loop_op.op_ref()).to_vec();
     let end = wasm_dialect::Yield::operands(loop_results).build(ctx, loc);
@@ -589,7 +589,7 @@ fn region(
     loc: Location,
     build: impl FnOnce(&mut IrContext, trunk_ir::BlockRef),
 ) -> RegionRef {
-    let block = ctx.create_block(loc, vec![]);
+    let block = ctx.create_block(loc, []);
     build(ctx, block);
     if !ctx
         .block(block)

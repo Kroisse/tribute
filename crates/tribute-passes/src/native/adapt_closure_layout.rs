@@ -121,7 +121,7 @@ fn declare_convention_tables(
                 break candidate;
             }
         };
-        let block = ctx.create_block(location, vec![]);
+        let block = ctx.create_block(location, []);
         for (index, entry) in entries.iter().enumerate() {
             let reloc = clif::FuncReloc::operands()
                 .offset(index as u32 * POINTER_SIZE)

@@ -130,7 +130,7 @@ mod tests {
     #[test]
     fn module_body_returns_region() {
         let (mut ctx, loc) = test_ctx();
-        let block = ctx.create_block(loc, vec![]);
+        let block = ctx.create_block(loc, []);
         let region = ctx.create_region(loc, [block]);
         let op_data = OperationDataBuilder::new(loc, "core.module")
             .attr("sym_name", Attribute::String(ctx.intern_str("m")))

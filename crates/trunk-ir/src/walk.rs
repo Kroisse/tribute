@@ -275,7 +275,7 @@ mod tests {
             .build(&mut ctx);
         let op2 = ctx.create_op(op2_data);
 
-        let block = ctx.create_block(loc, vec![]);
+        let block = ctx.create_block(loc, []);
         ctx.push_op(block, op1);
         ctx.push_op(block, op2);
 
@@ -353,7 +353,7 @@ mod tests {
         let leaf = OperationDataBuilder::new(loc, "test.leaf").build(&mut ctx);
         let mut inner = ctx.create_op(leaf);
         for _ in 0..depth {
-            let block = ctx.create_block(loc, vec![]);
+            let block = ctx.create_block(loc, []);
             ctx.push_op(block, inner);
             let region = ctx.create_region(loc, [block]);
             let data = OperationDataBuilder::new(loc, "test.wrap")
@@ -448,7 +448,7 @@ mod tests {
             .build(&mut ctx);
         let op2 = ctx.create_op(op2_data);
 
-        let block = ctx.create_block(loc, vec![]);
+        let block = ctx.create_block(loc, []);
         ctx.push_op(block, op1);
         ctx.push_op(block, op2);
 
@@ -474,7 +474,7 @@ mod tests {
             .result(i32_ty)
             .build(&mut ctx);
         let inner_op = ctx.create_op(inner_op_data);
-        let inner_block = ctx.create_block(loc, vec![]);
+        let inner_block = ctx.create_block(loc, []);
         ctx.push_op(inner_block, inner_op);
         let inner_region = ctx.create_region(loc, [inner_block]);
 
@@ -490,7 +490,7 @@ mod tests {
             .attr("type", Attribute::Type(func_ty))
             .build(&mut ctx);
         let func_op = ctx.create_op(func_op_data);
-        let outer_block = ctx.create_block(loc, vec![]);
+        let outer_block = ctx.create_block(loc, []);
         ctx.push_op(outer_block, func_op);
         let outer_region = ctx.create_region(loc, [outer_block]);
 
