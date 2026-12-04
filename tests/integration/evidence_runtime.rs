@@ -443,7 +443,7 @@ fn a_selection_makes_the_evidence_its_steps_make() {
             main += &format!(
                 "    std::io::print_line(Int::to_string(std::selection_tests::agree_{group}({prompt})))\n"
             );
-            expected.push(digits(indices.clone().map(|_| true)));
+            expected.push("1".repeat(1 + indices.len()));
         }
     }
     main += "}\n";

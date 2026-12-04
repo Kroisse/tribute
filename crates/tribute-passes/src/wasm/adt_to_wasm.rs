@@ -649,9 +649,9 @@ impl OpRewritePattern for ArraySplicePattern {
     ) -> Option<()> {
         let op = splice.op_ref();
         let loc = ctx.op(op).location;
-        let array_ty = gc_array_type(ctx, splice.r#type(ctx));
-        let declared = Some(splice.r#type(ctx));
-        let source = gc_array_operand(ctx, rewriter, splice.source(ctx), declared, loc);
+        let declared = splice.r#type(ctx);
+        let array_ty = gc_array_type(ctx, declared);
+        let source = gc_array_operand(ctx, rewriter, splice.source(ctx), Some(declared), loc);
         let mut elements = splice.elements(ctx).to_vec();
         for element in &mut elements {
             *element = gc_element_operand(ctx, rewriter, array_ty, *element, loc);

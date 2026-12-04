@@ -663,20 +663,11 @@ pub fn wasm_type_converter(
             });
         }
         // A scalar array or evidence that `convert-typed-arrays` already
-        // replaced with its GC array is recovered the same way.
-        if from_is_any && trunk_ir::dialect::wasm_gc::Array::matches(ctx, to_ty) {
-            let cast_op = wasm_gc_dialect::RefCast::operands(value)
-                .target_type(to_ty)
-                .results(to_ty)
-                .build(ctx, location);
-            return Some(MaterializeResult {
-                value: cast_op.result(ctx),
-                ops: vec![cast_op.op_ref()],
-            });
-        }
-        // An array of references is an erased `wasm.arrayref` in values,
-        // fields, and signatures; an array operation recovers its GC array.
-        if trunk_ir::dialect::wasm::Arrayref::matches(ctx, from_ty)
+        // replaced with its GC array is recovered the same way. So is the
+        // GC array of an array of references, which is an erased
+        // `wasm.arrayref` in values, fields, and signatures, when an array
+        // operation reads it.
+        if (from_is_any || trunk_ir::dialect::wasm::Arrayref::matches(ctx, from_ty))
             && trunk_ir::dialect::wasm_gc::Array::matches(ctx, to_ty)
         {
             let cast_op = wasm_gc_dialect::RefCast::operands(value)
