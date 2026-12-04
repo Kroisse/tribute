@@ -756,6 +756,7 @@ impl crate::ops::Verify for FuncReloc {
 }
 
 fn set_signature_attr(ctx: &mut crate::IrContext, op: crate::OpRef, signature: crate::TypeRef) {
+    debug_assert!(FuncSig::from_type_ref(ctx, signature).is_some());
     ctx.op_attrs_mut(op).insert(
         INDIRECT_CALL_SIGNATURE_ATTR,
         crate::Attribute::Type(signature),

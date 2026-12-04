@@ -637,24 +637,26 @@ mod tests {
 
     #[test]
     fn an_indirect_call_without_its_exact_signature_is_reported() {
-        let mut ctx = IrContext::new();
-        let module = parse_test_module(
-            &mut ctx,
-            r#"core.module @test {
-  func.func @caller(%reference: func.func_sig<(core.i32) -> ()>, %value: core.i32) {
-    "func.call_indirect"(%reference, %value)
+        for attributes in ["", " {signature = core.i32}"] {
+            let mut ctx = IrContext::new();
+            let input = format!(
+                r#"core.module @test {{
+  func.func @caller(%reference: func.func_sig<(core.i32) -> ()>, %value: core.i32) {{
+    "func.call_indirect"(%reference, %value){attributes}
     func.return
-  }
-}"#,
-        );
-        let violations = verify_boundary_exit(&ctx, module, TargetKind::Native);
-        assert_eq!(violations.len(), 1, "{violations:?}");
-        assert!(
-            matches!(&violations[0].kind, ViolationKind::InvalidOperation(message)
-                if message.contains("signature")),
-            "{violations:?}"
-        );
-        assert_eq!(violations[0].detail, "func.call_indirect");
+  }}
+}}"#
+            );
+            let module = parse_test_module(&mut ctx, &input);
+            let violations = verify_boundary_exit(&ctx, module, TargetKind::Native);
+            assert_eq!(violations.len(), 1, "{violations:?}");
+            assert!(
+                matches!(&violations[0].kind, ViolationKind::InvalidOperation(message)
+                    if message.contains("signature")),
+                "{violations:?}"
+            );
+            assert_eq!(violations[0].detail, "func.call_indirect");
+        }
     }
 
     #[test]
