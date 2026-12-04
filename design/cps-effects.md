@@ -1499,6 +1499,66 @@ closure가 없는 marker에 `lookup_tr`하는 것은 compiler bug이며, runtime
 실행을 [trap intrinsic](modules.md#trap-intrinsic) `trap_missing_ability`로
 끝낸다. 범위 밖 칸을 읽어 trap을 일으키지 않는다.
 
+#### Selection
+
+Selection은 evidence 선택을 base evidence 없이 적은 값이다. 선택의 각 단계는
+evidence 대신 selection에도 적용할 수 있고, 그렇게 만든 selection을 나중에 어떤 base
+evidence에든 적용해 그 단계들이 만들었을 evidence를 얻는다. 같은 selection을 서로
+다른 base evidence에 적용할 수 있다.
+
+```text
+Selection = { base: At(path) | Empty, stacks: [Stack], tails: [Attached] }
+Stack     = { ability_id, dropped, pushed: [MarkerRef] }   // pushed의 첫 원소가 가장 위
+MarkerRef = { path, ability_id, depth }
+Attached  = { slot, selection }
+```
+
+- `base`는 selection이 출발하는 evidence다. `At(path)`는 base evidence에서 `path`의
+  tail 칸을 차례로 따라간 evidence이고, `Empty`는 빈 evidence다.
+- `Stack`은 그 ability의 marker를 위에서 `dropped`개 걷어낸 뒤 `pushed`를 얹는다는
+  뜻이다. 아무것도 바꾸지 않는 `Stack`은 두지 않는다.
+- `MarkerRef`는 base evidence에서 `path`를 따라간 evidence의 `ability_id` marker 가운데
+  위에서 `depth`번째를 가리킨다. 언제나 base evidence 안의 marker를 가리키며 다른
+  selection이 얹은 marker를 가리키지 않는다.
+- `Attached`는 `slot` tail 칸에 붙인 selection이다.
+
+Selection은 evidence, marker, closure를 담지 않는다. 수와 다른 selection만 담으므로
+selection을 가진 값이 evidence를 붙잡아 두지 않는다.
+
+`std::runtime::evidence::Selection` 모듈의 함수는 evidence 함수와 이름과 인자가 같다.
+`unchanged`는 base evidence 자신이고 `empty`는 빈 evidence(`fresh`)다.
+
+| 함수 | Selection `σ`에서 |
+| --- | --- |
+| `mask(σ, L)` | `L`의 `pushed`가 있으면 첫 원소를 빼고, 없으면 `dropped`를 하나 늘린다 |
+| `dup(σ, L)` | `σ`에서 `L`의 가장 위 marker의 `MarkerRef`를 얹는다 |
+| `push(σ, source, L)` | `source`에서 `L`의 가장 위 marker의 `MarkerRef`를 얹는다 |
+| `tail(σ, slot)` | `slot`에 붙인 selection이 있으면 그 selection, 없으면 `base`의 `path`에 `slot`을 더한 selection |
+| `with_tail(σ, slot, τ)` | `slot`에 `τ`를 붙인다. 이미 붙은 것은 대신한다 |
+
+가장 위 marker의 `MarkerRef`는 `pushed`의 첫 원소이고, `pushed`가 비어 있으면 `base`의
+`path`와 `dropped`로 만든다. 얹은 marker를 다시 얹으면 그 marker 자신의 `MarkerRef`를
+쓰므로 `MarkerRef`가 사슬을 이루지 않는다. 마지막으로 걷어낸 marker를 다시 얹으면
+`dropped`를 하나 줄인다. `tail`이 `base`의 칸을 고르면 `σ`의 `stacks`와 `tails`는 그
+칸의 evidence에 닿지 않으므로 버린다. 따라서 한 selection은 자기가 닿는 marker와 tail
+칸만 적으며, 같은 단계들을 되풀이해도 그 evidence가 같아지는 한 selection도 커지지
+않는다.
+
+`instantiate(σ, ev)`는 `ev`를 base evidence로 `σ`가 가리키는 evidence를 만든다.
+`base`의 evidence에서 `Stack`마다 `dropped`개를 `mask`하고 `pushed`를 아래 것부터
+`push`한 뒤, `Attached`마다 그 selection을 `ev`로 instantiate해 `with_tail`한다.
+
+Evidence에 단계 `p`를 적용한 것과 selection에 `p`를 적용한 것은 다음을 만족한다.
+
+```text
+instantiate(p(σ), ev) = p(instantiate(σ, ev))
+```
+
+이 등식은 오른쪽이 trap하지 않고 `tail`이 고르는 칸이 모두 그 evidence에 있을 때
+성립한다. `base`가 `Empty`인 selection에서 얹은 marker가 없는 ability를 `mask`, `dup`,
+`push`의 `source`로 읽거나 붙이지 않은 칸을 `tail`하는 것은 없는 ability를 읽는 것과
+같은 compiler bug이며 `trap_missing_ability`로 끝난다.
+
 ### `ability.handle_dispatch`
 
 `ability.handle_dispatch`는 `lower_continuation_frames`가 `ability.handle`과 handle
