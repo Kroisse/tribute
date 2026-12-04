@@ -33,9 +33,9 @@ pub(super) struct Declarations<'db> {
     pub(super) compiler_intrinsics: Vec<CompilerIntrinsicDeclaration>,
     pub(super) schemas: HashMap<crate::ast::AbilityId<'db>, crate::typeck::AbilityInfo<'db>>,
     pub(super) handler_operations:
-        SortedMap<crate::ast::NodeId, crate::typeck::InstantiatedHandlerOperation<'db>>,
+        SortedMap<crate::ast::NodeId, crate::typeck::InstantiatedOperation<'db>>,
     pub(super) perform_operations:
-        SortedMap<crate::ast::NodeId, crate::typeck::InstantiatedPerformOperation<'db>>,
+        SortedMap<crate::ast::NodeId, crate::typeck::InstantiatedOperation<'db>>,
     pub(super) lambda_signatures:
         SortedMap<crate::ast::NodeId, crate::typeck::LambdaSignature<'db>>,
     pub(super) exhaustive_cases: HashSet<crate::ast::NodeId>,
@@ -58,7 +58,7 @@ pub(super) struct PerformMetadata<'a, 'db> {
     pub(super) ability: crate::ast::AbilityId<'db>,
     pub(super) operation: Symbol,
     pub(super) kind: OpDeclKind,
-    pub(super) semantic: &'a crate::typeck::InstantiatedPerformOperation<'db>,
+    pub(super) semantic: &'a crate::typeck::InstantiatedOperation<'db>,
 }
 
 impl<'db> Declarations<'db> {

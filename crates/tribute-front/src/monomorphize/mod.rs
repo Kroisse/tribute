@@ -884,9 +884,7 @@ fn build_rewrite_map<'db>(
 mod tests {
     use super::*;
     use crate::ast::{AbilityId, AbilityRow, OpDeclKind, Type, TypeKind};
-    use crate::typeck::{
-        InstantiatedHandlerOperation, InstantiatedPerformOperation, LambdaSignature,
-    };
+    use crate::typeck::{InstantiatedOperation, LambdaSignature};
 
     #[salsa::db]
     #[derive(Default)]
@@ -920,7 +918,7 @@ mod tests {
             },
         );
         let ability = AbilityId::source(&db, trunk_ir::SymbolPath::new(["Audit"]));
-        let operation = |kind| InstantiatedHandlerOperation {
+        let operation = |kind| InstantiatedOperation {
             ability,
             ability_args: vec![bound],
             kind,
@@ -955,18 +953,7 @@ mod tests {
                 .into_iter()
                 .collect(),
                 handler_operations: [(origin, operation(OpDeclKind::Op))].into_iter().collect(),
-                perform_operations: [(
-                    origin,
-                    InstantiatedPerformOperation {
-                        ability,
-                        ability_args: vec![bound],
-                        kind: OpDeclKind::Op,
-                        params: vec![bound],
-                        result: bound,
-                    },
-                )]
-                .into_iter()
-                .collect(),
+                perform_operations: [(origin, operation(OpDeclKind::Op))].into_iter().collect(),
                 lambda_signatures: [(
                     origin,
                     LambdaSignature {

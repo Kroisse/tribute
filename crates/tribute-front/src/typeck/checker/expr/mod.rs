@@ -20,7 +20,7 @@ use super::super::evidence_plan::HandleBodyRows;
 use super::super::func_context::FunctionInferenceContext;
 use super::NodeDiagnostic;
 use super::{Mode, TypeChecker};
-use crate::typeck::InstantiatedPerformOperation;
+use crate::typeck::InstantiatedOperation;
 
 mod annotation;
 mod call;
@@ -183,7 +183,7 @@ impl<'db> TypeChecker<'db> {
                     if let [instance] = matching.as_slice() {
                         ctx.record_perform_operation(
                             expr.id,
-                            InstantiatedPerformOperation {
+                            InstantiatedOperation {
                                 ability: *ability,
                                 ability_args: instance.args.clone(),
                                 kind: *kind,
@@ -727,7 +727,7 @@ impl<'db> TypeChecker<'db> {
                     if let [instance] = matching.as_slice() {
                         ctx.record_perform_operation(
                             expr.id,
-                            InstantiatedPerformOperation {
+                            InstantiatedOperation {
                                 ability: *ability,
                                 ability_args: instance.args.clone(),
                                 kind: *kind,
