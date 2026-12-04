@@ -4,7 +4,7 @@ use crate::attr_kind::SymbolRef;
 use crate::attr_kind::{Bytes, Type};
 use crate::dialect::core::I32;
 use crate::op_flag::{IsolatedFromAbove, NoTerminator, Terminator};
-use crate::op_interface::{CallOp, Callee, IndirectCallLike};
+use crate::op_interface::{CallLike, Callee, IndirectCallLike};
 use crate::ops::{DialectOp, DialectType};
 use crate::refs::{OpRef, ValueRef};
 use crate::{Attribute, AttributeMap, IrContext, TypeDataBuilder, TypeRef};
@@ -161,7 +161,7 @@ mod wasm {
     fn drop(value: Value<_>) {}
 
     // Functions
-    #[implements(CallOp)]
+    #[implements(CallLike)]
     #[asm_format(callee "(" args ")" attr_dict ":" functional_type(args, results))]
     fn call(callee: Attr<SymbolRef>, args: Variadic<_>) -> Variadic<_> {}
 
@@ -184,7 +184,7 @@ mod wasm {
     /// - **Ownership and value flow:** the index and arguments are ordinary
     ///   SSA uses.
     #[asm_format(callee "(" args ")" ("table" table^)? attr_dict ":" signature(signature))]
-    #[implements(CallOp, IndirectCallLike, StackOperandOrder)]
+    #[implements(CallLike, IndirectCallLike, StackOperandOrder)]
     fn call_indirect<S: FuncSig>(
         #[default(0)] table: Attr<u32>,
         signature: Attr<TypeOf<S>>,
@@ -194,7 +194,7 @@ mod wasm {
     }
 
     #[flags(Terminator)]
-    #[implements(CallOp)]
+    #[implements(CallLike)]
     #[asm_format(callee "(" args ")" attr_dict ":" functional_type(args))]
     fn return_call(callee: Attr<SymbolRef>, args: Variadic<_>) {}
 
@@ -213,7 +213,7 @@ mod wasm {
     /// - **Ownership and value flow:** as `wasm.call_indirect`.
     #[asm_format(callee "(" args ")" ("table" table^)? attr_dict ":" signature(signature))]
     #[flags(Terminator)]
-    #[implements(CallOp, IndirectCallLike, StackOperandOrder)]
+    #[implements(CallLike, IndirectCallLike, StackOperandOrder)]
     fn return_call_indirect<S: FuncSig>(
         #[default(0)] table: Attr<u32>,
         signature: Attr<TypeOf<S>>,
@@ -1242,7 +1242,7 @@ impl StackOperandOrder for Loop {
     }
 }
 
-impl CallOp for Call {
+impl CallLike for Call {
     fn callable_for_callee<'a>(&self, ctx: &'a IrContext) -> Callee<'a> {
         Callee::Symbol(self.callee(ctx))
     }
@@ -1252,7 +1252,7 @@ impl CallOp for Call {
     }
 }
 
-impl CallOp for ReturnCall {
+impl CallLike for ReturnCall {
     fn callable_for_callee<'a>(&self, ctx: &'a IrContext) -> Callee<'a> {
         Callee::Symbol(self.callee(ctx))
     }
@@ -1263,7 +1263,7 @@ impl CallOp for ReturnCall {
 }
 
 /// The callee is the table index.
-impl CallOp for CallIndirect {
+impl CallLike for CallIndirect {
     fn callable_for_callee<'a>(&self, ctx: &'a IrContext) -> Callee<'a> {
         Callee::Value(self.callee(ctx))
     }
@@ -1274,7 +1274,7 @@ impl CallOp for CallIndirect {
 }
 
 /// The callee is the table index.
-impl CallOp for ReturnCallIndirect {
+impl CallLike for ReturnCallIndirect {
     fn callable_for_callee<'a>(&self, ctx: &'a IrContext) -> Callee<'a> {
         Callee::Value(self.callee(ctx))
     }
@@ -1324,7 +1324,7 @@ impl crate::ops::Verify for RefUpcast {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::op_interface::{DynCallOp, DynIndirectCallLike};
+    use crate::op_interface::{DynCallLike, DynIndirectCallLike};
     use crate::parser::parse_test_module;
 
     #[test]
@@ -1488,14 +1488,14 @@ mod tests {
         for op in [ordinary, tail] {
             let indirect = DynIndirectCallLike::get(&ctx, op).expect("indirect call");
             assert!(indirect.exact_signature(&ctx).is_some());
-            let call = DynCallOp::get(&ctx, op).expect("call");
+            let call = DynCallLike::get(&ctx, op).expect("call");
             let operands = ctx.op_operands(op);
             assert_eq!(call.callable_for_callee(&ctx), Callee::Value(operands[0]));
             assert_eq!(call.arg_operands(&ctx), &operands[1..]);
         }
         let plain_call = DynIndirectCallLike::get(&ctx, plain).expect("plain indirect call");
         assert_eq!(plain_call.exact_signature(&ctx), None);
-        assert!(DynCallOp::get(&ctx, plain).is_some());
+        assert!(DynCallLike::get(&ctx, plain).is_some());
         assert!(DynIndirectCallLike::get(&ctx, direct).is_none());
 
         let printed = module.op().display(&ctx).to_string();

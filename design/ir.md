@@ -93,7 +93,7 @@ smallest layer that can state an invariant precisely.
 | Operation verifier | Local invariants of one operation: operand/result/successor counts, operand/result/type-attribute type constraints and their equality or projection relations, required attributes, attribute domains, region shape, terminator requirements, and the invariants of its declared flags (which may walk the operation's own regions) that can be checked without global analysis. | At explicit operation validation checkpoints. Parsers, raw builders, and intermediate rewrites may temporarily violate schema constraints; only checks outside the schema, such as custom assembly parsing, may also fail at parse time. | `arith.cmpf` accepts only the predicates its kind lists; an op with regions requires the expected region count and terminator form; an `IsolatedFromAbove` op uses no value defined outside it. |
 | Conversion target | Dialect and type legality at a named lowering boundary. | Immediately after a pass or pass group claims a conversion boundary. Partial conversion rejects explicitly illegal operations; full conversion also rejects unknown operations. | Ability lowering leaves no `ability.perform`; backend-ready native IR contains only `clif.*` plus allowed infrastructure ops. |
 | Pass-manager verifier | Whole-IR consistency after transformations, with the offending pass identified. | After each pass registered in a `PassManager` when a verifier hook is installed. | SSA use-chain consistency, value visibility between sibling and nested regions, or other graph-wide invariants. |
-| Operation interface and flag | Shared behavior or property queried generically across dialects. | At the consumer that needs dialect-independent behavior. Interfaces and flags should be introduced only for multiple concrete consumers or one generic transform. | `CallOp` for callees and arguments; the `Pure` flag for DCE removability; the `IsolatedFromAbove` flag for nested pass-manager anchoring. |
+| Operation interface and flag | Shared behavior or property queried generically across dialects. | At the consumer that needs dialect-independent behavior. Interfaces and flags should be introduced only for multiple concrete consumers or one generic transform. | `CallLike` for callees and arguments; the `Pure` flag for DCE removability; the `IsolatedFromAbove` flag for nested pass-manager anchoring. |
 
 Local operation verifiers must not depend on conversion state or pass ordering.
 Conversion targets must not duplicate local semantic checks. Pass-manager
@@ -112,7 +112,7 @@ operation에 묶이므로 다른 operation에 적용할 수 없다. 한 operatio
 구현을 하나만 등록할 수 있으며, 중복 등록은 registry를 처음 사용할 때 오류다.
 Interface는 query가 schema를 통과한 operation에만 오는지를 계약으로 정한다.
 Validator처럼 검증되지 않은 IR에도 묻는 interface는 불완전한 operation에 대한
-실패를 결과로 돌려준다. Schema를 통과한 IR에서만 묻는 interface(`CallOp`)는
+실패를 결과로 돌려준다. Schema를 통과한 IR에서만 묻는 interface(`CallLike`)는
 그 전제를 두고 operation의 선언된 entity를 그대로 읽는다.
 Interface는 열려 있다. 어느 crate든 새 interface를 정의할 수 있고, 다른 crate가
 정의한 operation에도 구현을 붙일 수 있다. Verifier와 custom assembly처럼 core
@@ -1148,7 +1148,7 @@ operation identity나 callable provenance를 대신하지 않는다.
   순서다.
 - Symbol 참조를 모으는 분석(call graph, global DCE)은 참조하는 operation이나 속성의
   이름을 나열하지 않고 operation 속성의 모든 symbol 참조를 모은다. 호출
-  operation은 `CallOp` interface(MLIR `CallOpInterface`)로 callee와 인자를
+  operation은 `CallLike` interface(MLIR `CallOpInterface`)로 callee와 인자를
   게시한다. Callee는 직접 호출이 이름 붙인 symbol이거나 간접 호출이 부르는 값이며,
   symbol callee 참조만 호출이다.
   그 밖의 참조는 모두 주소 참조이고, 대상 함수는 값으로 escape한 것으로 본다. Symbol
@@ -1191,7 +1191,7 @@ closure type과 이전이 가진 convention에서 유도한 entry의 signature�
 재구성하지 않는다.
 Backend indirect-call operation도 runtime-queried `IndirectCallLike` operation
 interface를 통해 같은 contract를 보존한다. Callee 값과 인자는 모든 호출과 같이
-`CallOp`가 답하고, `IndirectCallLike`는 exact signature만 답한다. 각 dialect는
+`CallLike`가 답하고, `IndirectCallLike`는 exact signature만 답한다. 각 dialect는
 attribute spelling과
 accessor를 소유한다 (`func`와 `wasm`은 필수 `signature`,
 `clif`는 필수 `sig`).

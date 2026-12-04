@@ -361,7 +361,7 @@ Typed accessors do not check the schema; for an optional region or result,
 inspect the operation before calling the accessor. An interface queried on
 unverified IR, such as `Branch` for the validator, reads attributes fallibly
 and reports failure in its result; an interface queried only on IR that
-satisfies its schema, such as `CallOp`, reads through the accessors.
+satisfies its schema, such as `CallLike`, reads through the accessors.
 
 ### Printing
 
@@ -531,7 +531,7 @@ such as `DynRegionBranch::value_transfer(ctx, op, point, successor)` and
 directly, getting the handle once when they ask it several things:
 
 ```rust
-let call = DynCallOp::get(ctx, op)?;
+let call = DynCallLike::get(ctx, op)?;
 let (callee, args) = (call.callable_for_callee(ctx), call.arg_operands(ctx));
 ```
 
@@ -833,14 +833,14 @@ A compiler-owned runtime item is identified by its canonical path under
 dictionary through `tribute_ir::metadata`. See
 [the runtime module](../../design/modules.md#compiler-소유-runtime-모듈).
 
-A call operation implements the `CallOp`
+A call operation implements the `CallLike`
 [operation interface](#operation-interfaces), declared with
-`#[implements(CallOp)]`, so analyses can tell its callee
+`#[implements(CallLike)]`, so analyses can tell its callee
 from an address reference. Each implementation names its callee and arguments
 through the wrapper's accessors:
 
 ```rust
-impl CallOp for Call {
+impl CallLike for Call {
     fn callable_for_callee<'a>(&self, ctx: &'a IrContext) -> Callee<'a> {
         Callee::Symbol(self.callee(ctx))
     }
@@ -850,7 +850,7 @@ impl CallOp for Call {
     }
 }
 
-let callee = DynCallOp::get(ctx, op).and_then(|call| call.callable_for_callee(ctx).symbol());
+let callee = DynCallLike::get(ctx, op).and_then(|call| call.callable_for_callee(ctx).symbol());
 ```
 
 Every other reference an operation holds takes its target's address, which

@@ -17,7 +17,7 @@ use tribute_ir::dialect::{ability, closure, effect, heap, tribute_rt};
 use trunk_ir::analysis::AnalysisCache;
 use trunk_ir::context::{BlockArgData, IrContext};
 use trunk_ir::dialect::{arith, core, func, scf};
-use trunk_ir::op_interface::{Callee, DynCallOp, DynIndirectCallLike};
+use trunk_ir::op_interface::{Callee, DynCallLike, DynIndirectCallLike};
 use trunk_ir::ops::{DialectOp, DialectType, VariadicResults};
 use trunk_ir::pass::{Pass, PassRunResult};
 use trunk_ir::refs::{BlockRef, OpRef, TypeRef, ValueRef};
@@ -210,7 +210,7 @@ pub(crate) fn lower_cps_signatures_to_physical(
         // Transfers were validated against their callee above. Closure
         // lowering still reads the convention of a closure transfer; no later
         // pass reads any other transfer's.
-        if let Some(call) = DynCallOp::get(converter.ctx, op)
+        if let Some(call) = DynCallLike::get(converter.ctx, op)
             && exact_convention(converter.ctx, op)?.is_some()
             && call
                 .callable_for_callee(converter.ctx)
@@ -1476,7 +1476,7 @@ fn validate_transfers(
             .and_then(|signature| func::FuncSig::from_type_ref(ctx, signature))
             .expect("a schema-valid indirect transfer declares a func signature");
         let signature = callable.as_type_ref();
-        let transfer = DynCallOp::get(ctx, op).expect("an indirect call implements CallOp");
+        let transfer = DynCallLike::get(ctx, op).expect("an indirect call implements CallLike");
         let Callee::Value(callee) = transfer.callable_for_callee(ctx) else {
             unreachable!("an indirect call calls a value");
         };
@@ -2163,7 +2163,7 @@ mod tests {
                 // Every internal signature gains the tail machine
                 // convention; only its results matter here.
                 let mut attributes = ctx.op(op).attributes.clone();
-                if DynCallOp::get(&ctx, op).is_some() {
+                if DynCallLike::get(&ctx, op).is_some() {
                     attributes
                         .view_mut(&mut ctx)
                         .remove(CALLING_CONVENTION_ATTR);

@@ -4,7 +4,7 @@ use super::facts::{
     is_internal_closure_layout, root_value,
 };
 use super::*;
-use trunk_ir::op_interface::{Callee, DynCallOp, DynIndirectCallLike};
+use trunk_ir::op_interface::{Callee, DynCallLike, DynIndirectCallLike};
 
 pub(super) struct ActionInputs<'a> {
     pub facts: &'a NativeOwnershipFunctionFacts,
@@ -468,7 +468,7 @@ impl ActionPlanner<'_> {
         if let Some(roles) = operand_roles(self.ir, op)? {
             return self.plan_operand_roles(op, &roles);
         }
-        if let Some(call) = DynCallOp::get(self.ir, op) {
+        if let Some(call) = DynCallLike::get(self.ir, op) {
             return self.plan_call(call, transferred);
         }
         if func::Return::matches(self.ir, op) {
@@ -758,7 +758,7 @@ fn is_closure_alias(ctx: &IrContext, value: ValueRef) -> bool {
 impl ActionPlanner<'_> {
     fn plan_call(
         &mut self,
-        call: DynCallOp,
+        call: DynCallLike,
         transferred: &mut HashSet<ValueRef>,
     ) -> Result<(), OwnershipPlanError> {
         let op = call.op();

@@ -357,14 +357,14 @@ impl<'a> Callee<'a> {
 /// Queries assume the operation satisfies its schema, so an implementation
 /// reads its callee and arguments through the wrapper's generated accessors.
 #[op_interface]
-pub trait CallOp: DialectOp {
+pub trait CallLike: DialectOp {
     fn callable_for_callee<'a>(&self, ctx: &'a IrContext) -> Callee<'a>;
 
     /// The arguments supplied to the callee, excluding an indirect callee.
     fn arg_operands<'a>(&self, ctx: &'a IrContext) -> &'a [ValueRef];
 }
 
-/// The exact signature of an indirect call, which also implements `CallOp`.
+/// The exact signature of an indirect call, which also implements `CallLike`.
 ///
 /// An exact signature is optional on otherwise valid ordinary indirect
 /// transfers. When it is absent, consumers must not reconstruct a contract

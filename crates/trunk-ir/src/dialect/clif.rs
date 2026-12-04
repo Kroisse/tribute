@@ -5,7 +5,7 @@ use crate::attr_kind::SymbolRef;
 use crate::dialect::arith;
 use crate::dialect::core::{I8, I32, IntegerLike};
 use crate::op_flag::{IsolatedFromAbove, NoTerminator, Terminator};
-use crate::op_interface::{CallOp, Callee, IndirectCallLike};
+use crate::op_interface::{CallLike, Callee, IndirectCallLike};
 use crate::ops::{DialectOp, DialectType};
 use crate::transforms::canonicalize::{
     ConstantLike, ConstantMaterializer, Fold, FoldResult, canonical_int_of_type, const_int_value,
@@ -121,13 +121,13 @@ mod clif {
     #[asm_format(func "at" offset attr_dict)]
     fn func_reloc(offset: Attr<u32>, func: Attr<SymbolRef>) {}
 
-    #[implements(CallOp)]
+    #[implements(CallLike)]
     #[asm_format(callee "(" args ")" attr_dict ":" functional_type(args, results))]
     fn call(callee: Attr<SymbolRef>, args: Variadic<_>) -> Variadic<_> {}
 
     #[verify]
     #[asm_format(callee "(" args ")" attr_dict ":" signature(sig))]
-    #[implements(CallOp, IndirectCallLike)]
+    #[implements(CallLike, IndirectCallLike)]
     fn call_indirect<S: FuncSig>(
         sig: Attr<TypeOf<S>>,
         callee: Value<_>,
@@ -289,13 +289,13 @@ mod clif {
     fn trapnz(code: Attr<String>, cond: Value<impl IntegerLike>) {}
 
     #[flags(Terminator)]
-    #[implements(CallOp)]
+    #[implements(CallLike)]
     #[asm_format(callee "(" args ")" attr_dict ":" functional_type(args))]
     fn return_call(callee: Attr<SymbolRef>, args: Variadic<_>) {}
 
     #[flags(Terminator)]
     #[asm_format(callee "(" args ")" attr_dict ":" signature(sig))]
-    #[implements(CallOp, IndirectCallLike)]
+    #[implements(CallLike, IndirectCallLike)]
     fn return_call_indirect<S: FuncSig>(
         sig: Attr<TypeOf<S>>,
         callee: Value<_>,
@@ -783,7 +783,7 @@ impl IndirectCallLike for ReturnCallIndirect {
     }
 }
 
-impl CallOp for Call {
+impl CallLike for Call {
     fn callable_for_callee<'a>(&self, ctx: &'a IrContext) -> Callee<'a> {
         Callee::Symbol(self.callee(ctx))
     }
@@ -793,7 +793,7 @@ impl CallOp for Call {
     }
 }
 
-impl CallOp for ReturnCall {
+impl CallLike for ReturnCall {
     fn callable_for_callee<'a>(&self, ctx: &'a IrContext) -> Callee<'a> {
         Callee::Symbol(self.callee(ctx))
     }
@@ -803,7 +803,7 @@ impl CallOp for ReturnCall {
     }
 }
 
-impl CallOp for CallIndirect {
+impl CallLike for CallIndirect {
     fn callable_for_callee<'a>(&self, ctx: &'a IrContext) -> Callee<'a> {
         Callee::Value(self.callee(ctx))
     }
@@ -813,7 +813,7 @@ impl CallOp for CallIndirect {
     }
 }
 
-impl CallOp for ReturnCallIndirect {
+impl CallLike for ReturnCallIndirect {
     fn callable_for_callee<'a>(&self, ctx: &'a IrContext) -> Callee<'a> {
         Callee::Value(self.callee(ctx))
     }
@@ -946,7 +946,7 @@ mod tests {
     use super::*;
     use crate::dialect::func;
     use crate::op_def::OpDef;
-    use crate::op_interface::{DynCallOp, DynIndirectCallLike};
+    use crate::op_interface::{DynCallLike, DynIndirectCallLike};
     use crate::parser::parse_test_module;
     use crate::rewrite::{PatternApplicator, TypeConverter};
     use crate::transforms::canonicalize::{FoldDispatchPattern, fold_ops_for_dialect};
@@ -1107,7 +1107,7 @@ mod tests {
         for op in [ordinary, tail] {
             let indirect = DynIndirectCallLike::get(&ctx, op).expect("indirect call");
             assert!(indirect.exact_signature(&ctx).is_some());
-            let call = DynCallOp::get(&ctx, op).expect("call");
+            let call = DynCallLike::get(&ctx, op).expect("call");
             let operands = ctx.op_operands(op);
             assert_eq!(call.callable_for_callee(&ctx), Callee::Value(operands[0]));
             assert_eq!(call.arg_operands(&ctx), &operands[1..]);

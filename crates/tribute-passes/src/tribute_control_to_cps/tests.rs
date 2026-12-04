@@ -436,7 +436,7 @@ fn source_data_indirect_calls_carry_their_exact_signature() {
 
     for transfer in &transfers {
         let convention = DynConventionBearing::of(&ctx, *transfer).unwrap();
-        let callee = trunk_ir::op_interface::DynCallOp::get(&ctx, *transfer)
+        let callee = trunk_ir::op_interface::DynCallLike::get(&ctx, *transfer)
             .and_then(|call| call.callable_for_callee(&ctx).value())
             .unwrap();
         let call = trunk_ir::op_interface::DynIndirectCallLike::get(&ctx, *transfer).unwrap();

@@ -1,7 +1,7 @@
 //! Call graph analysis for TrunkIR.
 //!
 //! Builds a directed graph of function call relationships from every symbol
-//! reference in a function body. A [`CallOp`](crate::op_interface::CallOp) symbol callee is a call; any
+//! reference in a function body. A [`CallLike`](crate::op_interface::CallLike) symbol callee is a call; any
 //! other reference takes its target's address. Provides Tarjan's SCC
 //! for detecting recursive functions (direct self-recursion and mutual
 //! recursion), which is a prerequisite for inlining (`inline.rs`) and other
@@ -21,7 +21,7 @@ use std::ops::ControlFlow;
 use crate::analysis::{Analysis, AnalysisContext, AnalysisError, InfallibleAnalysis};
 use crate::context::IrContext;
 use crate::dialect::func;
-use crate::op_interface::DynCallOp;
+use crate::op_interface::DynCallLike;
 use crate::ops::DialectOp;
 use crate::refs::{OpRef, RegionRef};
 use crate::rewrite::Module;
@@ -224,7 +224,7 @@ fn collect_references(
             return ControlFlow::Continue(WalkAction::Skip);
         }
         let mut callee =
-            DynCallOp::get(ctx, op).and_then(|call| call.callable_for_callee(ctx).symbol());
+            DynCallLike::get(ctx, op).and_then(|call| call.callable_for_callee(ctx).symbol());
         ctx.op(op).attributes.visit_symbol_refs(&mut |reference| {
             let is_callee = callee == Some(reference);
             if is_callee {

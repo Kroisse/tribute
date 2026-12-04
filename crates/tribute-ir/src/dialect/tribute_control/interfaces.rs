@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl CallOp for Call {
+impl CallLike for Call {
     fn callable_for_callee<'a>(&self, ctx: &'a IrContext) -> Callee<'a> {
         Callee::Symbol(self.callee(ctx))
     }
@@ -12,7 +12,7 @@ impl CallOp for Call {
     }
 }
 
-impl CallOp for TailCall {
+impl CallLike for TailCall {
     fn callable_for_callee<'a>(&self, ctx: &'a IrContext) -> Callee<'a> {
         Callee::Symbol(self.callee(ctx))
     }
