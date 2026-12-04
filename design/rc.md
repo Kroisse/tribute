@@ -1,40 +1,91 @@
-# Reference Counting (Native Backend)
+# Reference Counting
 
-> This document defines the RC memory management strategy for the Cranelift
-> native backend. The Wasm backend currently represents objects with WasmGC and
-> does not run this RC. The direction to move Wasm to linear memory with the
-> same RC is set in [design.md](design.md#target-전략).
+> 이 문서는 Tribute의 메모리 모델인 reference counting을 정한다. Native target과
+> Wasm target의 linear memory 표현이 같은 RC object 배치, RTTI와 해제 방식, 같은
+> ownership 계획을 쓴다([design.md](design.md#target-전략)). Wasm target의 전환용
+> WasmGC 표현은 object를 Wasm runtime의 GC가 회수하므로 이 RC를 쓰지 않으며
+> ownership 계획을 소비하지 않는다.
 >
-> See also: [cranelift-backend.md](cranelift-backend.md)
+> See also: [cranelift-backend.md](cranelift-backend.md),
+> [wasm-backend.md](wasm-backend.md#linear-memory-표현)
 
 ## Overview
 
-The native backend uses **reference counting** for heap-allocated objects:
+Both targets use **reference counting** for heap-allocated objects:
 the objects behind [`heap.box`](tribute-dialects.md#heap) (boxed structs,
 enum variants, arrays, closures) and boxed primitives. Unboxed values are
 not objects; their managed fields are ordinary ownership units.
 Key principles:
 
-- **No runtime library** — all RC logic is compiler-generated code
-- **libc only** — depends solely on `malloc`/`free` (via allocator indirection)
+- **No RC runtime library** — all RC logic is compiler-generated code
+- **Allocator indirection** — allocation goes through two symbols. Native
+  defaults them to `malloc`/`free`; Wasm defines them inside the module over
+  its linear memory
 - **Dialect-based** — RC operations are `tribute_rt.retain`/`tribute_rt.release`
   dialect ops, lowered to inline code
 - **Typed planning** — ownership and RTTI decisions precede type erasure
+- **Planned once, expanded per target** — ownership is planned once on
+  structured IR at the representation/ABI boundary exit, for both targets.
+  Targets only expand the planned RC operations
+  ([계획 지점](#계획-지점))
+
+### 계획 지점
+
+Ownership 계획은 [representation/ABI 경계](abi-boundary.md#representationabi-경계)
+출구 뒤, target dialect lowering 앞에서 structured IR 위에 한 번 세운다. 두 target이
+같은 planner와 같은 materialization을 쓴다.
+
+- **Shared CPS legalization 뒤다.** Continuation frame과 closure는 shared CPS
+  legalization이 만든 뒤에야 IR에 있으므로, 그 capture와 frame 필드의 ownership은 그
+  뒤에야 계획할 수 있다. 실행 전략이 CPS가 아니어도 계획 지점은 그 전략의
+  legalization 뒤다.
+- **경계 출구 뒤다.** [표현 선택](abi-boundary.md#표현-선택)이 고른 값의 표현(boxed
+  또는 unboxed)과, 경계가 physical signature에 기록한
+  [`consumed`](#proper-tail-ownership-transfer) 매개변수 계약을 계획이 읽는다. 두
+  정보는 경계 안에서 정해지므로 계획은 경계보다 앞설 수 없다.
+- **Structured control을 그대로 둔 채 세운다.** 계획은 `scf_to_cf`와 Wasm의 구조적
+  제어 lowering 앞에서 실행하며, structured operation의 region과 그 사이의 값 전달을
+  operation 이름이 아니라 `RegionBranch` 인터페이스로 읽는다. Native는 계획 뒤에
+  structured control을 CFG로 낮추고, Wasm은 structured control을 그대로 Wasm 구조적
+  제어로 낮춘다.
+- **Target은 계획된 RC operation만 전개한다.** 계획 뒤의 target lowering은 RC
+  operation을 새로 만들거나 지우지 않으며, materialize된 `tribute_rt.retain`,
+  `tribute_rt.release`, `tribute_rt.release_moving`과 검증된 `tribute_rt.into_raw`,
+  `tribute_rt.from_raw`를 자기 명령어로 내린다. Managed 값을 만들거나 소비하는 target
+  전용 lowering(예: native의 `List`와 I/O lowering)은 계획 앞에서 실행하며 structured
+  control을 바꾸지 않는다.
+
+Block 안과 block 사이의 ownership 규칙은 structured IR에서도 그대로다. Structured
+operation의 region에 들어가고 나오는 값의 규칙은
+[structured control](#structured-control)이 정한다. 그 위에서 파생 borrow, field
+move와 last-use move를 region 경계 너머로 넓히는 규칙은
+[미정 사항](#deferred-decisions)이다.
 
 ## Allocator Interface
 
 All heap allocation goes through two indirection symbols:
 
 ```text
-__tribute_alloc(size: i64) -> ptr
-__tribute_dealloc(ptr: ptr, size: i64)
+__tribute_alloc(size: index) -> ptr
+__tribute_dealloc(ptr: ptr, size: index)
 ```
+
+`index`는 target의 주소 폭 정수([`core.index`](ir.md#coreindex-주소-폭-정수))다.
+Native에서는 64비트이고, Wasm에서는 module memory의 index type이다.
 
 ### Default Implementation
 
-The compiler generates default implementations as simple `malloc`/`free`
-wrappers. These are declared with `Import` linkage so they can be overridden
-at link time (e.g., with a custom allocator via weak symbols).
+Native: the compiler generates default implementations as simple
+`malloc`/`free` wrappers. These are declared with `Import` linkage so they can
+be overridden at link time (e.g., with a custom allocator via weak symbols).
+
+Wasm: the module defines both symbols itself over its own linear memory and
+grows the memory with `memory.grow` when it needs more pages. They are not
+host imports, and the host does not allocate Tribute objects. Allocation that
+the host boundary needs (the canonical ABI's `cabi_realloc`) goes through the
+same allocator ([wasm-backend.md](wasm-backend.md#linear-memory-표현)).
+Neither target lets a valid allocation contain address `0`, which is the
+null reference.
 
 ### Alloc Sequence (compiler-generated inline)
 
@@ -85,6 +136,12 @@ Array:  [length: i64] [elements...]
 
 Field offsets are computed at compile time by the `adt` dialect's `layout`
 module in `tribute-ir`. 배열의 layout은 [Array](#array)가 정한다.
+
+Header는 두 target 모두 8바이트이며 payload는 8바이트 정렬에서 시작한다. Pointer와
+managed 참조의 크기는 target의 pointer 폭이다. 이 문서에서 pointer 크기를 넣어 계산한
+수치는 pointer가 8바이트인 target의 것이며, pointer가 4바이트인 target은 같은 규칙에
+그 크기를 넣는다. 배열의 `len`처럼 배치가 pointer 폭에 따라 달라지는 칸은 그 칸을
+정하는 절이 따로 적는다.
 
 ### Boxed Primitives
 
@@ -138,12 +195,14 @@ Array: [len: i64] [element: E...]
 ```
 
 - 원소는 payload offset 8부터 빈틈 없이 놓인다. 원소 하나의 크기(stride)는 `E`의
-  native 표현 크기이며 struct field와 같다. 8비트 정수는 1, 16비트 정수는 2, 32비트
-  정수, `f32`, native에서 `i32`로 표현하는 `Bool`은 4, 64비트 정수, `f64`, pointer와
-  managed 참조는 8이다. 모든 stride가 8 이하의 2의 거듭제곱이므로 원소는 자연
-  정렬된다.
+  target 표현 크기이며 struct field와 같다. 8비트 정수는 1, 16비트 정수는 2, 32비트
+  정수, `f32`, `i32`로 표현하는 `Bool`은 4, 64비트 정수와 `f64`는 8이고, pointer와
+  managed 참조는 pointer 폭이다. 모든 stride가 8 이하의 2의 거듭제곱이므로 원소는
+  자연 정렬된다.
 - 할당 크기는 RC header, `len`, 원소를 더한 `16 + len × stride`다. 해제도 같은
   크기를 쓴다.
+- 위 수치는 `len`이 8바이트인 배치다. Pointer가 4바이트인 target에서 `len`의 폭과
+  원소의 시작 offset은 [미정 사항](#deferred-decisions)이다.
 - Managed 참조 원소는 owned 참조다. 원소가 nullable box이면 `heap.null`이 만든
   null도 원소가 될 수 있으며 retain과 release는 null에 대해 아무것도 하지 않는다.
 - 배열 operation의 ownership 규칙은
@@ -153,7 +212,9 @@ Array: [len: i64] [element: E...]
 ### 정적 객체
 
 정적 객체는 compiler가 프로그램의 data에 둔, 해제되지 않는 RC 객체다. 지금은
-byte 배열 상수(원소가 `core.i8`인 `adt.array_const`)만 정적 객체가 된다.
+byte 배열 상수(원소가 `core.i8`인 `adt.array_const`)만 정적 객체가 된다. Native는
+쓰기 가능한 data section에, Wasm은 linear memory의 active data segment에 둔다.
+Allocator는 data segment가 차지한 구간을 할당하지 않는다.
 
 ```text
 [-8] refcount: u32 = 2^31
@@ -239,13 +300,13 @@ release가 마지막일 수 있기 때문이다. Materialization은 owner의 exa
 
 이 연산은 dialect 수준에서 다음 순서로 처리된다.
 
-1. Native lowering이 필요한 `into_raw`와 `from_raw`를 먼저 만든다.
+1. 계획 앞의 target 전용 lowering이 필요한 `into_raw`와 `from_raw`를 먼저 만든다.
 2. 검증된 type-erasure 전 ownership plan은 `retain`/`release`만 **materialize**하고
    검증한 `into_raw`와 `from_raw`를 보존한다.
 3. Ownership lowering이 plan을 다 쓴 뒤, managed type을 physical type으로 바꾸기 전에
-   `into_raw`와 `from_raw`를 explicit native representation conversion으로
+   `into_raw`와 `from_raw`를 그 target의 explicit representation conversion으로
    **lower**한다.
-4. RC lowering pass가 retain/release를 inline code로 **lower**한다.
+4. 각 target의 RC lowering pass가 retain/release를 inline code로 **lower**한다.
 
 Type erasure 전 RC planning은 `heap.box`, `heap.cell`, `tribute_rt.anyref`,
 `tribute_rt.intref`를 타입에 따라 managed로 취급한다.
@@ -319,9 +380,9 @@ polymorphic contexts (e.g., passing `Int` where `any` is expected).
 
 Boxing은 explicit operation(`tribute_rt.box_int`, `box_nat`, `box_bool`,
 `box_float`)으로만 일어난다. 이 operation은 boxing materializer가
-`generic_type_converter`에서 만들고, `tribute_rt_to_clif`가 할당, RC header,
-payload store로 내린다. Header의 RTTI index는 operation이 아는 소스 타입의 예약
-번호다.
+`generic_type_converter`에서 만들고, native는 `tribute_rt_to_clif`가, Wasm의 linear
+memory 표현은 Wasm lowering이 할당, RC header, payload store로 내린다. Header의 RTTI
+index는 operation이 아는 소스 타입의 예약 번호다.
 
 Native type converter는 scalar를 boxing하는 materialization을 하지 않는다.
 `core.i32`나 `core.f64`만으로는 `Int`, `Nat`, `Bool`을 구별할 수 없어 descriptor를
@@ -343,38 +404,43 @@ clif.store(%value, %ptr, offset=8)
 
 ### Comparison with WASM Backend
 
-| Aspect | WASM | Native |
-| ------ | ---- | ------ |
+Wasm의 linear memory 표현은 native와 같은 boxing을 쓴다. 같은 예약 RTTI index와
+payload 배치로 할당하고 header를 새기며, unboxing은 payload load다. 아래 표는 Wasm의
+전환용 WasmGC 표현과의 차이다.
+
+| Aspect | WasmGC representation | Native and Wasm linear memory |
+| ------ | --------------------- | ----------------------------- |
 | Int/Nat/Bool boxing | `wasm.ref_i31` (i31ref) | heap alloc + store |
 | Float boxing | `wasm.struct_new` (BoxedF64) | heap alloc + store |
-| Int/Nat unboxing | `wasm.i31_get_s/u` | `clif.load` |
-| Float unboxing | `wasm.struct_get` | `clif.load` |
-| Representation | GC-managed refs | raw pointers |
+| Int/Nat unboxing | `wasm.i31_get_s/u` | payload load |
+| Float unboxing | `wasm.struct_get` | payload load |
+| Representation | GC-managed refs | addresses of RC objects |
 
 ---
 
 ## RC Pipeline
 
-The RC implementation is divided into four stages:
+The RC implementation is divided into four stages. The first three are shared
+by both targets; each target owns its own RC lowering.
 
 ### 1. Typed ownership and RTTI plan
 
-**Location:** `tribute-passes/src/native/ownership_plan.rs`
-
-검증된 typed native IR에서 immutable ownership plan을 만든다. 이 단계는 IR을
-변경하지 않으며 `func_to_clif`와 native type erasure보다 먼저 실행한다.
+[계획 지점](#계획-지점)의 검증된 typed structured IR에서 immutable ownership plan을
+만든다. 이 단계는 IR을 변경하지 않으며 target dialect lowering과 type erasure보다
+먼저 실행한다.
 
 이 단계의 policy-neutral 사실 계산은 같은 경계의 fallible 분석이 소유한다.
 Module 범위 분석이 function 정의, 검증된 managed nominal layout,
 closure 할당 layout(base와 capture layout)과 할당 순서의
-RTTI descriptor를, function 범위 분석이 flat CFG, managed 값,
+RTTI descriptor를, function 범위 분석이 structured operation의 region을 포함한
+제어 흐름, managed 값,
 exact alias root, managed projection-owner 관계, 그중 borrow할 수 있는
-projection과 liveness 입력을 제공한다. 이 사실은 `NativeOwnershipPlanOptions`와
+projection과 liveness 입력을 제공한다. 이 사실은 ownership plan option과
 무관하며 borrow elision과 entry ownership 정책은 사실을 소비하는 planner와
 action planner가 적용한다.
 
 Parameter-entry 계약은 module facts와 call graph에 의존하는 module 범위
-`NativeEntryContracts` 분석이 제공한다. 분석은 정의된 함수의 managed
+entry 계약 분석이 제공한다. 분석은 정의된 함수의 managed
 parameter가 borrow로만 쓰이는지를 항상 증명하고, 두 view로 결과를 낸다.
 `elide_proven_borrowed_parameters`만 view를 선택한다. 증명 view는 증명된
 parameter를 `Borrowed`로, 보수적 view는 같은 parameter를 `Retained`로 둔다.
@@ -382,7 +448,8 @@ Bodyless `extern "C"` 선언의 `Borrowed`는 증명이 아닌 선언 계약이�
 view에서 같다.
 
 Block별 `defs`, `live_in`, `live_out`은 function ownership facts에 의존하는
-`NativeManagedLiveness` 분석의 두 view가 제공한다. 보수적 view는 managed
+managed liveness 분석의 두 view가 제공한다. Structured operation의 region 입구와
+출구에서 살아 있는 값도 같은 분석이 제공한다. 보수적 view는 managed
 value의 일반 use만 반영하고, owner-extended view는 borrow할 수 있는 managed
 projection의 use를 owner의 use로도 반영한다. `elide_proven_field_borrows`만 view를
 선택하며 borrowed-parameter 정책은 선택에 관여하지 않는다. 각 view의 고정점은
@@ -541,9 +608,8 @@ call(callee가 unit을 저장할 수 있다)과 branch 전달이 하나라도 �
 모든 predecessor가 그 값을 살려 둔 채 끝날 때만 올바르다. 함수 진입은 entry block의
 predecessor이며 어떤 값도 갖고 있지 않다. 일부 predecessor만 값을 살려 두는 edge와,
 값을 다시 정의하는 block으로 들어가는 edge에는 release를 둘 자리가 없으므로 plan
-생성을 실패시킨다.
-`scf_to_cf`는 multi-successor branch의 target마다 그 branch만 predecessor로 갖는
-block을 만들므로 이런 edge를 만들지 않는다.
+생성을 실패시킨다. Structured operation의 region 입구는 이런 edge가 아니다. 그 규칙은
+[structured control](#structured-control)이 정한다.
 
 `heap.box`는 type 자체로 managed다. Struct, variant, closure, 배열 object가 모두
 그 box로 가리켜지며, [byte 배열](#bytes)의 box도 여기에 든다. `heap.cell`도 type
@@ -576,7 +642,8 @@ Unmanaged linear array인 `core.array`는 RC 객체가 아니다.
 Function/code address, borrowed buffer, `core.ptr`는 unmanaged다. 변환 결과가
 pointer라는 사실은 이 분류에 참여하지 않는다.
 
-Residual structured region, stale nominal identity, malformed callable metadata,
+`RegionBranch`로 제어 흐름을 설명하지 않는 region을 가진 operation, stale nominal
+identity, malformed callable metadata,
 duplicate/conflicting action 또는 SSA remapping ambiguity는 plan 생성 전체를
 실패시킨다. 실패하기 전후의 input IR은 동일해야 한다.
 
@@ -584,12 +651,37 @@ Representation rewrite가 allocation layout의 `TypeRef`를 바꾸면 해당 pas
 exact source-target identity mapping을 반환한다. RTTI bitmap은 이 mapping으로만
 이동하며 dialect, name 또는 layout shape로 target을 다시 찾지 않는다.
 
+#### Structured control
+
+계획은 structured operation과 그 region 사이의 제어 이동을 `RegionBranch`와
+`RegionBranchTerminator` 인터페이스로 읽는다. Region에 들어가는 값, region이 내는 값,
+region이 실행되는 횟수가 모두 이 인터페이스의 답이며, operation 이름으로 판정하지
+않는다.
+
+- **Region 입구는 operation 하나만 predecessor로 갖는다.** Operation 직전에 살아
+  있지만 어떤 region 안에서 쓰이지 않고 operation 뒤에서도 살아 있지 않은 값은 그
+  region의 입구에서 죽으며, region의 시작에서 release한다. 이 자리는 언제나 있으므로
+  CFG의 edge와 달리 plan 생성이 실패하지 않는다.
+- **Region 밖으로 나가는 값은 terminator operand로만 나간다.** `scf.yield`,
+  `scf.continue`, `scf.break`처럼 parent나 다른 region으로 값을 넘기는 terminator의
+  operand는 block argument로의 전달과 같이 unit을 옮긴다. 받는 쪽(operation의 결과
+  또는 다음 iteration의 region 인자)은 각자 unit 하나를 가진다. Region 안에서 정의되고
+  넘겨지지 않은 값은 region 안에서 죽는다.
+- **여러 번 실행될 수 있는 region은 바깥 값의 unit을 옮기지 않는다.** `RegionBranch`가
+  한 번보다 많이 실행될 수 있다고 답하는 region(예: loop body) 밖에서 정의된 값은 그
+  region 안에서 release하거나 last-use move로 옮기지 않는다. Unit이 필요한 사용은
+  실행마다 새 unit을 획득하고, 값이 operation 뒤에서 살아 있지 않으면 operation 직후에
+  release한다. 많아야 한 번 실행되는 region은 바깥 값의 마지막 사용을 담을 수 있다.
+- **Field move는 region 경계를 넘지 않는다.** Field move의 "한 block" 조건은 nested
+  region 안의 사용을 그 block 안의 사용으로 보지 않는다. 파생 borrow가 nested region
+  안에서 쓰이면 liveness가 그 사용을 owner의 사용으로 세므로, owner의 final release는
+  그 operation 뒤에 온다.
+
 ### 2. Explicit RC materialization
 
-**Location:** `tribute-passes/src/native/rc_materialization.rs`
-
 Typed plan의 action을 `tribute_rt.retain`과 `tribute_rt.release`로 materialize하고
-검증된 `tribute_rt.into_raw`를 보존한 뒤 managed type을 physical type으로 바꾼다.
+검증된 `tribute_rt.into_raw`를 보존한 뒤 managed type을 target의 physical type으로
+바꾼다. Materialization은 structured control을 바꾸지 않는다.
 Materializer는 type이나 pointer
 provenance에서 action을 새로 발견하지 않는다. Duplicate owning destination마다
 별도 unit을 확보하고 proper-tail operand는 선택된 unit을 이전한다. 이전되지 않고
@@ -614,8 +706,6 @@ module을 변경하지 않는다. Materialization은 검증된 typed plan만 소
 pointer에서 liveness, alias 또는 소유권을 다시 추론하지 않는다.
 
 ### 3. RC Optimization Pass
-
-**Location:** `tribute-passes/src/native/rc_optimization.rs`
 
 **Purpose:** Eliminate redundant retain/release pairs before they are expanded
 into control flow and atomic operations by RC lowering.
@@ -733,18 +823,20 @@ into control flow and atomic operations by RC lowering.
 
 The paired-elimination, borrowed-parameter, temporary-borrow, last-use-move, and
 field-move policies are
-selected independently by the native pipeline options, not stored in an IR
-lowering context. Production enables proven optimizations; the baseline profile
-disables them for conformance comparisons.
+selected independently by the pipeline options, not stored in an IR
+lowering context. Both targets read the same options. Production enables proven
+optimizations; the baseline profile disables them for conformance comparisons.
 
-**Pipeline position:** Typed ownership/RTTI planning은 `scf_to_cf` 뒤와
-`func_to_clif` 앞에서 실행한다. Temporary borrow lifetime dependency는 같은
+**Pipeline position:** Typed ownership/RTTI planning은 [계획 지점](#계획-지점)에서,
+즉 representation/ABI 경계 출구 뒤와 `scf_to_cf`, Wasm 구조적 제어 lowering, target
+dialect lowering 앞에서 실행한다. Temporary borrow lifetime dependency는 같은
 plan의 owner liveness를 연장한다. Explicit materialization 뒤 paired elimination을
-실행하고, 그 뒤 unrealized cast 변환·reconciliation과 RC lowering을 실행한다.
+실행한다. 그 뒤 각 target이 자기 dialect lowering을 하고, unrealized cast
+변환·reconciliation과 RC lowering을 실행한다.
 
 #### Proper-tail ownership transfer
 
-Native RC distinguishes a callable's parameter-entry contract from the action
+RC distinguishes a callable's parameter-entry contract from the action
 at one call site. The existing `borrowed`/`owned` summary remains a borrow
 optimization and does not encode proper-tail transfer.
 
@@ -761,7 +853,8 @@ Each RC-managed physical parameter has one exact entry mode:
 
 Module 내부의 모든 physical callable은 호출 규약과 무관하게 매개변수에 `consumed`를
 쓴다. 어떤 내부 callable이든 proper tail transfer의 target이 될 수 있기 때문이다
-([cranelift-backend.md](cranelift-backend.md#꼬리-호출-규약)). Platform `abi`를 가진
+([cranelift-backend.md](cranelift-backend.md#꼬리-호출-규약),
+[wasm-backend.md](wasm-backend.md#올바른-꼬리-호출-계약)). Platform `abi`를 가진
 callable은 platform 계약을 유지하며 표시를 받지 않는다.
 
 The representation/ABI boundary records this in the exact physical signature as
@@ -771,7 +864,7 @@ on a parameter the typed managed-reference contract does not select: unmanaged
 parameters have no RC action. Only `consumed` is encoded; a managed parameter
 without the marker has the `retained` callable contract, and `borrowed` is an
 optimization of module-local direct calls to unmarked parameters, never part of
-a signature. This is a native callable contract, not a conclusion inferred from
+a signature. This is a target callable contract, not a conclusion inferred from
 a converted type, name, operand position, body shape, or calling-convention
 integer alone.
 
@@ -792,10 +885,12 @@ Every RC-managed proper-tail operand must target a consumed parameter. A tail
 edge to a borrowed parameter would outlive the caller dynamic extent; a tail
 edge to a retained parameter would require cleanup after the terminator. Both
 are rejected. Dying RC values not transferred by the edge are released before
-the tail terminator. No RC operation may follow `clif.return_call` or
-`clif.return_call_indirect`.
+the tail terminator. No RC operation may follow `func.tail_call` or
+`func.tail_call_indirect`, nor the target instructions they lower to
+(`clif.return_call`, `clif.return_call_indirect`, `wasm.return_call`,
+`wasm.return_call_indirect`).
 
-Native ownership plan은 module-local direct symbol과 complete signature를 정확히
+Ownership plan은 module-local direct symbol과 complete signature를 정확히
 resolve한다. Indirect edge는 exact callable signature가 필요하고 proper tail은
 signature가 명시한 `consumed` 매개변수 계약도 필요하다. 이 계약은
 [representation/ABI 경계](abi-boundary.md#representationabi-경계) 출구의 physical signature에서
@@ -806,12 +901,13 @@ conservative retained ownership을 선택한다. 이 정보는 textual attribute
 
 ### 4. RC Lowering Pass
 
-**Location:** `tribute-passes/src/native/rc_lowering.rs`
-
 **Purpose:** Lower `tribute_rt.retain` and `tribute_rt.release` to inline
-`clif.*` operations.
+target operations. Each target owns this pass: native lowers to `clif.*`, and
+the Wasm linear-memory representation lowers to `wasm.*` loads, stores, and
+calls on linear memory. Both expand the same sequences below; only the
+instructions differ.
 
-**Lowering patterns:**
+**Lowering patterns** (native shown):
 
 ```text
 tribute_rt.retain(ptr) ->
@@ -867,7 +963,8 @@ would grow the code it compiles to more than the moved units save. When the
 plan proves the owner unique, only the unique path is emitted.
 
 **Pipeline position:** After unrealized cast legalization and
-`ReconcileUnrealizedCasts`, before `emit_module_to_native`.
+`ReconcileUnrealizedCasts`, before the target's emission (`emit_module_to_native`
+for native, the Wasm emission boundary for Wasm).
 
 ---
 
@@ -878,9 +975,10 @@ RC lowering follows a semantic-to-physical order:
 1. Validate callable origins and managed-reference boundaries on typed IR.
 2. Compute ownership actions and RTTI field information while nominal value
    type identity is still available.
-3. Native lowering이 이미 만든 `tribute_rt.into_raw` consuming transfer를 plan이
-   검증·기록하고, `tribute_rt.retain`과 `tribute_rt.release`만 materialize한다.
-4. Erase managed references to `core.ptr` and lower the explicit RC operations
+3. 계획 앞의 target lowering이 이미 만든 `tribute_rt.into_raw` consuming transfer를
+   plan이 검증·기록하고, `tribute_rt.retain`과 `tribute_rt.release`만 materialize한다.
+4. Erase managed references to the target's pointer representation (`core.ptr`
+   on native, a memory address on Wasm) and lower the explicit RC operations
    to physical refcount updates and type-specific destruction.
 
 No later pass may reconstruct managedness from a raw pointer, symbol spelling,
@@ -928,9 +1026,10 @@ tribute_rt.release(ptr) ->
 
 ### Closure captures
 
-Native closure는 RC header, convention table 주소, capture를 담은 RC 객체 하나다
+Closure는 RC header, convention table 참조, capture를 담은 RC 객체 하나다
 ([closure 저장 layout](tribute-dialects.md#closure-저장-layout),
-[native 배치](cranelift-backend.md#메모리-관리-reference-counting)).
+[native 배치](cranelift-backend.md#메모리-관리-reference-counting),
+[Wasm 배치](wasm-backend.md#linear-memory-표현)).
 
 - `closure.new`는 capture layout의 boxed `adt.struct_new`가 되므로 각 capture는 aggregate
   field로의 저장이다. Capture 자리는 독립된 unit을 받으며, capture가 값의 마지막
@@ -973,8 +1072,10 @@ non-transferred values before `func.tail_call` or
 
 ## 비순환 object 그래프
 
-Reference counting은 순환을 회수하지 못한다. Native RC는 별도의 순환 회수 수단을 두지
-않으며, 대신 RC object의 참조 그래프가 순환하지 않음을 계약으로 둔다. 새로 저장되는
+Reference counting은 순환을 회수하지 못한다. 두 target의 RC는 별도의 순환 회수 수단을
+두지 않으며, 대신 RC object의 참조 그래프가 순환하지 않음을 계약으로 둔다. 이 계약은
+target과 무관한 언어 계약이다. Wasm의 전환용 WasmGC 표현이 순환을 회수하더라도 이
+계약을 깨는 기능을 들일 근거가 되지 않는다. 새로 저장되는
 managed 참조는 항상 그 저장보다 먼저 만들어진 object를 가리킨다. 이 성질은 다음
 규칙들이 함께 지킨다.
 
@@ -1076,6 +1177,13 @@ field:   u32 name | u32 name_len | u32 field_kind
 `__tribute_deep_release`를 `clif.func`로 IR에 선언한다. 해제할 크기는 table에 두지
 않고 `__tribute_deep_release(ptr, size)`의 인자로 받는다.
 
+Wasm에는 함수의 memory 주소가 없다. Wasm RTTI 생성은 table을 linear memory의 data
+segment(`wasm.data`)로, `__tribute_deep_release`를 `wasm.func`로 선언하고,
+`release_fn` 칸에는 release 함수의 주소 대신 module function table의 index를 둔다.
+`__tribute_deep_release`는 그 index로 `call_indirect`한다. 칸의 폭은 pointer 폭이며,
+table과 index는 emitter가 module 안에서 정하므로 Wasm에는 링크 시점에 정해지는 값이
+없다.
+
 | `kind` | 뜻 |
 | ---- | ---- |
 | `0` | struct |
@@ -1084,7 +1192,7 @@ field:   u32 name | u32 name_len | u32 field_kind
 | `3` | compiler 소유 builtin 값(예약 index) |
 | `4` | [배열](#array). `field_count`는 1이고 그 필드가 원소의 종류다. 원소 수는 값의 `len`이다 |
 
-정수 칸은 target의 native byte order를 따른다. `field_kind`의 하위 8비트는 분류,
+정수 칸은 target의 byte order를 따른다. Wasm은 little-endian이다. `field_kind`의 하위 8비트는 분류,
 그다음 8비트는 scalar의 bit 폭이다. 분류는 ownership 계획이 의미 타입으로 정한다.
 Managed 판정을 받은 타입은 managed 참조나 동적 값이고, `Int`·`Nat`·`Bool`·`Float`는
 각자의 scalar 분류다. 부호 정보가 없는 `core` 정수는 부호 없는 정수로 기록한다.
@@ -1188,6 +1296,9 @@ field_offsets[2] = 8   // c at byte 8
 
 - E2E: Tribute source → native binary with RC
 - Memory safety: Valgrind/AddressSanitizer (no leaks, no double-frees)
+- Differential: run the same fixture on native and on the Wasm linear-memory
+  representation, preserving exit status and output. Both expand one plan, so
+  a difference points at a target's expansion or layout
 - Optimization conformance: compile and execute the same fixture with one RC
   optimization disabled and enabled, preserving exit status and output
 - Before/after IR: snapshot the named boundary after RC insertion and before RC
@@ -1215,3 +1326,12 @@ for both sides of the optimization comparison.
 - **Thread-safety:** Atomic refcount for multi-threaded code?
 - **FFI boundaries:** How to handle RC objects at C FFI boundaries?
 - **Optimization:** Compile-time escape analysis to elide RC?
+- **Structured region 너머의 최적화:** 파생 borrow, field move, last-use move를
+  structured operation의 region 경계 너머로 넓히는 규칙과, region 구조에서 할당의
+  재사용(reset/reuse)을 찾는 규칙.
+- **4바이트 pointer의 배열 배치:** Pointer가 4바이트인 target에서 배열 `len`의 폭과
+  원소의 시작 offset. `len`을 8바이트로 두면 두 target의 배치가 같고, 4바이트로 두면
+  원소 정렬이 8인 배열에 padding이 생긴다. Wasm이 32비트 memory를 쓸지는
+  [wasm-backend.md](wasm-backend.md#미정-사항)가 다룬다.
+- **Wasm allocator:** Module 안 `__tribute_alloc`/`__tribute_dealloc`의 알고리즘
+  (size class, free list, memory를 돌려주는지)과 data segment와의 배치.

@@ -1,6 +1,8 @@
 # Tribute Numeric Types
 
-> 이 문서는 Tribute의 수치 타입과 WasmGC 표현을 정의한다.
+> 이 문서는 Tribute의 수치 타입과 WasmGC 표현을 정의한다. WasmGC 표현에 관한 절은
+> Wasm target의 전환용 WasmGC 표현에 적용된다. Linear memory 표현과 native의 수치
+> boxing은 [rc.md](rc.md#boxed-primitives)를 따른다.
 
 ## Design Decisions
 

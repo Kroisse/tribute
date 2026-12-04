@@ -167,10 +167,16 @@ target pipeline 이전에는 제거된다. Shared contract는 target ABI를 포�
 
 ### Wasm Runtime Boundary
 
-Wasm backend의 `Bytes`는 WasmGC `array i8`과 범위 시작/길이를 field로 가진 표현
+Wasm의 linear memory 표현에서 `Bytes`의 byte 배열은 linear memory에 있다
+([wasm-backend.md](wasm-backend.md#bytes와-배열)). `fd_write`의 iovec은 slice의
+주소와 길이를 그대로 가리키고, `print_line`이 붙이는 `\n`은 별도의 iovec으로 둔다.
+Byte를 복사하지 않는다. 아래 partial write, interrupt, pointer 수명과 single-threaded
+규칙은 이 표현에도 같이 적용된다.
+
+WasmGC 표현의 `Bytes`는 WasmGC `array i8`과 범위 시작/길이를 field로 가진 표현
 struct의 값이며, 다른 사용자 struct와 같은 GC 타입을 쓴다
 ([string.md](string.md#bytes-1)). WASI preview1 `fd_write`의 iovec은 linear
-memory에 있어야 하므로 GC array reference를 직접 전달할 수 없다. 첫 구현은
+memory에 있어야 하므로 GC array reference를 직접 전달할 수 없다. 이 표현은
 instance-local linear scratch buffer를 사용한다.
 
 - 출력할 `Bytes` slice를 GC array에서 scratch buffer로 복사한다.

@@ -4,12 +4,130 @@
 
 ## Overview
 
-Tribute의 Wasm backend는 WasmGC (Wasm 3.0) 표현을 emit하고 native와 같은 shared
-middle-end와 effect ABI를 입력으로 받는다. 백엔드는 다음 원칙을 따른다:
+Tribute의 Wasm backend는 native와 같은 shared middle-end와 effect ABI를 입력으로
+받는다. Wasm target의 메모리 모델은 linear memory와 [reference counting](rc.md)이다.
+Object는 module의 linear memory에 놓인 native와 같은 RC object이며, ownership은 두
+target이 공유하는 계획을 따른다([Linear memory 표현](#linear-memory-표현)).
+
+Wasm target에는 object 표현이 둘 있다.
+
+- **Linear memory 표현**은 Wasm target의 메모리 모델이다. 이 문서의
+  [Linear memory 표현](#linear-memory-표현) 절이 그 계약을 정한다.
+- **WasmGC 표현**은 linear memory 표현이 대체하는 전환용 표현이다. Object를 WasmGC
+  (Wasm 3.0) struct와 배열로 두고 Wasm runtime의 GC가 회수한다. Ownership 계획을
+  소비하지 않는다. [WasmGC 타겟](#wasmgc-타겟) 경로와 [WasmGC 타입
+  처리](#wasmgc-타입-처리) 절이 그 계약이다.
+
+두 표현은 object를 두는 곳과 회수 방식만 다르다. Wasm 결과 슬롯, 구조적 제어,
+proper tail call, entrypoint, trap과 emission 경계의 계약은 두 표현에 같이 적용된다.
+두 표현은 같은 program에 대해 같은 출력과 종료 상태를 내야 한다.
+
+백엔드는 다음 원칙을 따른다:
 
 1. **타겟 독립적 IR 유지**: trunk-ir는 특정 타겟에 종속되지 않음
-2. **Backend-specific 타입 처리**: WasmGC 타입 정의는 백엔드에서 처리
+2. **Backend-specific 타입 처리**: Wasm 저장 표현(linear memory 배치, WasmGC 타입
+   정의)은 백엔드에서 처리
 3. **관심사 분리**: lowering (tribute-passes)과 emission (trunk-ir-wasm-backend) 분리
+
+---
+
+## Linear memory 표현
+
+Wasm target의 object 배치, RTTI, 해제 방식은 native와 같으며 [rc.md](rc.md)가 정한다.
+이 절은 Wasm에서 달라지는 것과 host와의 경계를 정한다.
+
+### Object와 참조
+
+- `heap.box<L>`은 linear memory 주소다. 주소는 module memory의 index type
+  ([`core.index`](ir.md#coreindex-주소-폭-정수))이며, null은 주소 `0`이다.
+  Object는 [RC header](rc.md#object-header) 뒤에 payload를 두고, 참조는 payload의
+  시작을 가리킨다.
+- Struct, variant, closure, 배열, boxing된 scalar, `heap.cell`은 native와 같은
+  [layout](rc.md#memory-layout)을 쓴다. Field 접근은
+  [`mem.struct`](tribute-dialects.md#nominal-수준과-structural-수준)의 offset으로
+  linear memory를 읽고 쓰는 `wasm.*` load와 store가 된다. Pointer 크기를 넣는 수치는
+  Wasm memory의 index type을 넣어 계산한다.
+- Variant 판별과 `adt.variant_tag`는 native와 같이 header의 RTTI index와
+  [RTTI table](rc.md#rtti-table)을 읽는다. Object 안에 descriptor 필드를 따로 두지
+  않는다.
+- Closure는 RC header 뒤 payload offset 0에 convention table 참조를 두고 그 뒤에
+  capture를 자연 정렬로 둔다. Convention table은 entry 함수의 module function table
+  index를 `Direct`, `EvidenceDirect`, `Cps` 순서로 담은 읽기 전용 data이며, 간접 호출은
+  그 index로 `call_indirect`한다. 함수에 memory 주소가 없다는 점만 native와 다르다.
+- Evidence와 marker는 native와 같은 RC 배열과 struct다. 재귀 marker 타입을 위한
+  저장 형식([WasmGC evidence](cps-effects.md#wasmgc))은 필요 없다.
+
+### Ownership과 RC lowering
+
+- Ownership은 [계획 지점](rc.md#계획-지점)에서 두 target이 공유하는 plan을 따른다.
+  Wasm lowering은 plan을 새로 세우거나 RC operation을 더하지 않고, materialize된
+  RC operation을 linear memory의 load, store와 allocator 호출로 내린다.
+- Wasm lowering은 structured control을 `wasm.block`, `wasm.loop`, `wasm.if`로 그대로
+  내리므로, plan이 structured region에 둔 release는 그 Wasm 구조 안에 그대로 남는다.
+- Proper tail transfer(`wasm.return_call`, `wasm.return_call_indirect`)는 consumed
+  매개변수 계약을 따르며 그 뒤에 RC operation이 오지 않는다
+  ([proper-tail ownership transfer](rc.md#proper-tail-ownership-transfer)).
+- Release 함수와 `__tribute_deep_release`는 module 안의 `wasm.func`이며 RTTI table의
+  release 칸은 function table index다([RTTI table](rc.md#rtti-table)).
+- [비순환 object 그래프](rc.md#비순환-object-그래프) 계약은 Wasm에도 그대로
+  요구된다.
+
+### Allocator와 module 자원
+
+- `__tribute_alloc`과 `__tribute_dealloc`은 module이 정의한다. Host import가 아니며,
+  module의 linear memory 위에서 `memory.grow`로 page를 늘린다.
+- Module이 쓰는 linear memory는 하나다. Object, RTTI table, convention table, 정적
+  객체, compiler가 예약하는 I/O 칸이 같은 memory에 있다. 정적 data는 active data
+  segment로 두며 allocator는 그 구간과 주소 `0`을 할당하지 않는다.
+- 이 자원도 [모듈 수준 자원의 선언](#모듈-수준-자원의-선언) 규칙을 따른다.
+  Allocator 함수와 memory를 쓰는 lowering이 그 선언을 IR에 둔다.
+
+### Bytes와 배열
+
+- 배열은 [`[len][elements...]`](rc.md#array) 배치의 RC object이고 byte 배열은 원소가
+  `core.i8`인 배열이다. `Bytes`는 native와 같은 표현 struct
+  ([Bytes](rc.md#bytes))이며 byte는 linear memory에 연속으로 놓인다.
+- Byte 범위를 받는 host 호출은 `data` payload의 `start`부터 `len` byte를 가리키는
+  주소와 길이를 그대로 넘긴다. Linear memory 밖으로 옮기는 복사가 없다.
+- 배열은 원소를 연속된 memory에 두므로 aggregate 값을 원소로 inline 배치할 수 있다.
+  WasmGC 배열은 aggregate를 원소로 담지 못한다. 배열 원소를 box에 담을지는
+  [표현 선택](abi-boundary.md#표현-선택)이 정하며, 이 배치는 두 target에 같다.
+
+### Host 경계
+
+[Host interface](host-interface.md#host-경계)의 값은 WIT canonical ABI로 경계를
+넘는다. Canonical ABI는 linear memory를 전제로 하므로 linear memory 표현은 그 ABI를
+그대로 쓴다.
+
+- **값은 경계에서 복사한다.** Tribute가 넘기는 `Bytes`, `String`, record와 variant는
+  canonical ABI 배치로 linear memory에 펼쳐 넘기고, host가 넘기는 값은 host가
+  `cabi_realloc`으로 받은 linear memory 구간에 쓴다. `cabi_realloc`은 module이
+  export하며 [allocator](rc.md#allocator-interface)를 쓴다. 경계에서 받은 buffer는
+  Tribute 값으로 옮긴 뒤 해제한다. Managed 참조의 소유권은 경계를 넘지 않는다.
+- **Host resource는 handle로 들고 RC로 관리한다.** WIT `resource`의 handle은 host가
+  정한 정수다. Tribute 쪽에서는 handle을 담은 RC object로 들고, 그 object의 release
+  함수가 마지막 참조가 사라지는 순간 resource의 drop을 호출한다. 그래서 host
+  resource의 drop은 GC 시점이 아니라 프로그램의 ownership이 정한 지점에서 결정적으로
+  일어난다.
+- **Host 참조는 linear memory에 둘 수 없다.** JavaScript object 같은 host 참조
+  (`externref`)는 linear memory에 저장할 수 없으므로, module이 소유한 Wasm table에
+  두고 그 table index를 handle로 쓴다. Handle을 담은 RC object의 release가 table
+  칸을 비운다. Table의 모양은 [미정 사항](#미정-사항)이다.
+- WASI preview1 import처럼 component가 아닌 host 함수도 같은 원칙을 따른다. 주소와
+  길이를 넘기고, host는 호출이 끝난 뒤 그 구간을 참조하지 않는다.
+
+### 미정 사항
+
+- **Memory index type.** 32비트 memory(wasm32)와 memory64 가운데 무엇을 쓸지. 32비트
+  memory는 pointer와 managed 참조가 4바이트라 object가 작고, 지원하는 runtime이 넓으며,
+  Component Model canonical ABI가 32비트 memory를 전제로 한다. 대신 memory가
+  4 GiB로 제한되고 pointer를 넣은 수치가 native와 달라진다
+  ([4바이트 pointer의 배열 배치](rc.md#deferred-decisions)). memory64는 native와 같은
+  수치를 쓰지만 canonical ABI와 runtime 지원이 제한된다. 두 index type을 모두
+  지원할지도 함께 정한다.
+- **Host 참조 table의 모양.** `externref` table을 하나만 둘지 resource 타입마다 둘지,
+  빈 칸을 어떻게 재사용할지, table을 module이 소유할지 host가 공급할지.
+- **Allocator 알고리즘.** [rc.md](rc.md#deferred-decisions)가 다룬다.
 
 ---
 
@@ -59,6 +177,10 @@ Native (Cranelift) 백엔드는
 
 ### WasmGC 타겟
 
+이 경로는 [WasmGC 표현](#overview)의 lowering이다. Linear memory 표현은 경계 출구
+뒤에 ownership 계획을 먼저 세우고, object 접근을 GC 연산 대신 linear memory 접근과
+RC lowering으로 내린다([Wasm Lowering](lowering.md#wasm-lowering)).
+
 ```text
 tribute-ir (High-level)
 ├── adt.struct_new / adt.variant_new / adt.array_*   # boxed 값의 object 접근
@@ -96,8 +218,8 @@ value/control dialect로 낮춘다. Evidence 조회와 확장은
 signature의 proper-tail `func.tail_call_indirect`를 만든다. 이 lowering은 `wasm.*`
 operation을 만들지 않고 `tribute.calling_convention`을 읽거나 쓰지 않는다.
 
-Runtime 항목은 다른 source 함수처럼 compile되며, marker와 evidence는 일반 GC
-struct와 배열이다. 재귀 marker 타입을 위한 저장 형식은
+Runtime 항목은 다른 source 함수처럼 compile되며, WasmGC 표현에서 marker와
+evidence는 일반 GC struct와 배열이다. 재귀 marker 타입을 위한 저장 형식은
 [WasmGC evidence](cps-effects.md#wasmgc)를 따른다. Marker 생성과 field 접근은
 runtime 항목 안에만 있다. Wasm
 dialect lowering은 `effect.*`를 보지 않는다.
@@ -373,8 +495,14 @@ export를 추가할 뿐, 자원을 새로 계획하지 않는다.
 
 ### Dynamic basic output
 
+In the linear-memory representation the bytes of a `Bytes` value already live
+in linear memory, so `tribute_io.write` points an iovec at the slice itself and
+puts the optional newline in a second iovec, with no copy
+([Bytes와 배열](#bytes와-배열)). The rest of this section is the WasmGC
+representation.
+
 WASI preview1 `fd_write` cannot read a WasmGC `Bytes` array directly because its
-iovec points into linear memory. The initial `tribute_io.write` lowering copies
+iovec points into linear memory. The WasmGC `tribute_io.write` lowering copies
 the dynamic `Bytes` slice into an instance-local linear scratch buffer, appends
 the optional newline there, and invokes `fd_write` with compiler-owned iovec and
 `nwritten` cells. The lowering declares the `fd_write` import and the linear
@@ -388,10 +516,13 @@ values until the standard-library I/O wrapper explicitly converts them to
 
 ### Private List layout
 
-WasmGC must lower the same representation-independent `list.*` sequence
-operations to a target-private GC layout and eliminate them before the
-backend-ready boundary. Concrete layout과 메모리 관리는 Wasm target이 소유하며
-native의 RC RRB tree 표현과 독립적이다.
+Both representations must lower the same representation-independent `list.*`
+sequence operations to a target-private layout and eliminate them before the
+backend-ready boundary. Concrete layout은 Wasm target이 소유한다. Linear memory
+표현에서 List node는 ordinary RC object이며
+[native List nodes](rc.md#private-native-list-nodes)와 같은 ownership 규칙을 따르고,
+그 lowering은 managed 값을 만들므로 ownership 계획 앞에서 실행한다. WasmGC 표현의
+layout은 GC object이며 native의 RC RRB tree 표현과 독립적이다.
 
 ---
 
@@ -517,6 +648,9 @@ LLVM WebAssembly backend의 RegStackify처럼 어떤 값이 local을 거치지 �
 ---
 
 ## WasmGC 타입 처리
+
+이 절은 [WasmGC 표현](#overview)의 계약이다. Linear memory 표현은 GC 타입을 쓰지
+않으며 object 배치는 [rc.md](rc.md#memory-layout)를 따른다.
 
 ### Backend에서 타입 수집
 
@@ -825,13 +959,14 @@ Cranelift는 초기에 GC 참조를 IR 전체에서 추적했으나, 다음 문�
 
 ### wasm dialect의 역할
 
-wasm dialect는 WasmGC 인스턴스 연산만 포함:
+wasm dialect는 Wasm 명령어에 대응하는 연산을 담는다:
 
-- `wasm.struct_new`, `wasm.struct_get`, `wasm.struct_set`
-- `wasm.array_new`, `wasm.array_get`, `wasm.array_set`
+- Linear memory 접근: `wasm.i32_load`, `wasm.i32_store`, `wasm.memory_grow` 등
+- WasmGC 인스턴스 연산: `wasm.struct_new`, `wasm.struct_get`, `wasm.struct_set`,
+  `wasm.array_new`, `wasm.array_get`, `wasm.array_set`
 - 기타 Wasm 명령어들
 
-타입 정의 (type section)는 백엔드가 이 연산들에서 추론하여 생성한다.
+WasmGC 표현의 타입 정의 (type section)는 백엔드가 GC 연산들에서 추론하여 생성한다.
 
 ### 크레이트 역할 분담
 

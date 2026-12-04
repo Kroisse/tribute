@@ -237,6 +237,9 @@ checked function instance로 검사한다. 판정은 재귀 그룹 안의 각 �
 
 ## WasmGC Integration
 
+이 절은 Wasm target의 전환용 WasmGC 표현에 적용된다. Linear memory 표현에서
+monomorphized 타입은 native와 같은 RC object layout([rc.md](rc.md#memory-layout))이다.
+
 ### Monomorphized Types
 
 ```wasm
