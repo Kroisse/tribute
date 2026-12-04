@@ -835,8 +835,8 @@ dictionary through `tribute_ir::metadata`. See
 
 A call operation implements the `CallOp`
 [operation interface](#operation-interfaces), declared with
-`#[implements(CallOp)]`, as MLIR's `CallOpInterface` is. It names the callee,
-a symbol for a direct call or a value for an indirect one, and the arguments
+`#[implements(CallOp)]`, so analyses can tell its callee
+from an address reference. Each implementation names its callee and arguments
 through the wrapper's accessors:
 
 ```rust
@@ -853,10 +853,8 @@ impl CallOp for Call {
 let callee = DynCallOp::get(ctx, op).and_then(|call| call.callable_for_callee(ctx).symbol());
 ```
 
-A symbol callee lets analyses tell a call from an address reference: every
-other reference an operation holds takes its target's address, which the call
-graph records as an escape. An indirect call's exact signature is a separate
-interface, `IndirectCallLike`.
+Every other reference an operation holds takes its target's address, which
+the call graph records as an escape.
 
 Per-parameter attributes (`param_attrs`, see
 [the type model](../../design/ir.md#타입-매개변수-속성)) are built with the
