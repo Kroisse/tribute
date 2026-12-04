@@ -61,7 +61,7 @@
 //! module-wide pass assigns the explicit indices required by indexed `wasm`
 //! operations before emission.
 
-use super::type_converter::gc_array_type;
+use super::type_converter::{gc_array_type, is_scalar_array};
 use std::marker::PhantomData;
 use tribute_ir::dialect::adt::layout::get_enum_variants;
 use tribute_ir::dialect::{adt, tribute_rt};
@@ -650,7 +650,8 @@ impl OpRewritePattern for ArraySplicePattern {
         let op = splice.op_ref();
         let loc = ctx.op(op).location;
         let array_ty = gc_array_type(ctx, splice.r#type(ctx));
-        let source = gc_array_operand(ctx, rewriter, splice.source(ctx), loc);
+        let declared = Some(splice.r#type(ctx));
+        let source = gc_array_operand(ctx, rewriter, splice.source(ctx), declared, loc);
         let mut elements = splice.elements(ctx).to_vec();
         for element in &mut elements {
             *element = gc_element_operand(ctx, rewriter, array_ty, *element, loc);
@@ -838,7 +839,13 @@ impl OpRewritePattern for ArrayGetPattern {
     ) -> Option<()> {
         let op = array_get.op_ref();
         let loc = ctx.op(op).location;
-        let ref_val = gc_array_operand(ctx, rewriter, array_get.r#ref(ctx), loc);
+        // The operation names only its element. An erased array of
+        // references has no runtime layout, so it is the array of that
+        // element; a scalar array is never erased without one.
+        let element = ctx.value_ty(array_get.result(ctx));
+        let declared = adt::Array::params(element).intern(ctx).as_type_ref();
+        let declared = (!is_scalar_array(ctx, declared)).then_some(declared);
+        let ref_val = gc_array_operand(ctx, rewriter, array_get.r#ref(ctx), declared, loc);
         let index = wasm_index(ctx, rewriter, array_get.index(ctx), loc);
 
         let array_ty = gc_array_type(ctx, ctx.value_ty(ref_val));
@@ -857,18 +864,26 @@ fn has_packed_elements(ctx: &IrContext, array_ty: TypeRef) -> bool {
 
 /// `array` as its GC array type. A value still of its `adt.array` type, such
 /// as a parameter that signature conversion cast back for this operation, is
-/// cast to the GC array; cast reconciliation folds the round trip.
+/// cast to the GC array; cast reconciliation folds the round trip. A value
+/// already erased to `wasm.arrayref`, such as an array of references read
+/// from a field, is cast to the GC array of `declared`, the `adt.array` the
+/// operation declares for it; the target conversion makes that cast a
+/// `wasm_gc.ref_cast`.
 fn gc_array_operand(
     ctx: &mut IrContext,
     rewriter: &mut PatternRewriter<'_>,
     array: ValueRef,
+    declared: Option<TypeRef>,
     loc: trunk_ir::types::Location,
 ) -> ValueRef {
     let ty = ctx.value_ty(array);
-    if !adt::Array::matches(ctx, ty) {
+    let gc_ty = if adt::Array::matches(ctx, ty) {
+        gc_array_type(ctx, ty)
+    } else if let Some(declared) = declared.filter(|_| wasm_dialect::Arrayref::matches(ctx, ty)) {
+        gc_array_type(ctx, declared)
+    } else {
         return array;
-    }
-    let gc_ty = gc_array_type(ctx, ty);
+    };
     let cast = core::UnrealizedConversionCast::operands(array)
         .results(gc_ty)
         .build(ctx, loc);
@@ -919,7 +934,8 @@ impl OpRewritePattern for ArraySetPattern {
     ) -> Option<()> {
         let op = array_set.op_ref();
         let loc = ctx.op(op).location;
-        let source = gc_array_operand(ctx, rewriter, array_set.source(ctx), loc);
+        let declared = Some(ctx.value_ty(array_set.result(ctx)));
+        let source = gc_array_operand(ctx, rewriter, array_set.source(ctx), declared, loc);
         let index = wasm_index(ctx, rewriter, array_set.index(ctx), loc);
         let array_ty = gc_array_type(ctx, ctx.value_ty(source));
         let value = gc_element_operand(ctx, rewriter, array_ty, array_set.value(ctx), loc);
@@ -965,7 +981,7 @@ impl OpRewritePattern for ArrayLenPattern {
     ) -> Option<()> {
         let op = array_len.op_ref();
         let loc = ctx.op(op).location;
-        let ref_val = gc_array_operand(ctx, rewriter, array_len.r#ref(ctx), loc);
+        let ref_val = gc_array_operand(ctx, rewriter, array_len.r#ref(ctx), None, loc);
         let result_ty = array_len.result_ty(ctx);
 
         let len = wasm_dialect::ArrayLen::operands(ref_val).build(ctx, loc);

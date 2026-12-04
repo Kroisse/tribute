@@ -77,6 +77,21 @@ pub mod slots_tests {
         let two = Slots::insert(one, 0, Pair { left: 8, right: "y" })
         Slots::get(two, 0).left * 10 + Slots::get(two, 1).left + Slots::len(two) * 100
     }
+
+    struct Shelf { pairs: Slots(Pair) }
+
+    fn left_at(pairs: Slots(Pair), at: Nat) ->{} Nat {
+        Slots::get(pairs, at).left
+    }
+
+    /// An array of structs read through a parameter and through a field.
+    pub fn pairs_elsewhere() ->{} Nat {
+        let one = Slots::insert(pairs(), 0, Pair { left: 4, right: "x" })
+        let shelf = Shelf { pairs: Slots::insert(one, 1, Pair { left: 5, right: "y" }) }
+        let grown = Slots::insert(shelf.pairs, 0, Pair { left: 6, right: "z" })
+        left_at(shelf.pairs, 0) * 100 + Slots::get(shelf.pairs, 1).left * 10
+            + Slots::get(Slots::replace(grown, 1, Pair { left: 7, right: "w" }), 1).left
+    }
 }
 "#;
 
@@ -88,13 +103,14 @@ fn main() ->{std::io::Io} Nil {
     std::io::print_line(std::slots_tests::strings_text())
     std::io::print_line(std::slots_tests::pairs_text())
     std::io::print_line(std::slots_tests::pairs_left().to_string)
+    std::io::print_line(std::slots_tests::pairs_elsewhere().to_string)
 }
 ";
     assert_output_in_std_on_both_targets_with_native_asan(
         "runtime_slots.trb",
         SLOTS_TESTS,
         program,
-        "110230200\nab|c|c|b\nzxy\n287",
+        "110230200\nab|c|c|b\nzxy\n287\n457",
     );
 }
 
