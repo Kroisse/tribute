@@ -215,14 +215,10 @@ fn parse_fixture(input: &str) -> (IrContext, Module) {
 }
 
 fn control_ops(ctx: &IrContext, module: Module, name: trunk_ir::OpName) -> Vec<OpRef> {
-    let mut matches = Vec::new();
     let body = module.body(ctx).expect("module body");
-    walk_region_ops(ctx, body, &mut |op| {
-        if ctx.op(op).name == name {
-            matches.push(op);
-        }
-    });
-    matches
+    preorder_region(ctx, body)
+        .filter(|&op| ctx.op(op).name == name)
+        .collect()
 }
 
 #[test]
@@ -634,13 +630,13 @@ fn all_operations_construct_with_typed_accessors_and_preserve_locations() {
     let ctx = &fixture.ctx;
     let mut names = HashSet::default();
     let body = fixture.module.body(ctx).expect("module body");
-    walk_region_ops(ctx, body, &mut |op| {
+    for op in preorder_region(ctx, body) {
         let data = ctx.op(op);
         if data.name.dialect(ctx) == DIALECT_NAME {
             names.insert(data.name);
             assert_eq!(data.location.span, Span::new(7, 19));
         }
-    });
+    }
     for expected in [
         Func::NAME,
         Lambda::NAME,
@@ -1736,14 +1732,14 @@ fn whole_ir_allows_mutually_exclusive_switch_capture_paths() {
 
     let mut branch_lambda = None;
     let mut switch = None;
-    walk_region_ops(&ctx, module.body(&ctx).unwrap(), &mut |op| {
+    for op in preorder_region(&ctx, module.body(&ctx).unwrap()) {
         let data = ctx.op(op);
         if data.name.is(&ctx, "tribute_control.lambda") {
             branch_lambda.get_or_insert(op);
         } else if data.name.is(&ctx, "scf.index_switch") {
             switch = Some(op);
         }
-    });
+    }
     assert!(!ops_are_mutually_exclusive(
         &ctx,
         branch_lambda.unwrap(),
@@ -3266,12 +3262,12 @@ fn only_func_is_isolated_and_only_safe_value_ops_are_pure() {
     let mut lambda = None;
     let mut func_ref = None;
     let mut call = None;
-    walk_region_ops(ctx, body, &mut |op| {
+    for op in preorder_region(ctx, body) {
         func = func.or_else(|| Func::matches(ctx, op).then_some(op));
         lambda = lambda.or_else(|| Lambda::matches(ctx, op).then_some(op));
         func_ref = func_ref.or_else(|| FuncRef::matches(ctx, op).then_some(op));
         call = call.or_else(|| Call::matches(ctx, op).then_some(op));
-    });
+    }
     let func = func.expect("func");
     assert!(IsolatedFromAbove::is_set(ctx, func));
     if let Some(lambda) = lambda {

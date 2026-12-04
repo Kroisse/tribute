@@ -175,9 +175,8 @@ pub(super) fn collect_reachable_ir_types(ctx: &IrContext, module: OpRef) -> Hash
     }
 
     let mut types = HashSet::default();
-    collect_op_types(ctx, module, &mut types);
-    for region in ctx.op_regions(module) {
-        walk_region_ops(ctx, region, &mut |op| collect_op_types(ctx, op, &mut types));
+    for op in trunk_ir::walk::preorder(ctx, module) {
+        collect_op_types(ctx, op, &mut types);
     }
     types
 }
@@ -209,7 +208,7 @@ pub(super) fn validate_managed_reference_boundaries(
     body: RegionRef,
     errors: &mut Vec<ValidationError>,
 ) {
-    walk_region_ops(ctx, body, &mut |op| {
+    for op in preorder_region(ctx, body) {
         for result in ctx.op_results(op) {
             if adt::is_nominal_value(ctx, ctx.value_ty(*result))
                 && raw_pointer_cast_origin(ctx, *result, &mut HashSet::default())
@@ -222,5 +221,5 @@ pub(super) fn validate_managed_reference_boundaries(
                 );
             }
         }
-    });
+    }
 }
