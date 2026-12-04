@@ -13,8 +13,7 @@ use crate::ast::{AbilityInstance, NodeId};
 
 use super::{
     ConstructorTypeMetadata, EvidenceStep, ExpressionTypeMetadata, FunctionInstance,
-    InstantiatedHandlerOperation, InstantiatedPerformOperation, LambdaSignature,
-    LocalCallableInstance,
+    InstantiatedOperation, LambdaSignature, LocalCallableInstance,
 };
 
 /// The caller-side types of the instance. Its `scheme` is the callee's
@@ -90,7 +89,7 @@ impl<'db> TypeFoldable<'db> for LocalCallableInstance<'db> {
     }
 }
 
-impl<'db> TypeVisitable<'db> for InstantiatedHandlerOperation<'db> {
+impl<'db> TypeVisitable<'db> for InstantiatedOperation<'db> {
     fn visit_with<V: TypeVisitor<'db> + ?Sized>(&self, visitor: &mut V) -> ControlFlow<V::Break> {
         let Self {
             ability: _,
@@ -105,41 +104,7 @@ impl<'db> TypeVisitable<'db> for InstantiatedHandlerOperation<'db> {
     }
 }
 
-impl<'db> TypeFoldable<'db> for InstantiatedHandlerOperation<'db> {
-    fn try_fold_with<F: TypeFolder<'db> + ?Sized>(self, folder: &mut F) -> Result<Self, F::Error> {
-        let Self {
-            ability,
-            ability_args,
-            kind,
-            params,
-            result,
-        } = self;
-        Ok(Self {
-            ability,
-            ability_args: ability_args.try_fold_with(folder)?,
-            kind,
-            params: params.try_fold_with(folder)?,
-            result: result.try_fold_with(folder)?,
-        })
-    }
-}
-
-impl<'db> TypeVisitable<'db> for InstantiatedPerformOperation<'db> {
-    fn visit_with<V: TypeVisitor<'db> + ?Sized>(&self, visitor: &mut V) -> ControlFlow<V::Break> {
-        let Self {
-            ability: _,
-            ability_args,
-            kind: _,
-            params,
-            result,
-        } = self;
-        ability_args.visit_with(visitor)?;
-        params.visit_with(visitor)?;
-        result.visit_with(visitor)
-    }
-}
-
-impl<'db> TypeFoldable<'db> for InstantiatedPerformOperation<'db> {
+impl<'db> TypeFoldable<'db> for InstantiatedOperation<'db> {
     fn try_fold_with<F: TypeFolder<'db> + ?Sized>(self, folder: &mut F) -> Result<Self, F::Error> {
         let Self {
             ability,

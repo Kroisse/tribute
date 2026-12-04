@@ -9,7 +9,7 @@ use crate::ast::{
     AbilityId, AbilityInstance, AbilityRow, Expr, HandlerArm, HandlerKind, LocalId, NodeId,
     OpDeclKind, Pattern, ResolvedRef, Type, TypeKind, TypedRef,
 };
-use crate::typeck::InstantiatedHandlerOperation;
+use crate::typeck::InstantiatedOperation;
 use crate::typeck::checker::{Mode, TypeChecker};
 use crate::typeck::func_context::{FunctionInferenceContext, HandleContext};
 use crate::typeck::solver::TypeSolver;
@@ -225,7 +225,7 @@ impl<'db> TypeChecker<'db> {
         &self,
         ctx: &mut FunctionInferenceContext<'_, 'db>,
         request: HandlerOperationRequest<'_, 'db>,
-    ) -> InstantiatedHandlerOperation<'db> {
+    ) -> InstantiatedOperation<'db> {
         let HandlerOperationRequest {
             ability,
             op,
@@ -420,7 +420,7 @@ impl<'db> TypeChecker<'db> {
                 ),
             );
         }
-        InstantiatedHandlerOperation {
+        InstantiatedOperation {
             ability: ability_id,
             ability_args,
             kind: op_info.kind,
@@ -435,9 +435,9 @@ impl<'db> TypeChecker<'db> {
         _op: Symbol,
         kind: OpDeclKind,
         parameter_count: usize,
-    ) -> InstantiatedHandlerOperation<'db> {
+    ) -> InstantiatedOperation<'db> {
         let error = ctx.error_type();
-        InstantiatedHandlerOperation {
+        InstantiatedOperation {
             ability: AbilityId::source(self.db(), SymbolPath::new(["__invalid_handler_ability"])),
             ability_args: Vec::new(),
             kind,

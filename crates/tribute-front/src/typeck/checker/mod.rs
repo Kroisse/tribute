@@ -71,9 +71,9 @@ pub struct ModuleCheckResult<'db> {
     /// Non-identity evidence selections of calls and resumes.
     pub evidence_plans: SortedMap<NodeId, Vec<super::EvidenceStep<'db>>>,
     /// Exact semantic operation instances for handler arms.
-    pub handler_operations: SortedMap<NodeId, crate::typeck::InstantiatedHandlerOperation<'db>>,
+    pub handler_operations: SortedMap<NodeId, crate::typeck::InstantiatedOperation<'db>>,
     /// Exact semantic operation instances for ability-operation calls.
-    pub perform_operations: SortedMap<NodeId, crate::typeck::InstantiatedPerformOperation<'db>>,
+    pub perform_operations: SortedMap<NodeId, crate::typeck::InstantiatedOperation<'db>>,
     /// Fully solved source-callable signatures for lambda expressions.
     pub lambda_signatures: SortedMap<NodeId, crate::typeck::LambdaSignature<'db>>,
     /// Case expression nodes whose coverage was proved exhaustive.
@@ -123,10 +123,8 @@ pub(crate) struct FunctionCheck<'db> {
     pub(super) function_instances: HashMap<NodeId, super::FunctionInstance<'db>>,
     pub(super) local_instances: HashMap<NodeId, super::LocalCallableInstance<'db>>,
     pub(super) evidence_plans: HashMap<NodeId, Vec<super::EvidenceStep<'db>>>,
-    pub(super) handler_operations:
-        HashMap<NodeId, crate::typeck::InstantiatedHandlerOperation<'db>>,
-    pub(super) perform_operations:
-        HashMap<NodeId, crate::typeck::InstantiatedPerformOperation<'db>>,
+    pub(super) handler_operations: HashMap<NodeId, crate::typeck::InstantiatedOperation<'db>>,
+    pub(super) perform_operations: HashMap<NodeId, crate::typeck::InstantiatedOperation<'db>>,
     pub(super) lambda_signatures: HashMap<NodeId, crate::typeck::LambdaSignature<'db>>,
     pub(super) exhaustive_cases: Vec<NodeId>,
     /// Body-local existentials: variables of this function's body that
@@ -164,8 +162,8 @@ pub struct TypeChecker<'db> {
     local_instances: HashMap<NodeId, super::LocalCallableInstance<'db>>,
     evidence_plans: HashMap<NodeId, Vec<super::EvidenceStep<'db>>>,
     /// Exact handler operation instances collected from each checked function.
-    handler_operations: HashMap<NodeId, crate::typeck::InstantiatedHandlerOperation<'db>>,
-    perform_operations: HashMap<NodeId, crate::typeck::InstantiatedPerformOperation<'db>>,
+    handler_operations: HashMap<NodeId, crate::typeck::InstantiatedOperation<'db>>,
+    perform_operations: HashMap<NodeId, crate::typeck::InstantiatedOperation<'db>>,
     lambda_signatures: HashMap<NodeId, crate::typeck::LambdaSignature<'db>>,
     exhaustive_cases: Vec<NodeId>,
     signatures: Arc<SignatureNames<'db>>,
