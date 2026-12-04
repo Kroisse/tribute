@@ -206,13 +206,35 @@ sysroot와 linker에 따라 달라지므로 이 계약에 포함하지 않는다
 
 다른 기계나 OS 사이의 재현성과 source 경로의 정규화는 이 계약에 포함하지 않는다.
 
+## Ownership Planning
+
+Both targets plan ownership once, on structured IR, right after the
+[boundary](#pipeline-order) exit and before target dialect lowering
+([계획 지점](rc.md#계획-지점)):
+
+```text
+target-private lowering that creates managed values (structured control kept)
+typed ownership/RTTI planning + explicit RC materialization
+paired retain/release elimination
+```
+
+Target lowering after this point expands the planned RC operations and adds
+none. The Wasm target's transitional WasmGC representation skips this stage.
+
 ## Wasm Lowering
 
 The Wasm pipeline lowers target-independent dialects into `wasm.*` while using
 analysis plans for type indices, function indices, data segments, imports, and
 memory layout.
 
-After the [boundary](#pipeline-order) exit, Wasm dialect lowering runs:
+The Wasm target's memory model is the linear-memory representation
+([wasm-backend.md](wasm-backend.md#linear-memory-표현)). It runs after
+[ownership planning](#ownership-planning), lowers structured control with
+`scf_to_wasm`, lowers object access and RC operations to linear-memory loads,
+stores, and allocator calls, and has no GC type stages.
+
+After the [boundary](#pipeline-order) exit, the transitional WasmGC
+representation's dialect lowering runs:
 
 ```text
 validate_lowerable_structured_control
@@ -273,8 +295,8 @@ After the [boundary](#pipeline-order) exit, native lowering runs:
 
 ```text
 native String/Bytes/I/O/List lowering
+typed ownership/RTTI planning + explicit RC materialization (shared)
 scf_to_cf
-typed ownership/RTTI planning + explicit RC materialization
 unboxed value scalarization
 struct_to_mem
 func_to_clif

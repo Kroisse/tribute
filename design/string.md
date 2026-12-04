@@ -388,6 +388,10 @@ ability Display {
 
 ## WasmGC 구현
 
+이 절은 Wasm target의 전환용 WasmGC 표현이다. Linear memory 표현에서 `Bytes`와
+`String`은 native와 같은 RC object 배치를 따른다([rc.md](rc.md#bytes),
+[wasm-backend.md](wasm-backend.md#bytes와-배열)).
+
 ### Bytes
 
 ```wasm
@@ -454,14 +458,16 @@ target의 선택은 서로 달라도 된다. Target은 배열 상수를 다음�
 
 - Native는 literal마다 [정적 객체](rc.md#정적-객체) 하나를 data에 두고, 평가할
   때마다 그 객체를 retain한다. 할당과 byte 복사가 없다.
-- Wasm은 평가할 때마다 passive data segment에서 `array.new_data`로 새 배열을
-  만든다. `array.new_data`는 상수식이 아니므로 global 초기화식으로 쓸 수 없다.
+- Wasm의 linear memory 표현은 native와 같이 literal마다 정적 객체 하나를 active
+  data segment에 두고 평가할 때마다 retain한다.
+- Wasm의 WasmGC 표현은 평가할 때마다 passive data segment에서 `array.new_data`로 새
+  배열을 만든다. `array.new_data`는 상수식이 아니므로 global 초기화식으로 쓸 수 없다.
 
 `Bytes` 표현 struct 값의 표현은 두 target 모두
 [표현 선택](abi-boundary.md#표현-선택)이 정하며, box에 담길 때만 평가마다
 할당한다. 배열 상수는 배열이므로 표현 선택이 box에 담고, target lowering이
 [boxed 값의 `adt.array_const`](tribute-dialects.md#표현-선택-뒤의-형태)를 상수로 내린다.
-Wasm에서 모든 `adt.array_const`는 같은 passive data-segment index 공간을
+WasmGC 표현에서 모든 `adt.array_const`는 같은 passive data-segment index 공간을
 사용하며, 동일한 payload는 `String`과 `Bytes` 리터럴 사이에서도 data segment를
 재사용할 수 있다. Constant lowering은 자신이 참조하는 data segment를 같은 단계에서
 모듈에 선언한다([모듈 수준 자원의 선언][wasm-resources]). `String::Leaf` 생성은 target의
@@ -492,7 +498,7 @@ Native와 Wasm 모두 이 의미적 경계를 공유한다. Public I/O wrapper�
 | String 인코딩 | UTF-8 |
 | String 구조 | Rope |
 | Bytes 표현 | primitive 타입, 표현은 byte 배열 위의 `Bytes::Repr { data, start, len }` |
-| Bytes 리터럴 | native는 정적 byte 배열 객체, Wasm은 평가마다 `array.new_data` |
+| Bytes 리터럴 | 정적 byte 배열 객체(native, Wasm linear memory). WasmGC 표현은 평가마다 `array.new_data` |
 | Rune 표현 | u32 |
 | 인코딩 변환 | 명시적 |
 | `"..."` 리터럴 타입 | String |

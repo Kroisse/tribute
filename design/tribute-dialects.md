@@ -905,8 +905,8 @@ storage 확정은 다음 변환을 함께 적용한다.
   함수 목록마다 정적 data 하나로 한 번 만든다.
 - `closure.unpack`은 environment 입력을 base의 box에서 정확한 capture layout의 box로
   바꾸는 `heap.cast` 하나와, 그 box의 `heap.unbox_value`에서 capture 필드를 읽는 일이
-  된다. 이 cast는 위의 복원 규칙을 따르며, Wasm에서는 `ref.cast`, native에서는
-  pointer 그대로다.
+  된다. 이 cast는 위의 복원 규칙을 따르며, WasmGC 표현에서는 `ref.cast`, native와
+  Wasm의 linear memory 표현에서는 pointer 그대로다.
 - `closure.closure<S>`는 모든 type-bearing surface에서 `S`의 base의 box가 된다.
 - Capture 필드의 타입은 capture 값의 타입이다. `adt` 값 타입이면
   [표현 선택](abi-boundary.md#표현-선택)이 다른 layout의 필드처럼 그 저장 표현을 정하고,
@@ -942,8 +942,8 @@ cleanup에서 no-op으로 소거하지 않는다. 표현 선택은 이 cast를, 
 일(또는 담긴 값을 꺼내는 일)과 `heap.box`와 `anyref` 사이의 명시적
 `core.unrealized_conversion_cast`로 바꾼다. 이 cast는 참조의 타입만 바꾸므로 출구를
 지날 수 있다. 출구 검증이 거부하는 것은 scalar와 `anyref` 사이의 cast뿐이다. 정확한
-결과 타입은 target 변환까지 보존한다. Native는 이를 pointer 표현으로 물리화하고
-Wasm은 concrete `ref.cast`를 생성한다.
+결과 타입은 target 변환까지 보존한다. Native와 Wasm의 linear memory 표현은 이를
+pointer 표현으로 물리화하고 WasmGC 표현은 concrete `ref.cast`를 생성한다.
 
 ### `adt.struct` nominal layout type
 
@@ -1069,7 +1069,10 @@ descriptor로만 구별된다.
   nominal layout의 마지막 사용처다. Field offset 계산은 타입 변환 없이
   `mem.struct`만 읽고, field 접근이 `clif.load`와 `clif.store`의 offset이 될 때
   `mem.struct`도 사라진다. Cranelift에는 aggregate 타입이 없다.
-- Wasm에서 `heap.box<L>`은 GC 참조가 된다. Nominal layout을 마지막으로 읽는
+- Wasm의 linear memory 표현에서 `heap.box<L>`은 linear memory 주소이며, 위 native
+  규칙과 같이 `mem.struct`의 offset으로 field에 접근하고 할당에 RC header를 새긴다
+  ([wasm-backend.md](wasm-backend.md#linear-memory-표현)).
+- Wasm의 전환용 WasmGC 표현에서 `heap.box<L>`은 GC 참조가 된다. Nominal layout을 마지막으로 읽는
   object 접근 lowering 뒤에 `L`을 이름 없는 `wasm_gc.struct<T...>`로 바꾼다. 이 치환은
   함수 signature와 block 인자를 포함한 모듈 전체에 적용되므로 모든 위치가 같은
   타입을 가진다. Variant는 처음부터 자기 필드의 `wasm_gc.struct`로 낮춘다. 필드
@@ -1238,7 +1241,7 @@ operation은 `core.array`를 받지 않으며, 어느 target도 `core.array`를 
 새 값으로 내며, operand 배열은 그대로다. 범위를 바꾼 배열은 `adt.array_splice`가 낸다.
 
 `adt`의 배열 operation은 target이 객체를 회수하는 방식을 가정하지 않는다.
-Native RC가 배열 object에 두는 ownership 규칙과 순환 제약은
+RC가 배열 object에 두는 ownership 규칙과 순환 제약은
 [rc.md](rc.md#비순환-object-그래프)가 정한다.
 
 `adt.array_get`과 `adt.array_set`의 index, `adt.array_splice`의 `start`와 `end`,
@@ -1257,7 +1260,7 @@ trap이다. 배열 값은 언제나 boxed이므로 이 계약은 target lowering
 
 `heap.*`는 값을 담은 object와 그 참조를 나타낸다. `adt`가 값을 다룬다면 `heap`은
 object를 다룬다. 두 target이 같은 dialect를 쓰며, target이 object를 회수하는
-방식(native RC, WasmGC)을 가정하지 않는다. 각 operation의 계약은 `heap` dialect
+방식(두 target의 RC, 전환용 WasmGC 표현의 GC)을 가정하지 않는다. 각 operation의 계약은 `heap` dialect
 선언이 정한다.
 
 Object는 두 종류다. `heap.box`가 가리키는 object는 만든 뒤 내용이 바뀌는 것을 어느
@@ -1351,7 +1354,8 @@ cell을 다루며, 참조 operation은 box 참조를 판별하고 바꾼다. Obj
   이 형태를 그대로 읽는다.
 
 Target lowering은 boxed 타입의 값에 대한 `adt` operation을 object 접근으로 바로
-내린다. Native는 할당, load, store로, Wasm은 GC struct와 배열 operation으로 내린다.
+내린다. Native와 Wasm의 linear memory 표현은 할당, load, store로, WasmGC 표현은 GC
+struct와 배열 operation으로 내린다.
 
 - 생성: `adt.struct_new`, `adt.variant_new`, `adt.array_new`, `adt.array_of`,
   `adt.array_splice`, `adt.array_const`는 값을 담은 object를 할당한다.
@@ -1364,7 +1368,7 @@ Target lowering은 boxed 타입의 값에 대한 `adt` operation을 object 접�
   제자리에서 고쳐 결과로 쓰고, 아니면 새 object를 만든다([refcount
   판정](rc.md#1-typed-ownership-and-rtti-plan)). 어느 쪽이든 다른 참조가 보는
   object는 바뀌지 않으므로, 제자리 갱신은 의미가 아니라 할당을 아끼는 구현이다.
-  Refcount가 없는 target(Wasm)은 언제나 새 object를 만들므로, std를 포함한 소스
+  Refcount가 없는 표현(Wasm의 WasmGC 표현)은 언제나 새 object를 만들므로, std를 포함한 소스
   코드는 필드 갱신이나 `array_set`이 제자리에서 상수 시간에 끝난다고 기대하지
   않는다.
 
@@ -1390,8 +1394,8 @@ Target lowering은 boxed 타입의 값에 대한 `adt` operation을 object 접�
 
 표현 선택 뒤에도 unboxed 타입의 값은 `adt` struct 값이며, ownership 계획은 그 값을
 unit 하나 이하를 가진 값 하나로 본다. Target lowering의 scalarization이 이 값을 leaf로
-쪼갠다. Native에서는 ownership 계획과 RC materialization 뒤에, Wasm에서는 signature
-변환 앞에 둔다([pipeline](lowering.md#native-lowering)).
+쪼갠다. Native와 Wasm의 linear memory 표현에서는 ownership 계획과 RC materialization
+뒤에, WasmGC 표현에서는 signature 변환 앞에 둔다([pipeline](lowering.md#ownership-planning)).
 
 - SSA에서는 필드마다 값 하나로 쪼갠다. 매개변수, 결과, block 인자, structured
   control의 결과가 모두 그렇다. 결과를 쪼갠 callable은 결과를 여러 개 가진다.
@@ -1481,7 +1485,7 @@ Signature나 필드에서만 참조하는 nominal 인스턴스도 의존 layout�
 
 CPS, closure, target ABI 변환은 layout의 필드 타입을
 [nominal layout 변환](#nominal-layout-변환) 규칙으로 변환하고, 게시된
-alias도 변환한 키로 바꾼다. Native ownership 검사는 IR에서 도달하는 layout만
+alias도 변환한 키로 바꾼다. Ownership 검사는 IR에서 도달하는 layout만
 사용하며, interner 전체 검색이나 이름의 일부를 맞추는 방식으로 layout을 추정하지
 않는다.
 

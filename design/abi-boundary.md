@@ -12,6 +12,8 @@ source
   -> AST-to-IR (tribute_control callable/control + ordinary value IR)
   -> shared CPS legalization
   -> shared lowering and optimization
+  -> representation/ABI boundary
+  -> typed ownership/RTTI planning (structured IR, both targets)
   -> Wasm or native lowering
   -> backend-ready full conversion target
   -> emit
@@ -30,8 +32,8 @@ Important stage invariants:
 | Shared CPS legalization | 전체 callable graph가 physical `CallableAbi`와 direct/indirect tail transfer를 사용하며 `tribute_control` operation/type이 남지 않음 |
 | Shared lowering | 명시된 경계에서 high-level ability dispatch operation이 제거됨 |
 | Effect ABI | `effect.*` operations preserve dispatch semantics without backend layout details |
-| Native ownership | Typed managed value와 `core.ptr` 사이의 이전은 ownership unit 하나를 소비하는 `tribute_rt.into_raw`와 unit 하나를 만드는 `tribute_rt.from_raw`로만 허용되며 `core.ptr`는 항상 unmanaged |
-| Native RTTI | Ownership planning이 선언한 `tribute_rtti.layout`이 RC header lowering까지 모든 할당 layout을 정확히 한 번씩 선언하며, RC header lowering 뒤에는 남지 않음 |
+| Ownership | Typed managed value와 `core.ptr` 사이의 이전은 ownership unit 하나를 소비하는 `tribute_rt.into_raw`와 unit 하나를 만드는 `tribute_rt.from_raw`로만 허용되며 `core.ptr`는 항상 unmanaged |
+| RTTI | Ownership planning이 선언한 `tribute_rtti.layout`이 RC header lowering까지 모든 할당 layout을 정확히 한 번씩 선언하며, RC header lowering 뒤에는 남지 않음 |
 | Representation/ABI 경계 | 아래 [경계 계약](#representationabi-경계)의 출구 적법성을 만족함 |
 | Backend lowering | Backend-ready 검증이 성공하고 `effect.*`, `tribute_rt.into_raw`, `tribute_rt.from_raw`, CPS control carrier, trampoline이 남지 않음 |
 
@@ -43,7 +45,8 @@ Important stage invariants:
 Representation/ABI 경계는 상위 제어 의미를 물리적 호출·저장·runtime 계약으로
 소비하는 target별 단계다. 이 단계는 shared middle-end가 끝난 뒤 시작하고 target
 dialect lowering(`func_to_clif`, `func_to_wasm` 등) 앞에서 끝난다. 경계 이후의 모든
-pass — native ownership/RTTI 계획, target dialect lowering, backend 검증기, emitter —
+pass — 두 target이 공유하는 ownership/RTTI 계획([계획 지점](rc.md#계획-지점)), target
+dialect lowering, backend 검증기, emitter —
 는 출구가 명시한 물리 계약만 소비한다.
 
 ### 단계 구성
@@ -244,7 +247,7 @@ target dialect lowering에 들어가기 전에 컴파일이 실패한다. 이 �
 Boxing과 unboxing은 변환을 만든 pass가 이미 만들었으므로, 출구에 남는
 `core.unrealized_conversion_cast`는 타입만 바꾸며 target type 변환을 기다린다.
 Scalar와 `tribute_rt.anyref` 사이의 cast가 출구에 남았다면 그 cast를 만든 pass가
-boxing·unboxing을 직접 만들지 않은 것이다. 그대로 두면 target type 변환이 native
+boxing·unboxing을 직접 만들지 않은 것이다. 그대로 두면 target type 변환이
 ownership/RTTI 계획 뒤에 box를 만들어 그 계획이 보지 못한 managed 값이 생기므로,
 출구 검증이 이를 거부한다.
 이런 cast의 적법성은 target 타입에 따라 정해지므로 target type 변환이 결과

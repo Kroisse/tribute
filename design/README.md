@@ -40,8 +40,8 @@ Operation 하나의 계약은 그 `#[dialect]` 선언의 doc comment가 정하�
 | 문서 | 범위 |
 | ---- | ---- |
 | [cranelift-backend.md](cranelift-backend.md) | Native backend |
-| [rc.md](rc.md) | Native backend의 reference counting |
-| [wasm-backend.md](wasm-backend.md) | WasmGC backend |
+| [rc.md](rc.md) | 두 target의 reference counting과 ownership 계획 |
+| [wasm-backend.md](wasm-backend.md) | Wasm backend: linear memory 표현과 전환용 WasmGC 표현 |
 | [runtime-types.md](runtime-types.md) | Runtime 타입 descriptor와 layout |
 | [linking.md](linking.md) | 컴파일 단위와 linking |
 

@@ -5,6 +5,11 @@ target lowering이 다루는 structural한 사실이고, 이름·필드 이름·
 nominal 정보는 runtime 타입 descriptor가 소유한다. 값은 자기 descriptor를
 가리키며, 메모리 해제·값 출력·variant 판별이 이 descriptor를 읽는다.
 
+Wasm target의 linear memory 표현은 native와 같은 RC object와 RTTI table을 쓰므로
+이 문서의 native 규칙([Native 배치](#native-배치)를 포함해)을 그대로 따른다
+([wasm-backend.md](wasm-backend.md#linear-memory-표현)). 이 문서가 "Wasm"으로 따로
+적은 규칙은 Wasm target의 전환용 WasmGC 표현의 것이다.
+
 ## 개요
 
 | 개념 | 소유하는 사실 | 성격 |
@@ -145,7 +150,7 @@ Nominal IR에는 descriptor 선언이 없다. Descriptor의 identity는 할당 o
   [structural struct](tribute-dialects.md#nominal-수준과-structural-수준)는
   번호만 다루고 descriptor를 layout 타입에서 다시 찾지 않는다.
 - 필드 종류는 target이 의미 타입으로 정한다. Native 해제 정보는 ownership 계획이
-  정한 managed 판정을 그대로 쓴다. Wasm은 ownership 계획이 없으므로 필드 타입에서
+  정한 managed 판정을 그대로 쓴다. WasmGC 표현은 ownership 계획이 없으므로 필드 타입에서
   managed 참조와 동적 값을 가린다. 저수준에서 필드의 물리 타입만 보고 다시
   판정하지 않는다.
 
@@ -167,6 +172,9 @@ Native RC 객체의 header가 descriptor를 가리킨다.
   둔다. 둘의 크기와 정렬은 같지만 해제 동작이 다르기 때문이다.
 
 ## Wasm 배치
+
+이 절은 WasmGC 표현의 배치다. Linear memory 표현은 [Native 배치](#native-배치)를
+따른다.
 
 WasmGC 객체에는 header가 없으므로 객체가 descriptor를 필드로 가진다.
 

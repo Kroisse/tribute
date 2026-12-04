@@ -268,10 +268,14 @@ Source → CST → AST
     → lambda lifting·intrinsic lowering
     → ability dispatch·evidence resolution·handle delimiter 제거
     → target ABI 검증·물리 CPS signature·root/entry bridge
-    → target evidence lowering·closure storage·경계 출구 검증
-    ├→ WasmGC lowering → Wasm binary
-    └→ typed ownership/RTTI 계획 → native lowering → native binary
+    → target evidence lowering·closure storage·표현 선택·경계 출구 검증
+    → typed ownership/RTTI 계획(structured IR, 두 target 공통)
+    ├→ Wasm lowering(linear memory) → Wasm binary
+    └→ native lowering → native binary
 ```
+
+Wasm target의 전환용 WasmGC 표현은 ownership 계획 없이 경계 출구에서 바로 WasmGC
+lowering으로 간다([wasm-backend.md](wasm-backend.md#overview)).
 
 Frontend는 source의 결과 타입과 operation kind를 보존한다. Continuation과 hidden
 ABI 인자는 shared CPS legalization이 만들고, target 경계가 callable 결과 목록과
@@ -286,11 +290,21 @@ closure 저장소를 물리화한다. 구체적인 pass 순서는
 [지향점](#지향점)에 따라 **Wasm module이 Tribute의 주된 산출물**이다. Wasm은 sandbox가
 기본이고 host가 import를 정의하므로, host interface 모델이 그대로 들어맞는다.
 
-- **Wasm 메모리 모델의 방향.** Wasm 타겟은 WasmGC에서 linear memory로 옮겨, native와
-  같은 reference counting을 쓰는 방향을 택한다. 그러면 ownership 계획을 structured IR
-  위에서 한 번만 세워 두 타겟이 공유하고, 두 타겟은 마지막 코드 생성에서만 갈라진다.
-  Linear memory module은 WasmGC 지원에 기대지 않으므로, module이 요구하는 Wasm 기능과
-  host import를 갖춘 runtime이면 GC 지원 수준과 상관없이 같게 동작한다.
+- **두 타겟의 메모리 모델은 같다.** Wasm 타겟은 linear memory에 native와 같은 RC
+  object를 두고 같은 [reference counting](rc.md)을 쓴다. Ownership 계획은
+  representation/ABI 경계 출구 뒤 structured IR 위에서 한 번 세워 두 타겟이 공유하고,
+  두 타겟은 계획된 RC operation을 전개하는 마지막 코드 생성에서만 갈라진다
+  ([계획 지점](rc.md#계획-지점)). Linear memory module은 WasmGC 지원에 기대지
+  않으므로, module이 요구하는 Wasm 기능과 host import를 갖춘 runtime이면 GC 지원
+  수준과 상관없이 같게 동작한다. WasmGC 표현은 linear memory 표현이 대체하는 전환용
+  표현이다([wasm-backend.md](wasm-backend.md#overview)).
+- **Host 경계는 linear memory를 전제로 한다.** WIT canonical ABI와 WASI는 linear
+  memory에 놓인 값을 주고받는다. Host resource는 RC로 관리하는 handle이므로 마지막
+  참조가 사라지는 지점에서 결정적으로 drop된다
+  ([host 경계](wasm-backend.md#host-경계)).
+- **순환하지 않는 object 그래프는 두 타겟의 계약이다.** RC는 순환을 회수하지
+  못하므로 [비순환 object 그래프](rc.md#비순환-object-그래프) 계약이 두 타겟에
+  적용된다.
 - **Effect 전략은 두 타겟이 같다.** Stack switching이 없는 Wasm에서도 동작하도록
   shared middle-end의 tail-call CPS를 쓴다. CPS 비용은 continuation을 실제로 잡는
   `op` operation에만 든다.
@@ -306,15 +320,16 @@ closure 저장소를 물리화한다. 구체적인 pass 순서는
 
 ### 장점
 
-- **WasmGC 표현**: 현재 표현은 WasmGC layout을 쓰므로 자체 GC가 필요 없다. 메모리 모델의
-  방향은 [Target 전략](#target-전략)이 정한다.
+- **Linear memory와 RC**: native와 같은 object 배치와 ownership 계획을 쓰며, GC를
+  지원하지 않는 runtime에서도 동작한다. Host resource의 drop이 결정적이다.
+- **Host 경계**: WIT canonical ABI와 WASI가 전제하는 linear memory를 그대로 쓴다.
 - **Tail calls**: WASM 3.0에서 표준화
 - **크로스 플랫폼**: 브라우저 + WASI 런타임
 
 ### Effect 구현 전략
 
-WasmGC는 shared middle-end가 만든 tail-call CPS, 명시적 evidence와 closure IR을
-소비한다. Target lowering은 GC layout과 exact callable signature를 정하고,
+Wasm target은 shared middle-end가 만든 tail-call CPS, 명시적 evidence와 closure IR을
+소비한다. Target lowering은 linear memory layout과 exact callable signature를 정하고,
 직접/간접 proper-tail transfer를 Wasm 명령어로 내린다. 실행 지원 범위는
 [capabilities.md](../docs/capabilities.md), target 계약은 [wasm-backend.md](wasm-backend.md)를
 따른다.
@@ -323,7 +338,8 @@ WasmGC는 shared middle-end가 만든 tail-call CPS, 명시적 evidence와 closu
 
 ```text
 Shared IR
-    → WasmGC 및 Wasm dialect lowering
+    → typed ownership/RTTI 계획과 RC materialization
+    → Wasm dialect lowering(linear memory 접근, RC lowering)
     → wasm-encoder emission
     → .wasm
 ```
@@ -373,12 +389,14 @@ Shared CPS legalization이 continuation을 typed closure로 명시화한다. Nat
 
 ### 메모리 관리: Reference Counting
 
-Cranelift 타겟에서는 **Reference Counting**을 채택한다.
+Cranelift 타겟은 Wasm 타겟과 같은 **Reference Counting**을 쓴다([rc.md](rc.md)).
 
 - **+1 convention**: 생산자가 소유, 소비자가 retain, 마지막 사용에서 release
 - **Object 헤더**: `[-8 bytes] refcount: u32 + type_id: u32 | [0 bytes] first field`
-- Cycle 처리는 당면 과제가 아님 (함수형 언어 특성상 cycle이 드묾)
-- 타입을 지우기 전에 ownership와 RTTI를 계획하고, 그 계획으로 retain/release를 생성한다.
+- 순환은 회수하지 않으며, 대신 object 그래프가 순환하지 않음을 계약으로 둔다
+  ([비순환 object 그래프](rc.md#비순환-object-그래프)).
+- 타입을 지우기 전에 structured IR 위에서 두 타겟이 공유하는 ownership와 RTTI 계획을
+  세우고, 그 계획으로 retain/release를 생성한다.
 
 ---
 
