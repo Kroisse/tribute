@@ -51,7 +51,7 @@ pub fn wasm_emission_ready_target() -> ConversionTarget {
 /// an import, or linear memory, declares it in the IR.
 pub fn add_lowering_passes(pm: &mut PassManager) {
     pm.add_pass(CheckLowerableStructuredControl);
-    pm.add_pass(AdtReferencesToWasm)
+    pm.add_pass(HeapReferencesToWasm)
         .add_pass(ConvertBuiltinLayouts)
         .add_pass(IoToWasm)
         // Pattern-based lowering (trunk-ir-wasm-backend).
@@ -159,18 +159,18 @@ pub(crate) fn lower_to_wasm(
     pm.run(ctx, root, analyses)
 }
 
-/// Lowers `adt.ref_null`, `adt.ref_is_null`, and `adt.ref_cast` to their
-/// Wasm operations. It runs before `convert-builtin-layouts`, whose type
-/// substitution replaces the managed reference types these operations
-/// require with Wasm types they do not accept, and then rewrites the Wasm
-/// operations' types as it does every other type.
-struct AdtReferencesToWasm;
+/// Lowers the `heap` reference operations and boundary conversions to Wasm
+/// operations and casts. It runs before `convert-builtin-layouts`, whose
+/// type substitution replaces the box types these operations require with
+/// Wasm types they do not accept, and then rewrites the Wasm operations'
+/// types as it does every other type.
+struct HeapReferencesToWasm;
 
-impl Pass for AdtReferencesToWasm {
+impl Pass for HeapReferencesToWasm {
     type Target = core::Module;
 
     fn name(&self) -> &'static str {
-        "adt-references-to-wasm"
+        "heap-references-to-wasm"
     }
 
     fn run(
@@ -369,7 +369,6 @@ impl Pass for ConstToWasm {
         _analyses: &mut AnalysisCache,
     ) -> PassRunResult {
         let const_analysis = super::const_to_wasm::analyze_consts(ctx, target.into());
-        super::const_to_wasm::validate_for_wasm(ctx, target.into(), &const_analysis)?;
         super::const_to_wasm::lower(ctx, target.into(), &const_analysis);
         Ok(())
     }
@@ -1122,43 +1121,6 @@ mod tests {
             "core.unrealized_conversion_cast"
         );
         assert_eq!(error.operations()[0].legality, LegalityCheck::Illegal);
-    }
-
-    #[test]
-    fn lower_to_wasm_rejects_a_string_constant_of_another_type() {
-        let mut ctx = IrContext::new();
-        let module = parse_test_module(
-            &mut ctx,
-            r#"core.module @test {
-  !Bytes = adt.struct<"std::Bytes", (adt.array<core.i8>, core.i32, core.i32)>
-  !String = adt.enum<"String", [(!Bytes), (tribute_rt.anyref, tribute_rt.anyref, core.i32)]>
-  adt.struct_decl "std::Bytes" !Bytes ["data", "start", "len"]
-  adt.enum_decl "String" !String ["Leaf", "Branch"]
-  func.func @main() -> core.nil {
-    %string = adt.string_const "wrong" : core.i32
-    func.return
-  }
-}"#,
-        );
-        let string_ty = ctx
-            .type_aliases()
-            .iter()
-            .find_map(|(name, ty)| (*name == "String").then_some(*ty))
-            .expect("String alias");
-        tribute_ir::metadata::WellKnownTypes {
-            string: Some(string_ty),
-        }
-        .attach(&mut ctx, module.op());
-
-        let error = lower_to_wasm(&mut ctx, module, &mut Default::default())
-            .expect_err("non-reference string constant result must be rejected");
-
-        assert!(
-            error
-                .to_string()
-                .contains("adt.string_const must produce a value of the canonical String type"),
-            "{error}"
-        );
     }
 
     #[test]

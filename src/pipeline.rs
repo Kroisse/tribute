@@ -65,7 +65,9 @@
 //!     │   validation, root entry bridge, value delimiters) →
 //!     │   lower-prepared-closures → evidence lowering
 //!     ▼ ExitBoundary
-//!     │   closure storage layout finalization → cleanup (global DCE removes
+//!     │   closure storage layout finalization → literal expansion (Bytes and
+//!     │   String literals to adt values over adt.array_const) → representation
+//!     │   selection (adt values into heap.box) → cleanup (global DCE removes
 //!     │   uncalled runtime items, canonicalize, DCE) → boundary exit check
 //!     │   (enforced in every build)        ◄── dump_ir (`--dump-ir`)
 //!     │
@@ -215,8 +217,9 @@ enum Stage {
     /// stay), inlining, canonicalization, CPS callable physicalization,
     /// prepared closure lowering, and evidence lowering.
     EnterTarget,
-    /// Leave the boundary: closure storage layout, the cleanup that removes
-    /// the runtime functions nothing calls, and the boundary exit check.
+    /// Leave the boundary: closure storage layout, literal expansion,
+    /// representation selection, the cleanup that removes the runtime
+    /// functions nothing calls, and the boundary exit check.
     ExitBoundary,
     /// Lower to the target after the boundary exit, up to emission.
     LowerTarget,
@@ -366,6 +369,12 @@ fn stage_passes(mut config: StageConfig, stages: RangeInclusive<Stage>) -> PassM
 
     if stages.contains(&Stage::ExitBoundary) {
         pm.add_pass(tribute_passes::closure_lower::FinalizeClosureStorageLayout)
+            // Byte and string literals become adt values over an
+            // adt.array_const, which each target lowers.
+            .add_pass(tribute_passes::string_literal::ExpandLiterals)
+            // Every adt value moves into a heap.box; adt operations read and
+            // build values through heap.unbox_value and heap.box_value.
+            .add_pass(tribute_passes::representation_selection::SelectRepresentation)
             .add_pass(trunk_ir::validation::CheckValueIntegrity {
                 boundary: "after target evidence lowering",
             })
@@ -444,9 +453,8 @@ fn add_native_lowering_passes(pm: &mut PassManager, native: NativeLowering) {
     } = native;
 
     pm.add_pass(GenerateNativeEntrypoint { sanitize })
-        // Declare a clif.data object per string/bytes payload, expand
-        // adt.string_const and adt.bytes_const over an adt.array_const, and
-        // lower adt.array_const to a clif alloc + data reference.
+        // Declare a clif.data object per array constant payload and lower
+        // adt.array_const to a reference to it.
         .add_pass(ConstToNative)
         // Lower target-independent I/O to the native runtime ABI.
         .add_pass(IoToNative)

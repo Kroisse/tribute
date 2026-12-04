@@ -32,8 +32,8 @@ const CAST_FIXTURE: &str = r#"core.module @test {
   !Choice = adt.enum<"Choice",[(!ChildRef)]>
   !ChoiceRef = adt.enum<"Choice">
   func.func @load(%choice: !ChoiceRef) -> !ChildRef {
-    %erased = adt.ref_cast %choice : !ChoiceRef to tribute_rt.anyref
-    %restored = adt.ref_cast %erased : tribute_rt.anyref to !ChoiceRef
+    %erased = core.unrealized_conversion_cast %choice : !ChoiceRef to tribute_rt.anyref
+    %restored = core.unrealized_conversion_cast %erased : tribute_rt.anyref to !ChoiceRef
     %child = adt.variant_get %restored {type = !Choice, tag = 0, field = 0} : !ChildRef
     func.return %child
   }
@@ -335,7 +335,7 @@ fn facts_record_exact_alias_roots_and_projection_owners() {
     let mut casts = Vec::new();
     let mut projection = None;
     walk_module(&ctx, module, |candidate| {
-        if adt::RefCast::matches(&ctx, candidate) {
+        if core::UnrealizedConversionCast::matches(&ctx, candidate) {
             casts.push(ctx.op_result(candidate, 0));
         }
         if adt::VariantGet::matches(&ctx, candidate) {

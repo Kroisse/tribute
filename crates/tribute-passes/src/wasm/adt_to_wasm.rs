@@ -48,12 +48,14 @@
 //! - `adt.array_len` -> `wasm.array_len`
 //!
 //! ## Reference Operations
-//! - `adt.ref_null` and `tribute_rt.null` -> `wasm.ref_null`
-//! - `adt.ref_is_null` -> `wasm.ref_is_null`
-//! - `adt.ref_cast` -> `wasm.ref_cast`
+//! - `heap.null` and `tribute_rt.null` -> `wasm.ref_null`
+//! - `heap.is_null` -> `wasm.ref_is_null`
+//! - `heap.cast`, `heap.box_value`, `heap.unbox_value` ->
+//!   `core.unrealized_conversion_cast`, an identity once each box becomes its
+//!   layout's GC reference
 //!
-//! Note: `adt.string_const`, `adt.bytes_const`, and `adt.array_const` are handled by WasmLowerer
-//! because they require data segment allocation.
+//! Note: `adt.array_const` is handled by `const_to_wasm` because it requires
+//! data segment allocation.
 //!
 //! GC operations first lower to `wasm_gc`, which identifies GC types by
 //! `TypeRef`. Struct operations keep their user `adt.struct` layout until
@@ -64,7 +66,7 @@
 use super::type_converter::gc_array_type;
 use std::marker::PhantomData;
 use tribute_ir::dialect::adt::layout::get_enum_variants;
-use tribute_ir::dialect::{adt, tribute_rt};
+use tribute_ir::dialect::{adt, heap, tribute_rt};
 use trunk_ir::context::{IrContext, OpList, RegionList};
 use trunk_ir::dialect::core::{self, IntegerLike};
 use trunk_ir::dialect::wasm as wasm_dialect;
@@ -139,14 +141,22 @@ fn descriptor_operand(
     Some(constant.result(ctx))
 }
 
-/// Lower `adt.ref_null`, `tribute_rt.null`, `adt.ref_is_null`, and
-/// `adt.ref_cast` to their Wasm operations, the `adt-references-to-wasm` pass.
+/// Lower `heap.null`, `tribute_rt.null`, and `heap.is_null` to their Wasm
+/// operations, and `heap.cast`, `heap.box_value`, and `heap.unbox_value` to
+/// unrealized casts, the `heap-references-to-wasm` pass. A box is the GC
+/// reference to its layout's struct or array, so the boundary conversions
+/// become identities once `convert_builtin_layouts` replaces each box with
+/// its layout, and a cast between a capture box and its base box becomes
+/// the reference cast the type converter materializes for the two structs.
 pub(crate) fn lower_references(ctx: &mut IrContext, module: Module) {
     PatternApplicator::new(TypeConverter::new())
-        .add_pattern(RefNullPattern::<adt::RefNull>(PhantomData))
+        .add_pattern(RefNullPattern::<heap::Null>(PhantomData))
         .add_pattern(RefNullPattern::<tribute_rt::Null>(PhantomData))
-        .add_pattern(RefIsNullPattern)
-        .add_pattern(RefCastPattern)
+        .add_pattern(IsNullPattern)
+        .add_pattern(ReferenceCastPattern::<heap::Cast>(PhantomData))
+        .add_pattern(ReferenceCastPattern::<heap::BoxValue>(PhantomData))
+        .add_pattern(ReferenceCastPattern::<heap::UnboxValue>(PhantomData))
+        .add_pattern(heap::EraseBoxedLayouts)
         .apply_partial(ctx, module);
 }
 
@@ -994,7 +1004,7 @@ fn wasm_index(
     cast.result(ctx)
 }
 
-/// Pattern for a null reference, `adt.ref_null` or `tribute_rt.null`, ->
+/// Pattern for a null reference, `heap.null` or `tribute_rt.null`, ->
 /// `wasm.ref_null`
 struct RefNullPattern<Op>(PhantomData<Op>);
 
@@ -1020,22 +1030,22 @@ impl<Op: DialectOp> OpRewritePattern for RefNullPattern<Op> {
     }
 }
 
-/// Pattern for `adt.ref_is_null` -> `wasm.ref_is_null`
-struct RefIsNullPattern;
+/// Pattern for `heap.is_null` -> `wasm.ref_is_null`
+struct IsNullPattern;
 
-impl OpRewritePattern for RefIsNullPattern {
-    type Op = adt::RefIsNull;
+impl OpRewritePattern for IsNullPattern {
+    type Op = heap::IsNull;
 
     fn match_and_rewrite(
         &self,
         ctx: &mut IrContext,
-        ref_is_null: Self::Op,
+        is_null: Self::Op,
         rewriter: &mut PatternRewriter<'_>,
     ) -> Option<()> {
-        let op = ref_is_null.op_ref();
+        let op = is_null.op_ref();
         let loc = ctx.op(op).location;
-        let ref_val = ref_is_null.r#ref(ctx);
-        let result_ty = ref_is_null.result_ty(ctx);
+        let ref_val = is_null.r#ref(ctx);
+        let result_ty = is_null.result_ty(ctx);
 
         let new_op = wasm_dialect::RefIsNull::operands(ref_val)
             .results(result_ty)
@@ -1045,28 +1055,27 @@ impl OpRewritePattern for RefIsNullPattern {
     }
 }
 
-/// Pattern for `adt.ref_cast` -> `wasm.ref_cast`
-struct RefCastPattern;
+/// Pattern for an operation whose result is its one operand under another
+/// reference type -> `core.unrealized_conversion_cast`
+struct ReferenceCastPattern<Op>(PhantomData<Op>);
 
-impl OpRewritePattern for RefCastPattern {
-    type Op = adt::RefCast;
+impl<Op: DialectOp> OpRewritePattern for ReferenceCastPattern<Op> {
+    type Op = Op;
 
     fn match_and_rewrite(
         &self,
         ctx: &mut IrContext,
-        ref_cast: Self::Op,
+        op: Self::Op,
         rewriter: &mut PatternRewriter<'_>,
     ) -> Option<()> {
-        let op = ref_cast.op_ref();
-        let loc = ctx.op(op).location;
-        let ref_val = ref_cast.r#ref(ctx);
-        let result_ty = ref_cast.result_ty(ctx);
-
-        let new_op = wasm_gc_dialect::RefCast::operands(ref_val)
-            .target_type(result_ty)
+        let op = op.op_ref();
+        // Each of these operations declares exactly one operand.
+        let operand = ctx.op_operands(op)[0];
+        let result_ty = ctx.op_result_types(op)[0];
+        let cast = core::UnrealizedConversionCast::operands(operand)
             .results(result_ty)
-            .build(ctx, loc);
-        rewriter.replace_op(new_op.op_ref());
+            .build(ctx, ctx.op(op).location);
+        rewriter.replace_op(cast.op_ref());
         Some(())
     }
 }
@@ -1239,9 +1248,8 @@ mod tests {
     %set = adt.array_set %array[%at] = %element : !A
     %length = adt.array_len %filled : core.index
 
-    %null = adt.ref_null : !S
-    %is_null = adt.ref_is_null %null : !S
-    %ref = adt.ref_cast %null : !S to !S
+    %null = heap.null : heap.box<nullable !S>
+    %is_null = heap.is_null %null : heap.box<nullable !S>
     %anyref_null = tribute_rt.null : tribute_rt.anyref
     wasm.return
   }
@@ -1267,7 +1275,7 @@ mod tests {
                 .iter()
                 .filter(|&&op| ctx.op(op).name.dialect(&ctx) == wasm_gc_dialect::DIALECT_NAME)
                 .count(),
-            17
+            16
         );
         let variant_get = ctx
             .block(block)

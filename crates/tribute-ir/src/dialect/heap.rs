@@ -13,13 +13,15 @@ use std::fmt::{self, Write as _};
 use trunk_ir::asm_format::{
     TypeAliasHint, TypeAsmFormat, parse_dict_tail, suggest_type_alias_name,
 };
+use trunk_ir::attr_kind::Type;
 use trunk_ir::context::IrContext;
 use trunk_ir::dialect::core::I1;
 use trunk_ir::op_flag::Pure;
-use trunk_ir::ops::{DialectType, VerificationError, Verify};
+use trunk_ir::ops::{DialectOp, DialectType, VerificationError, Verify};
 use trunk_ir::parser::{AsmParser, ParseResult};
 use trunk_ir::printer::AsmPrinter;
-use trunk_ir::refs::{TypeRef, ValueRef};
+use trunk_ir::refs::{TypeRef, ValueDef, ValueRef};
+use trunk_ir::transforms::canonicalize::{Fold, FoldResult};
 use trunk_ir::type_verifier::VerifyType;
 use trunk_ir::types::{Attribute, AttributeMap};
 
@@ -102,7 +104,10 @@ mod heap {
     /// - **Effects:** the object's identity is not observable, so the
     ///   operation is `Pure`. A cell's identity is observable, so
     ///   `heap.cell_new` is not.
-    #[implements(OperandOwnership)]
+    /// - **Folding:** boxing the value `heap.unbox_value` took out of a box
+    ///   of the result type is that box (box forwarding,
+    ///   `design/abi-boundary.md` § "표현 선택").
+    #[implements(Fold, OperandOwnership)]
     #[flags(Pure)]
     #[verify]
     #[asm_format(value attr_dict_bare ":" type(result))]
@@ -126,7 +131,9 @@ mod heap {
     /// - **Ownership:** for a boxed type, the result is `ref` itself and
     ///   shares its unit (`Forward`). For an unboxed type, the result is a
     ///   borrow of the object's field (`Project`).
-    #[implements(OperandOwnership)]
+    /// - **Folding:** unboxing what `heap.box_value` boxed is the boxed
+    ///   value.
+    #[implements(Fold, OperandOwnership)]
     #[flags(Pure)]
     #[verify]
     #[asm_format(r#ref attr_dict_bare ":" type(result))]
@@ -181,6 +188,30 @@ mod heap {
     #[asm_format(r#ref attr_dict_bare ":" type(r#ref) "to" type(result))]
     fn cast(r#ref: Value<impl Box>) -> Value<impl Box> {}
 
+    /// Representation selection's record that it chose the struct layout
+    /// `layout` boxed.
+    ///
+    /// ```text
+    /// heap.boxed_layout !Point
+    /// ```
+    ///
+    /// - **Shape:** a module-level operation. `layout` is an `adt.struct`
+    ///   layout: a nominal key or a literal layout.
+    /// - **Meaning:** a value of `layout`'s type is held in its box wherever
+    ///   it is not inside box access, so ownership planning and target
+    ///   lowering treat it as the object its box refers to
+    ///   (`design/abi-boundary.md` § "표현 선택"). Enum, array, closure,
+    ///   and frame layouts are always boxed and need no record.
+    /// - **Ownership and value flow:** no value depends on it. A pass that
+    ///   converts layouts converts `layout` as it converts the types in
+    ///   operation attributes.
+    /// - **Location:** representation selection emits one for each struct
+    ///   layout it boxes; the target pass that lowers `heap` operations
+    ///   erases it.
+    #[verify]
+    #[asm_format(layout attr_dict)]
+    fn boxed_layout(layout: Attr<Type>) {}
+
     /// A new cell holding `value`.
     ///
     /// - **Ownership:** a managed `value` moves its unit into the cell
@@ -230,6 +261,36 @@ mod heap {
 
 impl ManagedRefType for Box {}
 impl ManagedRefType for Cell {}
+
+/// The operand of the `Inverse` operation that produced `value`, when it has
+/// the type `ty`.
+fn inverse_operand<Inverse: DialectOp>(
+    ctx: &IrContext,
+    value: ValueRef,
+    ty: TypeRef,
+) -> Option<ValueRef> {
+    let ValueDef::OpResult(producer, _) = ctx.value_def(value) else {
+        return None;
+    };
+    let [operand] = *ctx.op_operands(producer) else {
+        return None;
+    };
+    (Inverse::matches(ctx, producer) && ctx.value_ty(operand) == ty).then_some(operand)
+}
+
+impl Fold for BoxValue {
+    fn fold(&self, ctx: &IrContext) -> Option<FoldResult> {
+        let boxed = inverse_operand::<UnboxValue>(ctx, self.value(ctx), self.result_ty(ctx))?;
+        Some(FoldResult::Forward(boxed))
+    }
+}
+
+impl Fold for UnboxValue {
+    fn fold(&self, ctx: &IrContext) -> Option<FoldResult> {
+        let value = inverse_operand::<BoxValue>(ctx, self.r#ref(ctx), self.result_ty(ctx))?;
+        Some(FoldResult::Forward(value))
+    }
+}
 
 impl DescriptorLayoutType for Cell {
     fn descriptor_fields<'a>(
@@ -394,20 +455,57 @@ fn nullable_box(ctx: &IrContext, ty: TypeRef) -> Result<Box, BoxError> {
     Ok(boxed)
 }
 
-impl Verify for Cast {
+impl Verify for BoxedLayout {
     fn verify(&self, ctx: &IrContext) -> Result<(), VerificationError> {
-        let from =
-            Box::from_type_ref(ctx, ctx.value_ty(self.r#ref(ctx))).ok_or(BoxError::Layout)?;
-        let to = Box::from_type_ref(ctx, ctx.value_ty(self.result(ctx))).ok_or(BoxError::Layout)?;
+        if Struct::from_type_ref(ctx, self.layout(ctx)).is_none() {
+            return Err(BoxError::Layout.into());
+        }
+        Ok(())
+    }
+}
+
+/// Erases `heap.boxed_layout`, for the target pass that lowers `heap`
+/// operations.
+pub struct EraseBoxedLayouts;
+
+impl trunk_ir::rewrite::RewritePattern for EraseBoxedLayouts {
+    fn roots(&self) -> Option<&[trunk_ir::OpName]> {
+        Some(&[BoxedLayout::NAME])
+    }
+
+    fn match_and_rewrite(
+        &self,
+        _ctx: &mut IrContext,
+        _op: trunk_ir::OpRef,
+        rewriter: &mut trunk_ir::rewrite::PatternRewriter<'_>,
+    ) -> Option<()> {
+        rewriter.erase_op(vec![]);
+        Some(())
+    }
+}
+
+impl Cast {
+    /// Whether `heap.cast` relates the boxes `from` and `to`: the same
+    /// layout with another nullability, or a closure capture layout and its
+    /// base with the same nullability.
+    pub fn relates(ctx: &IrContext, from: Box, to: Box) -> bool {
         let (from_layout, to_layout) = (from.layout(ctx), to.layout(ctx));
-        let related = if from_layout == to_layout {
+        if from_layout == to_layout {
             from.nullable(ctx) != to.nullable(ctx)
         } else {
             from.nullable(ctx) == to.nullable(ctx)
                 && (closure_base_of(ctx, from_layout) == Some(to_layout)
                     || closure_base_of(ctx, to_layout) == Some(from_layout))
-        };
-        if !related {
+        }
+    }
+}
+
+impl Verify for Cast {
+    fn verify(&self, ctx: &IrContext) -> Result<(), VerificationError> {
+        let from =
+            Box::from_type_ref(ctx, ctx.value_ty(self.r#ref(ctx))).ok_or(BoxError::Layout)?;
+        let to = Box::from_type_ref(ctx, ctx.value_ty(self.result(ctx))).ok_or(BoxError::Layout)?;
+        if !Self::relates(ctx, from, to) {
             return Err(BoxError::CastLayouts.into());
         }
         Ok(())

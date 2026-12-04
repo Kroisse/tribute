@@ -217,7 +217,8 @@ After the [boundary](#pipeline-order) exit, Wasm dialect lowering runs:
 ```text
 validate_lowerable_structured_control
 unboxed value scalarization
-convert_builtin_layouts (heap.cell included)
+heap_references_to_wasm
+convert_builtin_layouts (heap.cell and heap.box included)
 io_to_wasm
 arith_to_wasm
 scf_to_wasm
@@ -256,9 +257,14 @@ func_to_wasm
 ```
 
 `heap` is a Tribute dialect, so its Wasm lowering belongs to `tribute-passes`,
-not to this pass group. `convert_builtin_layouts` turns each `heap.cell` into
-the one-field struct that holds its value, and `adt_to_wasm` lowers the rest,
-including `adt` operations on boxed values, directly to GC object accesses.
+not to this pass group. `heap_references_to_wasm` lowers `heap.null` and
+`heap.is_null` to GC reference operations, and `heap.cast` and the boundary
+conversions to casts, and erases the `heap.boxed_layout` records.
+`convert_builtin_layouts` then turns each `heap.box` into
+the GC reference of its layout, which makes those casts identities apart from
+a closure capture cast, and each `heap.cell` into the one-field struct that
+holds its value. `adt_to_wasm` lowers the rest, including `adt` operations on
+boxed values, directly to GC object accesses.
 
 Expected boundary: backend-ready Wasm IR contains `wasm.*` plus explicitly
 allowed infrastructure operations.

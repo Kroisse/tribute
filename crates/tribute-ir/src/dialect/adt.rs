@@ -5,11 +5,12 @@ use crate::dialect::tribute_control::{
     display_layout_binders, parse_layout_binders,
 };
 use crate::dialect::tribute_rtti::{
-    DescriptorFieldsError, DescriptorLayoutType, ManagedRef, ManagedRefType, OperandOwnership,
+    DescriptorFieldsError, DescriptorLayoutType, ManagedRefType, OperandOwnership,
 };
+pub use access::{DynValueAccess, ValueAccess, is_aggregate};
 use syntax::{ElementSubscript, FieldSubscript};
 use trunk_ir::asm_format::TypeAliasHint;
-use trunk_ir::dialect::core::{I1, I8, Index};
+use trunk_ir::dialect::core::{I8, Index};
 use trunk_ir::op_flag::Pure;
 
 #[trunk_ir::dialect]
@@ -123,7 +124,7 @@ mod adt {
     ///
     /// **Ownership:** each managed field operand moves its unit into its
     /// field of the new object (`Initialize`).
-    #[implements(OperandOwnership)]
+    #[implements(OperandOwnership, ValueAccess)]
     #[flags(Pure)]
     #[verify]
     #[asm_format("(" fields ")" attr_dict_bare ":" functional_type(fields, result))]
@@ -138,7 +139,7 @@ mod adt {
     ///
     /// **Ownership:** a managed result is a borrow derived from `ref`
     /// (`Project`).
-    #[implements(OperandOwnership)]
+    #[implements(OperandOwnership, ValueAccess)]
     #[flags(Pure)]
     #[asm_format(r#ref attr_dict_bare ":" type(result))]
     fn struct_get(r#type: Attr<Type>, field: Attr<u32>, r#ref: Value<_>) -> Value<_> {}
@@ -183,6 +184,7 @@ mod adt {
     /// **Ownership:** consumes `source` once, however many fields it
     /// replaces. A managed value takes the place of its replaced field
     /// (`design/rc.md` § "1. Typed ownership and RTTI plan").
+    #[implements(ValueAccess)]
     #[flags(Pure)]
     #[verify]
     #[asm_format(custom(FieldSubscript(source, fields)) "=" values attr_dict_bare ":" type(result))]
@@ -211,7 +213,7 @@ mod adt {
     ///
     /// **Ownership:** as for `adt.struct_new`, each managed field operand
     /// moves its unit into its field of the new object (`Initialize`).
-    #[implements(OperandOwnership)]
+    #[implements(OperandOwnership, ValueAccess)]
     #[flags(Pure)]
     #[verify]
     #[asm_format(tag "(" fields ")" attr_dict_bare ":" functional_type(fields, result))]
@@ -221,7 +223,7 @@ mod adt {
     /// variant's position as for `adt.variant_new`.
     ///
     /// **Ownership:** borrows `ref`.
-    #[implements(OperandOwnership)]
+    #[implements(OperandOwnership, ValueAccess)]
     #[flags(Pure)]
     #[verify]
     #[asm_format(r#ref attr_dict_bare ":" type(result))]
@@ -246,7 +248,7 @@ mod adt {
     ///   position (`design/types.md` § "망라성과 도달 불가 arm"); each target
     ///   computes it from the value's runtime type descriptor
     ///   (`design/runtime-types.md` § "Variant 판별").
-    #[implements(OperandOwnership)]
+    #[implements(OperandOwnership, ValueAccess)]
     #[flags(Pure)]
     #[asm_format(r#ref attr_dict_bare)]
     fn variant_tag(r#type: Attr<Type>, r#ref: Value<_>) -> Value<Index> {}
@@ -261,7 +263,7 @@ mod adt {
     ///
     /// **Ownership:** a managed result is a borrow derived from `ref`
     /// (`Project`).
-    #[implements(OperandOwnership)]
+    #[implements(OperandOwnership, ValueAccess)]
     #[flags(Pure)]
     #[verify]
     #[asm_format(r#ref attr_dict_bare ":" type(result))]
@@ -325,7 +327,7 @@ mod adt {
     ///
     /// **Ownership:** borrows `initial`; the operation acquires a unit for
     /// every element it fills.
-    #[implements(OperandOwnership)]
+    #[implements(OperandOwnership, ValueAccess)]
     #[asm_format(length "," initial attr_dict_bare ":" type(result))]
     fn array_new<A: Array>(
         r#type: Attr<TypeOf<A>>,
@@ -339,7 +341,7 @@ mod adt {
     ///
     /// **Ownership:** each managed element moves its unit into the new array
     /// (`Initialize`).
-    #[implements(OperandOwnership)]
+    #[implements(OperandOwnership, ValueAccess)]
     #[flags(Pure)]
     #[asm_format(elements attr_dict_bare ":" type(result))]
     fn array_of<A: Array>(r#type: Attr<TypeOf<A>>, elements: Variadic<A::Element>) -> Value<A> {}
@@ -360,7 +362,7 @@ mod adt {
     /// **Ownership:** borrows `source`; the operation acquires a unit for
     /// every managed element it copies from it. Each managed operand of
     /// `elements` moves its unit into the new array (`Initialize`).
-    #[implements(OperandOwnership)]
+    #[implements(OperandOwnership, ValueAccess)]
     #[asm_format(source "[" start "," end "]" "(" elements ")" attr_dict ":" type(result))]
     fn array_splice<A: Array>(
         r#type: Attr<TypeOf<A>>,
@@ -376,7 +378,7 @@ mod adt {
     ///
     /// **Ownership:** a managed result is a borrow derived from `ref`
     /// (`Project`).
-    #[implements(OperandOwnership)]
+    #[implements(OperandOwnership, ValueAccess)]
     #[asm_format(r#ref "," index attr_dict_bare ":" type(result))]
     fn array_get<A: Array>(r#ref: Value<A>, index: Value<Index>) -> Value<A::Element> {}
 
@@ -400,7 +402,7 @@ mod adt {
     /// It is not `Pure`: its bounds trap is reachable
     /// (`design/tribute-dialects.md` § "Trap"), so dead code elimination
     /// keeps an update whose result is unused.
-    #[implements(OperandOwnership)]
+    #[implements(OperandOwnership, ValueAccess)]
     #[asm_format(custom(ElementSubscript(source, index)) "=" value attr_dict_bare ":" type(result))]
     fn array_set<A: Array>(
         source: Value<A>,
@@ -412,52 +414,10 @@ mod adt {
     /// The number of elements.
     ///
     /// **Ownership:** borrows `ref`.
-    #[implements(OperandOwnership)]
+    #[implements(OperandOwnership, ValueAccess)]
     #[flags(Pure)]
     #[asm_format(r#ref attr_dict_bare ":" type(result))]
     fn array_len(r#ref: Value<impl Array>) -> Value<Index> {}
-
-    /// The null inhabitant of exactly its result type, a managed reference
-    /// type such as a nominal value type (a layout key or a row instance).
-    /// Retaining or releasing it is a no-op.
-    ///
-    /// ```text
-    /// %n = adt.ref_null : !"pkg::Node"
-    /// ```
-    #[flags(Pure)]
-    #[asm_format(attr_dict_bare ":" type(result))]
-    fn ref_null() -> Value<impl ManagedRef> {}
-
-    /// Whether the managed reference `ref` is the null inhabitant of its
-    /// type. The text writes the operand's type, as `adt.ref_cast` does; the
-    /// result is a `core.i1`.
-    ///
-    /// ```text
-    /// %empty = adt.ref_is_null %list : tribute_rt.anyref
-    /// ```
-    ///
-    /// **Ownership:** borrows `ref`.
-    #[implements(OperandOwnership)]
-    #[flags(Pure)]
-    #[asm_format(r#ref attr_dict_bare ":" type(r#ref))]
-    fn ref_is_null(r#ref: Value<impl ManagedRef>) -> Value<I1> {}
-
-    /// `ref` as its result type, a managed reference type such as a nominal
-    /// value type (a layout key or a row instance). It is allowed only
-    /// between managed references whose nominal identity has been
-    /// established to be the same. The text writes both types, as
-    /// `core.unrealized_conversion_cast` does.
-    ///
-    /// ```text
-    /// %c = adt.ref_cast %v : tribute_rt.anyref to !"pkg::Node"
-    /// ```
-    ///
-    /// **Ownership:** the result is `ref` itself and shares its unit
-    /// (`Forward`).
-    #[implements(Fold, OperandOwnership)]
-    #[flags(Pure)]
-    #[asm_format(r#ref attr_dict_bare ":" type(r#ref) "to" type(result))]
-    fn ref_cast(r#ref: Value<impl ManagedRef>) -> Value<impl ManagedRef> {}
 
     /// A string constant: a value of the canonical String type holding
     /// `value`, written as `arith.constant` writes its value.
@@ -497,6 +457,7 @@ mod adt {
     /// ```text
     /// %b = adt.array_const dense<"0x0102"> : adt.array<core.i8>
     /// ```
+    #[implements(ValueAccess)]
     #[flags(Pure)]
     #[asm_format(value attr_dict_bare ":" type(result))]
     fn array_const<A: Array<Element = I8>>(value: Attr<Dense>) -> Value<A> {}
@@ -659,7 +620,6 @@ use trunk_ir::refs::{TypeRef, ValueDef};
 use trunk_ir::rewrite::{
     Module, OpRewritePattern, PatternApplicator, PatternRewriter, TypeConverter,
 };
-use trunk_ir::transforms::canonicalize::{Fold, FoldResult};
 use trunk_ir::walk::{WalkAction, walk_op};
 
 /// `adt.struct_get(adt.struct_new(.., %f, ..))` → `%f`, over the whole module.
@@ -753,17 +713,6 @@ impl OpRewritePattern for ForwardStructGet {
     }
 }
 
-/// `adt.ref_cast %x : T to T` → `%x`.
-///
-/// The cast is the identity when its operand already has the result type.
-impl Fold for RefCast {
-    fn fold(&self, ctx: &IrContext) -> Option<FoldResult> {
-        let operand = self.r#ref(ctx);
-        let [result_ty] = ctx.op_result_types(self.op_ref()).as_array()?;
-        (ctx.value_ty(operand) == *result_ty).then_some(FoldResult::Forward(operand))
-    }
-}
-
 // === Nominal struct layout type ===
 
 use rustc_hash::FxHashMap as HashMap;
@@ -774,6 +723,7 @@ use trunk_ir::types::{
     Attribute, AttributeMap, PARAM_ATTRS_ATTR, StringArg, StringRef, TypeDataBuilder,
 };
 
+pub mod access;
 pub mod convert;
 pub mod layout;
 mod ownership;
@@ -3302,20 +3252,20 @@ mod canonicalize_tests {
 
     #[test]
     fn struct_get_of_a_struct_mutated_through_an_alias_is_not_folded() {
-        let (ctx, module, changed) = fold(
+        // The cast round trip folds; the read of the mutated struct stays.
+        let (ctx, module, _) = fold(
             r#"core.module @test {
   !pair = adt.struct<"Pair", (core.i32, core.i64)>
   func.func @f(%x: core.i32, %y: core.i64, %z: core.i64) -> core.i64 {
     %p = adt.struct_new(%x, %y) : (core.i32, core.i64) -> !pair
-    %any = adt.ref_cast %p : !pair to tribute_rt.anyref
-    %alias = adt.ref_cast %any : tribute_rt.anyref to !pair
+    %any = core.unrealized_conversion_cast %p : !pair to tribute_rt.anyref
+    %alias = core.unrealized_conversion_cast %any : tribute_rt.anyref to !pair
     adt.struct_set %alias, %z {type = !pair, field = 1}
     %r = adt.struct_get %p {type = !pair, field = 1} : core.i64
     func.return %r
   }
 }"#,
         );
-        assert!(!changed);
         assert_eq!(count(&ctx, module, "adt.struct_get"), 1);
     }
 
@@ -3371,35 +3321,5 @@ mod canonicalize_tests {
         );
         assert!(!changed);
         assert_eq!(count(&ctx, module, "adt.struct_get"), 1);
-    }
-
-    #[test]
-    fn ref_cast_to_the_operand_type_is_forwarded() {
-        let (ctx, module, changed) = fold(
-            r#"core.module @test {
-  !pair = adt.struct<"Pair", (core.i32, core.i64)>
-  func.func @f(%p: !pair) -> !pair {
-    %r = adt.ref_cast %p : !pair to !pair
-    func.return %r
-  }
-}"#,
-        );
-        assert!(changed);
-        assert_eq!(count(&ctx, module, "adt.ref_cast"), 0);
-    }
-
-    #[test]
-    fn ref_cast_to_another_type_is_not_folded() {
-        let (ctx, module, changed) = fold(
-            r#"core.module @test {
-  !pair = adt.struct<"Pair", (core.i32, core.i64)>
-  func.func @f(%p: !pair) -> tribute_rt.anyref {
-    %r = adt.ref_cast %p : !pair to tribute_rt.anyref
-    func.return %r
-  }
-}"#,
-        );
-        assert!(!changed);
-        assert_eq!(count(&ctx, module, "adt.ref_cast"), 1);
     }
 }

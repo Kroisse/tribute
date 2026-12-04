@@ -170,7 +170,8 @@ fn root_dispatch_definition_matches_fixed_wasm_tail_signature_and_validates_bina
     let (mut ctx, module) = source_logical_cps_root_module(
         r#"
             %dispatch = adt.struct_get %frame {field = 1, type = !__tribute_continuation_frame_root_nil} : !Dispatch
-            %resume = adt.ref_null : !Resume
+            %erased_resume = tribute_rt.null : tribute_rt.anyref
+            %resume = core.unrealized_conversion_cast %erased_resume : tribute_rt.anyref to !Resume
             %product = adt.struct_new() : () -> !Payload
             %payload = core.unrealized_conversion_cast %product : !Payload to tribute_rt.anyref
             effect.dispatch_cps @State @get(%payload) [%evidence, %dispatch, %resume] -> core.nil
@@ -1277,7 +1278,8 @@ fn main() -> Nil {
         .expect("pipeline should produce a module");
     let output = module.op().display(&ctx).to_string();
 
-    // The frontend writes one operation; target constant lowering expands it.
+    // The frontend writes one operation; the representation/ABI boundary
+    // expands it.
     assert!(
         output.contains(r#"adt.bytes_const b"payload" : !"std::Bytes::Repr""#),
         "{output}"

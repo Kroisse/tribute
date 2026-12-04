@@ -56,12 +56,15 @@ graph TD
 
 ## Lowering 경로
 
-String constant lowering reads the exact prelude `String` `TypeRef` from the
-`std::String` entry of the root module's `tribute.types` metadata. It does not
-search interned ADT types by `String`, `Leaf`/`Branch`, or representation
-layout. Missing metadata is a lowering error whenever `adt.string_const` is
-present; this keeps hand-written or text-round-tripped IR from silently
-selecting a user lookalike.
+The representation/ABI boundary expands string and byte constants into `adt`
+values over `adt.array_const` before representation selection
+([Constant lowering](string.md#constant-lowering)), so the native backend
+lowers only array constants. That expansion reads the exact prelude `String`
+`TypeRef` from the `std::String` entry of the root module's `tribute.types`
+metadata. It does not search interned ADT types by `String`, `Leaf`/`Branch`,
+or representation layout. Missing metadata is an error whenever
+`adt.string_const` is present; this keeps hand-written or text-round-tripped
+IR from silently selecting a user lookalike.
 
 ### Private List layout
 

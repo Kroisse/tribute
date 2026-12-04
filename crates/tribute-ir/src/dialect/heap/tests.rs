@@ -403,3 +403,95 @@ fn a_value_of_another_type_is_rejected() {
         );
     }
 }
+
+#[test]
+fn a_boxed_layout_record_names_a_struct_layout() {
+    let text = r#"core.module @test {
+  !Point = adt.struct<"Point", (core.i32, core.i32)>
+  !Shape = adt.enum<"Shape", [(), (core.i32)]>
+
+  heap.boxed_layout !Point
+  heap.boxed_layout !Shape
+}
+"#;
+    let (ctx, module) = parse(text);
+    assert_eq!(module.op().display(&ctx).to_string(), text);
+    let [point, shape] = module.ops(&ctx)[..] else {
+        panic!("two records");
+    };
+    assert!(
+        OpDef::of(&ctx, point)
+            .unwrap()
+            .verify(&ctx, point)
+            .is_empty()
+    );
+    assert!(
+        !OpDef::of(&ctx, shape)
+            .unwrap()
+            .verify(&ctx, shape)
+            .is_empty()
+    );
+}
+
+/// Canonicalize `text`, remove what is left dead, and print the result.
+fn canonicalize(text: &str) -> String {
+    use trunk_ir::pass::PassManager;
+    use trunk_ir::transforms::{Canonicalize, EliminateDeadCode};
+
+    let (mut ctx, module) = parse(text);
+    let root = trunk_ir::dialect::core::Module::from_op(&ctx, module.op()).unwrap();
+    let mut pm = PassManager::new();
+    pm.nest::<trunk_ir::dialect::func::Func>()
+        .add_pass(Canonicalize)
+        .add_pass(EliminateDeadCode::new());
+    pm.run(&mut ctx, root, &mut Default::default()).unwrap();
+    module.op().display(&ctx).to_string()
+}
+
+#[test]
+fn boxing_an_unboxed_value_is_its_box_and_back() {
+    let output = canonicalize(
+        r#"core.module @test {
+  !Point = adt.struct<"Point", (core.i32, core.i32)>
+  func.func @rebox(%p: heap.box<!Point>) -> heap.box<!Point> {
+    %v = heap.unbox_value %p : !Point
+    %b = heap.box_value %v : heap.box<!Point>
+    func.return %b
+  }
+  func.func @read(%x: core.i32) -> core.i32 {
+    %c = adt.struct_new(%x, %x) : (core.i32, core.i32) -> !Point
+    %d = heap.box_value %c : heap.box<!Point>
+    %e = heap.unbox_value %d : !Point
+    %y = adt.struct_get %e {type = !Point, field = 1} : core.i32
+    func.return %y
+  }
+}"#,
+    );
+    // Reboxing returns the parameter, and the read takes the new value
+    // without going through its box.
+    assert!(output.contains("func.return %0"), "{output}");
+    assert!(
+        output.contains("adt.struct_get %1 {field = 1, type = !Point}"),
+        "{output}"
+    );
+    assert!(!output.contains("heap.box_value"), "{output}");
+    assert!(!output.contains("heap.unbox_value"), "{output}");
+}
+
+#[test]
+fn a_box_of_another_layout_does_not_fold() {
+    let output = canonicalize(
+        r#"core.module @test {
+  !Node = adt.struct<"Node", (core.i32)>
+  func.func @f(%p: heap.box<nullable !Node>) -> heap.box<!Node> {
+    %n = heap.cast %p : heap.box<nullable !Node> to heap.box<!Node>
+    %v = heap.unbox_value %n : !Node
+    %b = heap.box_value %v : heap.box<!Node>
+    func.return %b
+  }
+}"#,
+    );
+    // The box is the cast's result, not the nullable parameter.
+    assert!(output.contains("heap.cast"), "{output}");
+    assert_eq!(output.matches("heap.box_value").count(), 0, "{output}");
+}

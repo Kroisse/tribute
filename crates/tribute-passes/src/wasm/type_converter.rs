@@ -307,6 +307,12 @@ impl BuiltinTypes {
             let contents = cell.contents(ctx);
             return Some(super::heap_cells::cell_layout(ctx, contents));
         }
+        // A box is the GC reference to its layout's struct or array, which
+        // the layout's own type becomes; null is a value of every GC
+        // reference type.
+        if let Some(boxed) = tribute_ir::dialect::heap::Box::from_type_ref(ctx, ty) {
+            return Some(boxed.layout(ctx));
+        }
         let name = ctx.get_type(ty).name;
         if [Int::NAME, Nat::NAME, Bool::NAME, ConventionTableRef::NAME].contains(&name) {
             Some(self.i32_ty)
@@ -322,8 +328,9 @@ impl BuiltinTypes {
     }
 }
 
-/// Replace the shared closure storage, the `tribute_rt` primitives, and
-/// `heap.cell` with their Wasm types everywhere they occur, including inside
+/// Replace the shared closure storage, the `tribute_rt` primitives,
+/// `heap.cell`, and `heap.box` with their Wasm types everywhere they occur,
+/// including inside
 /// ADT layouts, aliases, signatures, and attributes, before target
 /// instructions.
 pub(crate) fn convert_builtin_layouts(ctx: &mut IrContext, module: trunk_ir::rewrite::Module) {
@@ -939,6 +946,34 @@ mod tests {
             "{printed}"
         );
         assert!(printed.contains(": (wasm.anyref) -> core.i32"), "{printed}");
+    }
+
+    #[test]
+    fn a_box_is_the_new_key_of_a_changed_layout() {
+        let mut ctx = IrContext::new();
+        let module = trunk_ir::parser::parse_test_module(
+            &mut ctx,
+            r#"core.module @test {
+  !Node = adt.struct<"Node", (tribute_rt.int, heap.box<adt.struct<"Node">>)>
+  func.func @f(%node: heap.box<!Node>) -> heap.box<!Node> {
+    func.return %node
+  }
+}"#,
+        );
+
+        convert_builtin_layouts(&mut ctx, module);
+
+        // The layout changes with its fields, and the box, including the one
+        // the layout holds, becomes its new key.
+        let printed = module.op().display(&ctx).to_string();
+        assert!(!printed.contains("heap."), "{printed}");
+        assert!(!printed.contains("\"Node\""), "{printed}");
+        let function = trunk_ir::dialect::func::Func::from_op(&ctx, module.ops(&ctx)[0]).unwrap();
+        let node = ctx.block(ctx.region(function.body(&ctx)).blocks[0]).args[0].ty;
+        assert_eq!(
+            adt::Struct::from_type_ref(&ctx, node).unwrap().fields(&ctx)[1],
+            node
+        );
     }
 
     #[test]

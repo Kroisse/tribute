@@ -3,7 +3,8 @@
 //! These operations carry byte arrays and target-neutral result values.
 //! Native and Wasm pipelines lower them to their respective host interfaces.
 
-use crate::dialect::adt::Array;
+use crate::dialect::adt::{Array, ValueAccess};
+use trunk_ir::context::IrContext;
 use trunk_ir::dialect::core::{I1, I8, Index};
 
 #[trunk_ir::dialect]
@@ -17,6 +18,10 @@ mod tribute_io {
     /// ```text
     /// tribute_io.write %data, %start, %len, %newline
     /// ```
+    ///
+    /// Representation selection takes `data` out of its box
+    /// (`design/abi-boundary.md` § "표현 선택").
+    #[implements(ValueAccess)]
     #[asm_format(data "," start "," len "," newline attr_dict_bare)]
     fn write<A: Array<Element = I8>>(
         data: Value<A>,
@@ -25,8 +30,20 @@ mod tribute_io {
         newline: Value<I1>,
     ) {
     }
+
     #[asm_format(attr_dict_bare ":" type(result))]
     fn read_line() -> Value<_> {}
+}
+
+impl ValueAccess for Write {
+    /// `data`, the first operand.
+    fn accessed_operand(&self, _ctx: &IrContext) -> Option<u32> {
+        Some(0)
+    }
+
+    fn builds(&self, _ctx: &IrContext) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]

@@ -28,10 +28,11 @@ pub mod lower_closure_lambda;
 pub mod lower_continuation_frames;
 pub mod lower_handle_dispatch;
 pub mod native;
+pub mod representation_selection;
 pub mod resolve_evidence;
 pub mod slots_intrinsics;
 pub mod specialize_convention_classes;
-mod string_literal;
+pub mod string_literal;
 pub mod target_abi;
 #[cfg(test)]
 mod test_support;

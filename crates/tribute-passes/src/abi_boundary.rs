@@ -13,6 +13,8 @@ use std::rc::Rc;
 
 use itertools::Itertools;
 
+use tribute_ir::dialect::adt::{self, DynValueAccess};
+use tribute_ir::dialect::heap;
 use trunk_ir::Symbol;
 use trunk_ir::SymbolPath;
 use trunk_ir::analysis::AnalysisCache;
@@ -21,7 +23,7 @@ use trunk_ir::dialect::{core, func};
 use trunk_ir::op_def::{OpDef, OpViolation};
 use trunk_ir::ops::{DialectOp, DialectType};
 use trunk_ir::pass::{Pass, PassRunResult};
-use trunk_ir::refs::{OpRef, TypeRef};
+use trunk_ir::refs::{OpRef, TypeRef, ValueDef, ValueRef};
 use trunk_ir::rewrite::Module;
 use trunk_ir::symbol_table::{SymbolTable, link_name};
 use trunk_ir::types::Attribute;
@@ -103,6 +105,10 @@ pub enum ViolationKind {
     /// A callable signature whose result is `core.never`.
     #[display("callable result core.never")]
     NeverCallableResult,
+    /// An `adt` value outside the box access representation selection
+    /// leaves.
+    #[display("adt value outside box access")]
+    AggregateOutsideBoxAccess,
     /// An unrealized cast whose source already has the declared type.
     #[display("identity unrealized cast")]
     IdentityCast,
@@ -110,6 +116,10 @@ pub enum ViolationKind {
     /// pass that created it must have boxed or unboxed.
     #[display("unrealized cast between a scalar and tribute_rt.anyref")]
     RepresentationCast,
+    /// An unrealized cast between two boxes, which only `heap.cast` relates
+    /// (`design/tribute-dialects.md` § "`heap`").
+    #[display("unrealized cast between two boxes")]
+    BoxCast,
     /// A `func.constant` whose type is not its target's exact signature.
     #[display("function reference differs from its target signature")]
     ReferenceSignatureMismatch,
@@ -346,11 +356,15 @@ impl<'a> Verifier<'a> {
         for &ty in ctx.op_result_types(op) {
             self.check_type(ty, Some(op), &format!("{op_name} result"));
         }
+        for &result in ctx.op_results(op) {
+            self.check_box_access(result, Some(op), &op_name);
+        }
         for region in ctx.op_regions(op) {
             for &block in &ctx.region(region).blocks {
-                for argument in &ctx.block(block).args {
+                for (index, argument) in ctx.block(block).args.iter().enumerate() {
                     let context = format!("{op_name} block argument");
                     self.check_type(argument.ty, Some(op), &context);
+                    self.check_box_access(ctx.block_arg(block, index as u32), Some(op), &context);
                     for (name, value) in argument.attrs.iter() {
                         let name = ctx.str(name);
                         let context = format!("{context} attribute {name}");
@@ -392,6 +406,8 @@ impl<'a> Verifier<'a> {
                 self.report(ViolationKind::IdentityCast, Some(op), op_name.clone());
             } else if tribute_ir::dialect::tribute_rt::changes_representation(ctx, from, to) {
                 self.report(ViolationKind::RepresentationCast, Some(op), op_name.clone());
+            } else if heap::Box::matches(ctx, from) && heap::Box::matches(ctx, to) {
+                self.report(ViolationKind::BoxCast, Some(op), op_name.clone());
             }
         }
         if let Ok(constant) = func::Constant::from_op(ctx, op) {
@@ -421,6 +437,38 @@ impl<'a> Verifier<'a> {
                     );
                 }
             }
+        }
+    }
+
+    /// Report an aggregate value outside box access: one that an operation
+    /// building it or `heap.unbox_value` does not produce, or that a use
+    /// other than an operation reading it or `heap.box_value` takes
+    /// (`design/tribute-dialects.md` § "표현 선택 뒤의 형태"). Every type is
+    /// boxed, so no aggregate is legal anywhere else.
+    fn check_box_access(&mut self, value: ValueRef, op: Option<OpRef>, context: &str) {
+        let ctx = self.ctx;
+        let ty = ctx.value_ty(value);
+        if !adt::is_aggregate(ctx, ty) {
+            return;
+        }
+        let produced = match ctx.value_def(value) {
+            ValueDef::OpResult(producer, _) => {
+                heap::UnboxValue::matches(ctx, producer)
+                    || DynValueAccess::get(ctx, producer).is_some_and(|access| access.builds(ctx))
+            }
+            ValueDef::BlockArg(..) => false,
+        };
+        let used = ctx.uses(value).iter().all(|used| {
+            heap::BoxValue::matches(ctx, used.user)
+                || DynValueAccess::get(ctx, used.user)
+                    .is_some_and(|access| access.accessed_operand(ctx) == Some(used.operand_index))
+        });
+        if !(produced && used) {
+            self.report(
+                ViolationKind::AggregateOutsideBoxAccess,
+                op,
+                format!("{context} of type {}", ty.display(ctx)),
+            );
         }
     }
 
@@ -580,14 +628,15 @@ mod tests {
     }
 
     const RUNTIME_BINDINGS: &str = r#"core.module @test {
+  !Bytes = heap.box<adt.array<core.i8>>
   func.func @__tribute_next_tag() -> core.i32 attributes {abi = "C"}
-  func.func @__tribute_byte_array_range_equal(%left: adt.array<core.i8>, %ls: core.i32, %right: adt.array<core.i8>, %rs: core.i32, %len: core.i32) -> core.i32 attributes {abi = "C"}
-  func.func @__tribute_unbound_helper(%bytes: adt.array<core.i8>) -> core.nil attributes {abi = "C"}
+  func.func @__tribute_byte_array_range_equal(%left: !Bytes, %ls: core.i32, %right: !Bytes, %rs: core.i32, %len: core.i32) -> core.i32 attributes {abi = "C"}
+  func.func @__tribute_unbound_helper(%bytes: !Bytes) -> core.nil attributes {abi = "C"}
   func.func @user_bridge(%value: core.i32) -> core.i32 attributes {abi = "C"}
   func.func @unused_bridge(%value: core.i32) -> core.i32 attributes {abi = "C"}
-  func.func @worker(%ev: core.ptr, %bytes: adt.array<core.i8>, %n: core.i32) -> core.i32 {
-    %printed = func.call @__tribute_unbound_helper(%bytes) : (adt.array<core.i8>) -> core.nil
-    %same = func.call @__tribute_byte_array_range_equal(%bytes, %n, %bytes, %n, %n) : (adt.array<core.i8>, core.i32, adt.array<core.i8>, core.i32, core.i32) -> core.i32
+  func.func @worker(%ev: core.ptr, %bytes: !Bytes, %n: core.i32) -> core.i32 {
+    %printed = func.call @__tribute_unbound_helper(%bytes) : (!Bytes) -> core.nil
+    %same = func.call @__tribute_byte_array_range_equal(%bytes, %n, %bytes, %n, %n) : (!Bytes, core.i32, !Bytes, core.i32, core.i32) -> core.i32
     %id = func.call @user_bridge(%same) : (core.i32) -> core.i32
     %tag = func.call @__tribute_next_tag() : () -> core.i32
     func.return %tag
@@ -965,6 +1014,69 @@ mod tests {
     }
 
     #[test]
+    fn aggregates_cross_the_boundary_only_inside_box_access() {
+        assert_eq!(
+            kinds(
+                r#"core.module @test {
+  !Point = adt.struct<"Point", (core.i32, core.i32)>
+  func.func @flip(%p: heap.box<!Point>) -> heap.box<!Point> {
+    %v = heap.unbox_value %p : !Point
+    %x = adt.struct_get %v {type = !Point, field = 0} : core.i32
+    %y = adt.struct_get %v {type = !Point, field = 1} : core.i32
+    %q = adt.struct_new(%y, %x) : (core.i32, core.i32) -> !Point
+    %b = heap.box_value %q : heap.box<!Point>
+    func.return %b
+  }
+}"#
+            ),
+            []
+        );
+    }
+
+    #[test]
+    fn aggregates_outside_box_access_are_reported() {
+        let outside = ViolationKind::AggregateOutsideBoxAccess;
+        // A parameter, a returned value, and a call result carry the box.
+        assert_eq!(
+            kinds(
+                r#"core.module @test {
+  !Point = adt.struct<"Point", (core.i32, core.i32)>
+  func.func @id(%p: !Point) -> !Point {
+    func.return %p
+  }
+  func.func @make(%x: core.i32) -> !Point {
+    %p = adt.struct_new(%x, %x) : (core.i32, core.i32) -> !Point
+    func.return %p
+  }
+  func.func @call(%x: core.i32) -> core.i32 {
+    %p = func.call @make(%x) : (core.i32) -> !Point
+    %y = adt.struct_get %p {type = !Point, field = 0} : core.i32
+    func.return %y
+  }
+}"#
+            ),
+            [outside.clone(), outside.clone(), outside]
+        );
+    }
+
+    #[test]
+    fn boxes_cast_only_through_heap_cast() {
+        assert_eq!(
+            kinds(
+                r#"core.module @test {
+  !A = adt.struct<"A", (core.i32)>
+  !B = adt.struct<"B", (core.i32)>
+  func.func @f(%a: heap.box<!A>) -> heap.box<!B> {
+    %b = core.unrealized_conversion_cast %a : heap.box<!A> to heap.box<!B>
+    func.return %b
+  }
+}"#
+            ),
+            [ViolationKind::BoxCast]
+        );
+    }
+
+    #[test]
     fn forbidden_markers_are_found_deep_inside_types() {
         let mut ctx = IrContext::new();
         let module = parse_test_module(
@@ -972,7 +1084,7 @@ mod tests {
             r#"core.module @test {
   !frame = adt.struct<"Frame", {tribute.cps_continuation_frame_result = core.nil}>
   !holder = adt.struct<"Holder", (func.func_sig<(core.ptr) -> !frame>)>
-  func.func @run(%value: !holder) {
+  func.func @run(%value: heap.box<!holder>) {
     func.return
   }
 }"#,
@@ -1039,7 +1151,7 @@ mod tests {
         };
         let plain = verify(
             r#"core.module @test {
-  !frame = adt.struct<"Frame">
+  !frame = heap.box<adt.struct<"Frame", ()>>
   func.func @run(%frame: !frame) attributes {tribute.calling_convention = "cps"} {
     %same = core.unrealized_conversion_cast %frame : !frame to !frame
     func.return
@@ -1049,7 +1161,7 @@ mod tests {
         );
         let annotated = verify(
             r#"core.module @test {
-  !frame = adt.struct<"Frame", {tribute.definition = loc("test.trb" 10:20)}>
+  !frame = heap.box<adt.struct<"Frame", (), {tribute.definition = loc("test.trb" 10:20)}>>
   func.func @run(%frame: !frame) attributes {tribute.calling_convention = "cps", tribute.definition = loc("test.trb" 30:40)} {
     %same = core.unrealized_conversion_cast %frame : !frame to !frame
     func.return
