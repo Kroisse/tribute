@@ -22,6 +22,26 @@ impl CallLike for TailCall {
     }
 }
 
+impl CallLike for CallIndirect {
+    fn callable_for_callee<'a>(&self, ctx: &'a IrContext) -> Callee<'a> {
+        Callee::Value(self.callee(ctx))
+    }
+
+    fn arg_operands<'a>(&self, ctx: &'a IrContext) -> &'a [ValueRef] {
+        self.args(ctx)
+    }
+}
+
+impl CallLike for TailCallIndirect {
+    fn callable_for_callee<'a>(&self, ctx: &'a IrContext) -> Callee<'a> {
+        Callee::Value(self.callee(ctx))
+    }
+
+    fn arg_operands<'a>(&self, ctx: &'a IrContext) -> &'a [ValueRef] {
+        self.args(ctx)
+    }
+}
+
 /// The ability operation declaration an operation names, the kind it claims
 /// through the attribute `kind_attr`, and the values and result whose types
 /// the declaration fixes.

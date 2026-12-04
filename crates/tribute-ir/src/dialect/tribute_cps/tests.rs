@@ -52,6 +52,27 @@ fn concise_forms_write_the_operation_convention() {
     itertools::assert_equal(lambda.conventions(&ctx), [CallingConvention::Cps]);
 }
 
+#[test]
+fn indirect_transfers_name_their_callee_value_and_arguments() {
+    let (ctx, module) = parse(MODULE);
+    let ops: Vec<_> = module.ops(&ctx).to_vec();
+    let first_op = |function| {
+        let body = Func::from_op(&ctx, function).unwrap().body(&ctx);
+        ctx.region(body).blocks[0]
+    };
+    let call = ctx.block(first_op(ops[2])).ops[0];
+    let tail = ctx.block(first_op(ops[3])).ops[2];
+    for op in [call, tail] {
+        let transfer = trunk_ir::op_interface::DynCallLike::get(&ctx, op).expect("a call");
+        let operands = ctx.op_operands(op);
+        assert_eq!(
+            transfer.callable_for_callee(&ctx),
+            trunk_ir::op_interface::Callee::Value(operands[0])
+        );
+        assert_eq!(transfer.arg_operands(&ctx), &operands[1..]);
+    }
+}
+
 const TWO_BODIES: &str = r#"core.module @test {
   !t0 = tribute_control.func_sig<(core.i32) -> core.i32>
 
