@@ -26,8 +26,7 @@ use trunk_ir::Symbol;
 use trunk_ir::context::IrContext;
 use trunk_ir::dialect::clif;
 use trunk_ir::dialect::core;
-use trunk_ir::ops::DialectOp;
-use trunk_ir::refs::{OpRef, RegionRef, TypeRef, ValueRef};
+use trunk_ir::refs::{OpRef, TypeRef, ValueRef};
 use trunk_ir::rewrite::{
     ConversionError, ConversionTarget, Module, OpRewritePattern, PatternApplicator,
     PatternRewriter, TypeConverter,
@@ -70,62 +69,10 @@ impl NativeConstAnalysis {
     }
 }
 
-/// Context for collecting const payloads during analysis.
-struct ConstCollector {
-    contents: Vec<Vec<u8>>,
-    seen: HashSet<Vec<u8>>,
-}
-
-impl ConstCollector {
-    fn new() -> Self {
-        Self {
-            contents: Vec::new(),
-            seen: HashSet::default(),
-        }
-    }
-
-    fn intern(&mut self, content: &[u8]) {
-        self.seen.get_or_insert_with(content, |content| {
-            self.contents.push(content.to_vec());
-            content.to_vec()
-        });
-    }
-
-    fn visit_op(&mut self, ctx: &IrContext, op: OpRef) {
-        if let Ok(constant) = adt::ArrayConst::from_op(ctx, op) {
-            self.intern(constant.value(ctx));
-        }
-    }
-}
-
-/// Walk all operations in a region recursively.
-fn walk_ops_in_region(
-    ctx: &IrContext,
-    region: RegionRef,
-    callback: &mut impl FnMut(&IrContext, OpRef),
-) {
-    for &block in ctx.region(region).blocks.iter() {
-        for &op in ctx.block(block).ops.iter() {
-            callback(ctx, op);
-            for nested in ctx.op_regions(op) {
-                walk_ops_in_region(ctx, nested, callback);
-            }
-        }
-    }
-}
-
 /// Analyze a module to collect all array constants.
 fn analyze_consts(ctx: &IrContext, module: Module) -> NativeConstAnalysis {
-    let mut collector = ConstCollector::new();
-
-    if let Some(body) = module.body(ctx) {
-        walk_ops_in_region(ctx, body, &mut |ctx, op| {
-            collector.visit_op(ctx, op);
-        });
-    }
-
     NativeConstAnalysis {
-        contents: collector.contents,
+        contents: crate::string_literal::array_const_payloads(ctx, module),
     }
 }
 
@@ -341,6 +288,7 @@ impl trunk_ir::pass::Pass for ConstToNative {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use trunk_ir::ops::DialectOp;
     use trunk_ir::parser::parse_test_module;
 
     fn data_objects(ctx: &IrContext, module: Module) -> Vec<(String, Vec<u8>, u32, bool)> {
@@ -401,15 +349,10 @@ mod tests {
     }
 
     fn symbol_addrs(ctx: &IrContext, module: Module) -> Vec<String> {
-        let mut symbols = Vec::new();
-        if let Some(body) = module.body(ctx) {
-            walk_ops_in_region(ctx, body, &mut |ctx, op| {
-                if let Ok(addr) = clif::SymbolAddr::from_op(ctx, op) {
-                    symbols.push(addr.sym(ctx).to_string());
-                }
-            });
-        }
-        symbols
+        trunk_ir::walk::preorder(ctx, module.op())
+            .filter_map(|op| clif::SymbolAddr::from_op(ctx, op).ok())
+            .map(|addr| addr.sym(ctx).to_string())
+            .collect()
     }
 
     #[test]
@@ -540,13 +483,10 @@ mod tests {
         lower(&mut ctx, module, &analysis).expect("bytes constants should lower");
 
         let bytes_ty = tribute_ir::runtime_layout::byte_array(&mut ctx);
-        let mut forwarded = Vec::new();
-        let body = module.body(&ctx).expect("module body");
-        walk_ops_in_region(&ctx, body, &mut |ctx, op| {
-            if trunk_ir::dialect::cf::Br::matches(ctx, op) {
-                forwarded.extend(ctx.op_operands(op).iter().map(|&value| ctx.value_ty(value)));
-            }
-        });
+        let forwarded: Vec<_> = trunk_ir::walk::preorder(&ctx, module.op())
+            .filter(|&op| trunk_ir::dialect::cf::Br::matches(&ctx, op))
+            .flat_map(|op| ctx.op_operands(op).iter().map(|&value| ctx.value_ty(value)))
+            .collect();
         assert_eq!(forwarded, [bytes_ty, bytes_ty]);
     }
 }

@@ -17,8 +17,6 @@
 //! `heap.box_value`, so box access stays at the value level. A cast between
 //! a closure capture box and its base box becomes `heap.cast`.
 
-use std::ops::ControlFlow;
-
 use derive_more::{Display, Error};
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use tribute_ir::dialect::adt::{self, DynValueAccess, is_aggregate};
@@ -26,12 +24,12 @@ use tribute_ir::dialect::{heap, tribute_control};
 use trunk_ir::analysis::AnalysisCache;
 use trunk_ir::context::IrContext;
 use trunk_ir::dialect::core;
-use trunk_ir::ops::{DialectOp, DialectType, Verify};
+use trunk_ir::ops::{DialectOp, DialectType};
 use trunk_ir::pass::{Pass, PassRunResult};
 use trunk_ir::refs::{OpRef, TypeRef, ValueDef, ValueRef};
 use trunk_ir::rewrite::Module;
 use trunk_ir::types::Attribute;
-use trunk_ir::walk::{WalkAction, walk_op};
+use trunk_ir::walk::preorder;
 
 /// Selects the representation of every `adt` value: it boxes them all and
 /// records the struct layouts it boxed.
@@ -207,15 +205,6 @@ impl tribute_ir::dialect::adt::convert::LayoutBlindConversion for Selection<'_> 
     }
 }
 
-fn collect_ops(ctx: &IrContext, root: OpRef) -> Vec<OpRef> {
-    let mut ops = Vec::new();
-    let _ = walk_op::<()>(ctx, root, &mut |op| {
-        ops.push(op);
-        ControlFlow::Continue(WalkAction::Advance)
-    });
-    ops
-}
-
 /// Whether the attributes of `op` name layouts rather than value types: the
 /// `adt` dialect's attributes name the layout an operation accesses or a
 /// declaration names, and the module's `tribute.types` names layouts.
@@ -226,7 +215,7 @@ fn names_layouts(ctx: &IrContext, module: Module, op: OpRef) -> bool {
 /// Box every aggregate value of `module` and record the struct layouts it
 /// boxed.
 fn select(ctx: &mut IrContext, module: Module) -> Result<(), SelectionError> {
-    let ops = collect_ops(ctx, module.op());
+    let ops: Vec<OpRef> = preorder(ctx, module.op()).collect();
     let aliases = ctx.type_aliases().to_vec();
     let roots: Vec<_> = trunk_ir::walk::reachable_types(ctx, module.op())
         .into_iter()
@@ -235,17 +224,17 @@ fn select(ctx: &mut IrContext, module: Module) -> Result<(), SelectionError> {
     let mut selection = Selection::new(ctx);
     adt::convert::convert_layouts(&mut selection, roots, "box")?;
 
-    let mut alias_updates = Vec::new();
-    let mut attribute_updates = Vec::new();
-    let mut result_updates = Vec::new();
-    let mut block_arg_updates = Vec::new();
-    let mut block_attribute_updates = Vec::new();
+    // Converting a type reads only types, so each position is updated as
+    // it is converted.
     for (name, ty) in aliases {
         let converted = selection.layout(ty)?;
         if converted != ty {
-            alias_updates.push((name, converted));
+            selection.ctx.register_type_alias(name, converted);
         }
     }
+    let mut builders = Vec::new();
+    let mut readers = Vec::new();
+    let mut casts = Vec::new();
     for &op in &ops {
         let layouts = names_layouts(selection.ctx, module, op);
         for (name, value) in selection.ctx.op(op).attributes.clone() {
@@ -255,25 +244,31 @@ fn select(ctx: &mut IrContext, module: Module) -> Result<(), SelectionError> {
                 selection.value_attribute(value.clone())?
             };
             if converted != value {
-                attribute_updates.push((op, name, converted));
+                selection.ctx.op_attrs_mut(op).insert(name, converted);
             }
         }
-        let builds = DynValueAccess::get(selection.ctx, op)
-            .is_some_and(|access| access.builds(selection.ctx));
-        for (index, ty) in selection
-            .ctx
-            .op_result_types(op)
-            .to_vec()
-            .into_iter()
-            .enumerate()
-        {
+        let access = DynValueAccess::get(selection.ctx, op);
+        let builds = access.is_some_and(|access| access.builds(selection.ctx));
+        if builds {
+            builders.push(op);
+        }
+        if let Some(index) = access.and_then(|access| access.accessed_operand(selection.ctx)) {
+            readers.push((op, index));
+        }
+        if core::UnrealizedConversionCast::matches(selection.ctx, op) {
+            casts.push(op);
+        }
+        for index in 0..selection.ctx.op_result_types(op).len() {
+            let ty = selection.ctx.op_result_types(op)[index];
             let converted = if builds {
                 selection.layout(ty)?
             } else {
                 selection.value(ty)?
             };
             if converted != ty {
-                result_updates.push((op, index as u32, converted));
+                selection
+                    .ctx
+                    .set_op_result_type(op, index as u32, converted);
             }
         }
         for region in selection
@@ -282,61 +277,49 @@ fn select(ctx: &mut IrContext, module: Module) -> Result<(), SelectionError> {
             .collect::<trunk_ir::RegionList>()
         {
             for block in selection.ctx.region(region).blocks.clone() {
-                let args = selection.ctx.block(block).args.to_vec();
-                for (index, argument) in args.into_iter().enumerate() {
-                    let mut attrs = argument.attrs.clone();
-                    for (name, value) in argument.attrs.iter() {
-                        let value = selection.value_attribute(value.clone())?;
-                        attrs.view_mut(selection.ctx).insert(name, value);
+                for index in 0..selection.ctx.block(block).args.len() {
+                    let argument = &selection.ctx.block(block).args[index];
+                    let ty = argument.ty;
+                    if !argument.attrs.is_empty() {
+                        let original = argument.attrs.clone();
+                        let mut attrs = original.clone();
+                        for (name, value) in original.iter() {
+                            let value = selection.value_attribute(value.clone())?;
+                            attrs.view_mut(selection.ctx).insert(name, value);
+                        }
+                        if attrs != original {
+                            selection.ctx.block_mut(block).args[index].attrs = attrs;
+                        }
                     }
-                    if attrs != argument.attrs {
-                        block_attribute_updates.push((block, index, attrs));
-                    }
-                    let converted = selection.value(argument.ty)?;
-                    if converted != argument.ty {
-                        block_arg_updates.push((block, index as u32, converted));
+                    let converted = selection.value(ty)?;
+                    if converted != ty {
+                        selection
+                            .ctx
+                            .set_block_arg_type(block, index as u32, converted);
                     }
                 }
             }
         }
     }
 
-    let ctx = &mut *selection.ctx;
-    for (name, ty) in alias_updates {
-        ctx.register_type_alias(name, ty);
-    }
-    for (op, name, value) in attribute_updates {
-        ctx.op_attrs_mut(op).insert(name, value);
-    }
-    for (op, index, ty) in result_updates {
-        ctx.set_op_result_type(op, index, ty);
-    }
-    for (block, index, ty) in block_arg_updates {
-        ctx.set_block_arg_type(block, index, ty);
-    }
-    for (block, index, attrs) in block_attribute_updates {
-        ctx.block_mut(block).args[index].attrs = attrs;
-    }
-
     // Every built value is boxed before any read is placed, so a read sees
     // a box whatever order the blocks are listed in.
-    for &op in &ops {
+    for op in builders {
         box_built_value(&mut selection, op)?;
     }
     let ctx = selection.ctx;
-    for &op in &ops {
-        unbox_accessed_value(ctx, op);
+    for (op, index) in readers {
+        unbox_accessed_value(ctx, op, index);
+    }
+    for op in casts {
         cast_boxes(ctx, op);
     }
     record_boxed_structs(ctx, module);
     Ok(())
 }
 
-/// Put the aggregate `op` builds into a box.
+/// Put the aggregate the value-building `op` builds into a box.
 fn box_built_value(selection: &mut Selection<'_>, op: OpRef) -> Result<(), SelectionError> {
-    if !DynValueAccess::get(selection.ctx, op).is_some_and(|access| access.builds(selection.ctx)) {
-        return Ok(());
-    }
     let value: ValueRef = selection.ctx.op_result(op, 0);
     let boxed_ty = selection.box_of(selection.ctx.value_ty(value))?;
     let ctx = &mut *selection.ctx;
@@ -346,25 +329,15 @@ fn box_built_value(selection: &mut Selection<'_>, op: OpRef) -> Result<(), Selec
     let boxed = heap::BoxValue::operands(value)
         .results(boxed_ty)
         .build(ctx, ctx.op(op).location);
-    let ops = &ctx.block(block).ops;
-    let after = ops
-        .iter()
-        .position(|&candidate| candidate == op)
-        .and_then(|position| ops.get(position + 1).copied())
-        .expect("a value-building operation is followed by its block's terminator");
-    ctx.insert_op_before(block, after, boxed.op_ref());
+    ctx.insert_op_after(block, op, boxed.op_ref());
     let result = boxed.result(ctx);
     ctx.replace_all_uses(value, result);
     ctx.set_op_operand(boxed.op_ref(), 0, value);
     Ok(())
 }
 
-/// Take the aggregate `op` accesses out of its box.
-fn unbox_accessed_value(ctx: &mut IrContext, op: OpRef) {
-    let Some(index) = DynValueAccess::get(ctx, op).and_then(|access| access.accessed_operand(ctx))
-    else {
-        return;
-    };
+/// Take the aggregate `op` reads as its operand `index` out of its box.
+fn unbox_accessed_value(ctx: &mut IrContext, op: OpRef, index: u32) {
     let accessed = ctx.op_operands(op)[index as usize];
     // A box this pass just put a value into gives that value back, so later
     // struct read forwarding still sees the construction. That value
@@ -394,16 +367,19 @@ fn cast_boxes(ctx: &mut IrContext, op: OpRef) {
         return;
     };
     let (input, output) = (cast.value(ctx), cast.result(ctx));
-    let to = ctx.value_ty(output);
-    if !heap::Box::matches(ctx, ctx.value_ty(input)) || !heap::Box::matches(ctx, to) {
+    let (Some(from), Some(to)) = (
+        heap::Box::from_type_ref(ctx, ctx.value_ty(input)),
+        heap::Box::from_type_ref(ctx, ctx.value_ty(output)),
+    ) else {
+        return;
+    };
+    if !heap::Cast::relates(ctx, from, to) {
         return;
     }
     let location = ctx.op(op).location;
-    let replacement = heap::Cast::operands(input).results(to).build(ctx, location);
-    if replacement.verify(ctx).is_err() {
-        ctx.remove_op(replacement.op_ref());
-        return;
-    }
+    let replacement = heap::Cast::operands(input)
+        .results(to.as_type_ref())
+        .build(ctx, location);
     let block = op.parent_block(ctx).expect("a cast belongs to a block");
     ctx.insert_op_before(block, op, replacement.op_ref());
     ctx.replace_all_uses(output, replacement.result(ctx));

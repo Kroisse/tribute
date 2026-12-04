@@ -12,14 +12,13 @@
 
 use hashbrown::hash_map::EntryRef;
 
-use crate::collections::{HashMap, HashSet};
+use crate::collections::HashMap;
 
 use tribute_ir::dialect::adt;
 use trunk_ir::context::IrContext;
 use trunk_ir::dialect::wasm as wasm_dialect;
 use trunk_ir::dialect::wasm_gc;
 use trunk_ir::ops::DialectOp;
-use trunk_ir::refs::{OpRef, RegionRef};
 use trunk_ir::rewrite::{
     Module, OpRewritePattern, PatternApplicator, PatternRewriter, TypeConverter,
 };
@@ -30,63 +29,10 @@ pub struct ConstAnalysis {
     pub contents: Vec<Vec<u8>>,
 }
 
-/// Context for collecting const payloads during analysis.
-struct ConstCollector {
-    contents: Vec<Vec<u8>>,
-    seen: HashSet<Vec<u8>>,
-}
-
-impl ConstCollector {
-    fn new() -> Self {
-        Self {
-            contents: Vec::new(),
-            seen: HashSet::default(),
-        }
-    }
-
-    fn collect_content(&mut self, bytes: &[u8]) {
-        self.seen.get_or_insert_with(bytes, |bytes| {
-            self.contents.push(bytes.to_vec());
-            bytes.to_vec()
-        });
-    }
-
-    fn visit_op(&mut self, ctx: &IrContext, op: OpRef) {
-        if let Ok(constant) = adt::ArrayConst::from_op(ctx, op) {
-            self.collect_content(constant.value(ctx));
-        }
-    }
-}
-
-/// Walk all operations in a region recursively.
-fn walk_ops_in_region(
-    ctx: &IrContext,
-    region: RegionRef,
-    callback: &mut impl FnMut(&IrContext, OpRef),
-) {
-    for &block in ctx.region(region).blocks.iter() {
-        for &op in ctx.block(block).ops.iter() {
-            callback(ctx, op);
-            for nested in ctx.op_regions(op) {
-                walk_ops_in_region(ctx, nested, callback);
-            }
-        }
-    }
-}
-
 /// Analyze a module to collect the distinct array constant payloads.
 pub(crate) fn analyze_consts(ctx: &IrContext, module: Module) -> ConstAnalysis {
-    let mut collector = ConstCollector::new();
-
-    // Walk all operations in module body (recursively into nested regions)
-    if let Some(body) = module.body(ctx) {
-        walk_ops_in_region(ctx, body, &mut |ctx, op| {
-            collector.visit_op(ctx, op);
-        });
-    }
-
     ConstAnalysis {
-        contents: collector.contents,
+        contents: crate::string_literal::array_const_payloads(ctx, module),
     }
 }
 

@@ -442,17 +442,9 @@ fn insert_before(ctx: &mut IrContext, block: BlockRef, anchor: OpRef, operations
 }
 
 fn insert_after(ctx: &mut IrContext, block: BlockRef, anchor: OpRef, operations: Vec<OpRef>) {
-    let next = ctx
-        .block(block)
-        .ops
-        .iter()
-        .position(|&operation| operation == anchor)
-        .and_then(|index| ctx.block(block).ops.get(index + 1).copied());
+    let mut anchor = anchor;
     for operation in operations {
-        if let Some(next) = next {
-            ctx.insert_op_before(block, next, operation);
-        } else {
-            ctx.push_op(block, operation);
-        }
+        ctx.insert_op_after(block, anchor, operation);
+        anchor = operation;
     }
 }

@@ -484,20 +484,28 @@ impl trunk_ir::rewrite::RewritePattern for EraseBoxedLayouts {
     }
 }
 
-impl Verify for Cast {
-    fn verify(&self, ctx: &IrContext) -> Result<(), VerificationError> {
-        let from =
-            Box::from_type_ref(ctx, ctx.value_ty(self.r#ref(ctx))).ok_or(BoxError::Layout)?;
-        let to = Box::from_type_ref(ctx, ctx.value_ty(self.result(ctx))).ok_or(BoxError::Layout)?;
+impl Cast {
+    /// Whether `heap.cast` relates the boxes `from` and `to`: the same
+    /// layout with another nullability, or a closure capture layout and its
+    /// base with the same nullability.
+    pub fn relates(ctx: &IrContext, from: Box, to: Box) -> bool {
         let (from_layout, to_layout) = (from.layout(ctx), to.layout(ctx));
-        let related = if from_layout == to_layout {
+        if from_layout == to_layout {
             from.nullable(ctx) != to.nullable(ctx)
         } else {
             from.nullable(ctx) == to.nullable(ctx)
                 && (closure_base_of(ctx, from_layout) == Some(to_layout)
                     || closure_base_of(ctx, to_layout) == Some(from_layout))
-        };
-        if !related {
+        }
+    }
+}
+
+impl Verify for Cast {
+    fn verify(&self, ctx: &IrContext) -> Result<(), VerificationError> {
+        let from =
+            Box::from_type_ref(ctx, ctx.value_ty(self.r#ref(ctx))).ok_or(BoxError::Layout)?;
+        let to = Box::from_type_ref(ctx, ctx.value_ty(self.result(ctx))).ok_or(BoxError::Layout)?;
+        if !Self::relates(ctx, from, to) {
             return Err(BoxError::CastLayouts.into());
         }
         Ok(())

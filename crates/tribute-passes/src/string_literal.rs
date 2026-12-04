@@ -10,6 +10,8 @@
 use std::ops::ControlFlow;
 
 use derive_more::{Display, Error};
+
+use crate::collections::HashSet;
 use tribute_ir::dialect::adt;
 use tribute_ir::metadata::{BytesRepr, StringLeaf};
 use trunk_ir::analysis::AnalysisCache;
@@ -151,6 +153,12 @@ impl Literal {
                 let leaf = layouts
                     .string_leaf()
                     .ok_or(LiteralError::MissingCanonicalStringType)?;
+                let ty = ctx.value_ty(string_const.result(ctx));
+                if adt::layout_of(ctx, ty) != Some(leaf.string) {
+                    return Err(LiteralError::InvalidStringResultType {
+                        actual: ctx.get_type(ty).name.to_text(ctx).into_owned(),
+                    });
+                }
                 let repr = *layouts
                     .bytes_repr(leaf.bytes)
                     .ok_or(LiteralError::UndeclaredBytes)?;
@@ -169,6 +177,23 @@ impl Literal {
         erase_op(ctx, op);
         Ok(())
     }
+}
+
+/// The distinct payloads of the `adt.array_const` operations in `module`,
+/// in first-occurrence order, which each target turns into one static
+/// object.
+pub(crate) fn array_const_payloads(ctx: &IrContext, module: Module) -> Vec<Vec<u8>> {
+    let mut payloads = Vec::new();
+    let mut seen = HashSet::default();
+    for op in trunk_ir::walk::preorder(ctx, module.op()) {
+        if let Ok(constant) = adt::ArrayConst::from_op(ctx, op) {
+            seen.get_or_insert_with(constant.value(ctx), |bytes: &[u8]| {
+                payloads.push(bytes.to_vec());
+                bytes.to_vec()
+            });
+        }
+    }
+    payloads
 }
 
 /// A byte or string constant this module cannot expand.
@@ -220,21 +245,6 @@ impl Pass for ExpandLiterals {
             return Ok(());
         }
         let layouts = LiteralLayouts::collect(ctx, module, &literals);
-        for literal in &literals {
-            let Literal::String(string) = literal else {
-                continue;
-            };
-            let leaf = layouts
-                .string_leaf()
-                .ok_or(LiteralError::MissingCanonicalStringType)?;
-            let ty = ctx.value_ty(string.result(ctx));
-            if adt::layout_of(ctx, ty) != Some(leaf.string) {
-                return Err(LiteralError::InvalidStringResultType {
-                    actual: ctx.get_type(ty).name.to_text(ctx).into_owned(),
-                }
-                .into());
-            }
-        }
         for literal in literals {
             literal.expand(ctx, &layouts)?;
         }

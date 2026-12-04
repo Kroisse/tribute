@@ -235,15 +235,7 @@ fn insert_after(ctx: &mut IrContext, anchor: OpRef, op: OpRef) {
     let block = anchor
         .parent_block(ctx)
         .expect("an anchor lives in a block");
-    let ops = &ctx.block(block).ops;
-    let next = ops
-        .iter()
-        .position(|&candidate| candidate == anchor)
-        .and_then(|at| ops.get(at + 1).copied());
-    match next {
-        Some(next) => ctx.insert_op_before(block, next, op),
-        None => ctx.push_op(block, op),
-    }
+    ctx.insert_op_after(block, anchor, op);
 }
 
 /// Rename the binders `old` to `new` in the types, attributes, quantified
