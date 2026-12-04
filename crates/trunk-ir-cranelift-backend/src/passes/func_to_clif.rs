@@ -256,7 +256,7 @@ impl OpRewritePattern for FuncCallIndirectPattern {
     ) -> Option<()> {
         let op = call.op_ref();
         let result_types = rewriter.result_types(ctx, op);
-        let signature = call.exact_signature(ctx)?;
+        let signature = call.signature(ctx);
         let sig_ty = convert_to_clif_func_type(ctx, signature, rewriter.type_converter())?;
         let callable = clif::FuncSig::from_type_ref(ctx, sig_ty)?;
         let runtime_result_types = callable
@@ -286,10 +286,9 @@ impl OpRewritePattern for FuncCallIndirectPattern {
         let mut attributes = std::mem::take(&mut ctx.op_mut(new_op).attributes);
         func::remove_indirect_call_signature(ctx, &mut attributes);
         ctx.op_mut(new_op).attributes = attributes;
-        rewriter.ensure(
-            clif::set_indirect_call_signature(ctx, new_op, sig_ty),
-            "indirect call signature does not fit the call",
-        )?;
+        clif::CallIndirect::from_op(ctx, new_op)
+            .expect("rebuilt as clif.call_indirect")
+            .set_exact_signature(ctx, sig_ty);
         for (index, result_ty) in result_types.into_iter().enumerate() {
             ctx.set_op_result_type(new_op, index as u32, result_ty);
         }
@@ -356,7 +355,7 @@ impl OpRewritePattern for FuncTailCallIndirectPattern {
         rewriter: &mut PatternRewriter<'_>,
     ) -> Option<()> {
         let op = tail.op_ref();
-        let signature = tail.exact_signature(ctx)?;
+        let signature = tail.signature(ctx);
         let signature = convert_to_clif_func_type(ctx, signature, rewriter.type_converter())?;
         let callable = clif::FuncSig::from_type_ref(ctx, signature)?;
         let caller_results = enclosing_results(ctx, op, rewriter.type_converter())?;
@@ -383,10 +382,9 @@ impl OpRewritePattern for FuncTailCallIndirectPattern {
         let mut attributes = std::mem::take(&mut ctx.op_mut(new_op).attributes);
         func::remove_indirect_call_signature(ctx, &mut attributes);
         ctx.op_mut(new_op).attributes = attributes;
-        rewriter.ensure(
-            clif::set_indirect_call_signature(ctx, new_op, signature),
-            "indirect tail call signature does not fit the call",
-        )?;
+        clif::ReturnCallIndirect::from_op(ctx, new_op)
+            .expect("rebuilt as clif.return_call_indirect")
+            .set_exact_signature(ctx, signature);
         rewriter.replace_op(new_op);
         Some(())
     }

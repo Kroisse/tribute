@@ -18,7 +18,7 @@ use trunk_ir::SymbolPath;
 use trunk_ir::analysis::AnalysisCache;
 use trunk_ir::context::IrContext;
 use trunk_ir::dialect::{core, func};
-use trunk_ir::op_interface::DynIndirectCallLike;
+use trunk_ir::op_def::{OpDef, OpViolation};
 use trunk_ir::ops::{DialectOp, DialectType};
 use trunk_ir::pass::{Pass, PassRunResult};
 use trunk_ir::refs::{OpRef, TypeRef};
@@ -117,9 +117,11 @@ pub enum ViolationKind {
     /// definition.
     #[display("convention table entry names no function")]
     UnresolvedConventionEntry,
-    /// A function definition or indirect call without an exact signature.
-    #[display("missing exact callable signature")]
-    MissingExactSignature,
+    /// An operation that violates its declarative schema or a flag it
+    /// declares. The schema requires the exact signature of a function or
+    /// indirect call.
+    #[display("invalid operation: {_0}")]
+    InvalidOperation(String),
     /// A proper-tail signature input without the consumed ownership contract.
     #[display("tail signature input without the consumed ownership contract")]
     UnconsumedTailInput,
@@ -358,6 +360,31 @@ impl<'a> Verifier<'a> {
                 }
             }
         }
+        // The checks below read operations through their typed accessors,
+        // which assume the declared schema. As the per-pass debug checkpoint
+        // does, this runs the declarative stages and the flag verifiers, not
+        // the `#[verify]` hooks.
+        if let Some(def) = OpDef::of(ctx, op) {
+            let mut violations: Vec<_> = def
+                .schema
+                .verify(ctx, op)
+                .into_iter()
+                .map(OpViolation::Schema)
+                .collect();
+            if violations.is_empty() {
+                violations.extend(def.verify_flags(ctx, op));
+            }
+            if !violations.is_empty() {
+                for violation in violations {
+                    self.report(
+                        ViolationKind::InvalidOperation(violation.to_string()),
+                        Some(op),
+                        op_name.clone(),
+                    );
+                }
+                return;
+            }
+        }
         if let Ok(cast) = core::UnrealizedConversionCast::from_op(ctx, op) {
             let from = ctx.value_ty(cast.value(ctx));
             let to = ctx.value_ty(cast.result(ctx));
@@ -394,14 +421,6 @@ impl<'a> Verifier<'a> {
                     );
                 }
             }
-        }
-        let has_exact_signature = if let Ok(function) = func::Func::from_op(ctx, op) {
-            Some(func::FuncSig::from_type_ref(ctx, function.r#type(ctx)).is_some())
-        } else {
-            DynIndirectCallLike::get(ctx, op).map(|call| call.exact_signature(ctx).is_some())
-        };
-        if has_exact_signature == Some(false) {
-            self.report(ViolationKind::MissingExactSignature, Some(op), op_name);
         }
     }
 
@@ -614,6 +633,28 @@ mod tests {
 }"#,
         );
         assert_eq!(violations, []);
+    }
+
+    #[test]
+    fn an_indirect_call_without_its_exact_signature_is_reported() {
+        let mut ctx = IrContext::new();
+        let module = parse_test_module(
+            &mut ctx,
+            r#"core.module @test {
+  func.func @caller(%reference: func.func_sig<(core.i32) -> ()>, %value: core.i32) {
+    "func.call_indirect"(%reference, %value)
+    func.return
+  }
+}"#,
+        );
+        let violations = verify_boundary_exit(&ctx, module, TargetKind::Native);
+        assert_eq!(violations.len(), 1, "{violations:?}");
+        assert!(
+            matches!(&violations[0].kind, ViolationKind::InvalidOperation(message)
+                if message.contains("signature")),
+            "{violations:?}"
+        );
+        assert_eq!(violations[0].detail, "func.call_indirect");
     }
 
     #[test]

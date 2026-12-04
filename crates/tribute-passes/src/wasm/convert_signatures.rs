@@ -85,7 +85,7 @@ impl RewritePattern for IndirectCallSignaturePattern {
         rewriter: &mut PatternRewriter<'_>,
     ) -> Option<()> {
         let call = DynIndirectCallLike::get(ctx, op)?;
-        let signature_ty = call.exact_signature(ctx)?;
+        let signature_ty = call.exact_signature(ctx);
         let signature = func::FuncSig::from_type_ref(ctx, signature_ty)?;
         let declared = signature.inputs(ctx).to_vec();
         let results = signature.results(ctx).to_vec();
@@ -123,11 +123,9 @@ impl RewritePattern for IndirectCallSignaturePattern {
         }
         let op_data = builder.build(ctx);
         let new_op = ctx.create_op(op_data);
-        assert!(
-            DynIndirectCallLike::get(ctx, new_op)
-                .is_some_and(|call| call.set_exact_signature(ctx, new_signature)),
-            "a rebuilt indirect call keeps its signature slot"
-        );
+        DynIndirectCallLike::get(ctx, new_op)
+            .expect("a rebuilt indirect call")
+            .set_exact_signature(ctx, new_signature);
         rewriter.replace_op(new_op);
         Some(())
     }

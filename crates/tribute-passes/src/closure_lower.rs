@@ -371,7 +371,7 @@ fn exact_tail_results(
     op: OpRef,
     convention: CallingConvention,
 ) -> Option<Vec<TypeRef>> {
-    let exact = DynIndirectCallLike::get(ctx, op).and_then(|call| call.exact_signature(ctx))?;
+    let exact = DynIndirectCallLike::get(ctx, op)?.exact_signature(ctx);
     let results = func::FuncSig::from_type_ref(ctx, exact)?.results(ctx);
     let (owner, function) = op
         .ancestors(ctx)
@@ -401,7 +401,7 @@ fn exact_physical_call_contract(
 ) -> Option<PhysicalCallContract> {
     let closure_ty = physical_closure_type_for_callee(ctx, callee)?;
     let environment = closure_ty;
-    let function = DynIndirectCallLike::get(ctx, op).and_then(|call| call.exact_signature(ctx))?;
+    let function = DynIndirectCallLike::get(ctx, op)?.exact_signature(ctx);
     let callable = func::FuncSig::from_type_ref(ctx, function)?;
     if callable.results(ctx) != results || callable.inputs(ctx).len() != args.len() {
         return None;
@@ -1441,8 +1441,8 @@ mod tests {
             .find(|op| func::TailCallIndirect::from_op(&ctx, *op).is_ok())
             .unwrap();
         let signature = DynIndirectCallLike::get(&ctx, tail)
-            .and_then(|call| call.exact_signature(&ctx))
-            .unwrap();
+            .unwrap()
+            .exact_signature(&ctx);
         let callable = func::FuncSig::from_type_ref(&ctx, signature).unwrap();
         assert_eq!(callable.results(&ctx).is_empty(), physical);
         assert_eq!(ctx.op_operands(tail).len(), 6);
