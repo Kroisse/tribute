@@ -264,6 +264,11 @@ const AGREEMENTS: &[Agreement] = &[
         plans: &["x.tail(-2)", "x.dup(+10)", "x.tail(-1).push(x, +10)"],
         compare: "same(l, r, 1)",
     },
+    // A handler of the evidence left behind is not the one the tail lost.
+    Agreement {
+        plans: &["x.tail(-1).mask(+10).push(x, +10)"],
+        compare: "same(l, r, 2)",
+    },
     // Attached tails replace one another, and a selected one is itself.
     Agreement {
         plans: &[SWAP],
@@ -339,6 +344,12 @@ const CYCLES: &[Cycle] = &[
     },
 ];
 
+/// Selections of the empty evidence that read what it lacks.
+const LACKING: &[(&str, &str)] = &[
+    ("empty_masked", "Selection::empty().mask(+10)"),
+    ("empty_tail", "Selection::empty().tail(-1)"),
+];
+
 /// `plan` as a function `name` of an evidence and a function `name_sel` of
 /// a selection.
 fn plan_functions(name: &str, plan: &str) -> String {
@@ -398,9 +409,14 @@ fn selection_tests() -> String {
     source += &format!(
         "    /// One digit for each cycle whose selection is as large after 40\n\
          \x20   /// trips as after 4, after a leading one.\n\
-         \x20   pub fn bounded() ->{{}} Int {{\n        {bounded}\n    }}\n}}\n"
+         \x20   pub fn bounded() ->{{}} Int {{\n        {bounded}\n    }}\n"
     );
-    source
+    for (name, selection) in LACKING {
+        source += &format!(
+            "    pub fn {name}() ->{{}} Int {{\n        bit(+1, size({selection}) == 0)\n    }}\n"
+        );
+    }
+    source + "}\n"
 }
 
 /// The agreements in groups whose digits fit an `Int`.
@@ -437,6 +453,28 @@ fn a_selection_makes_the_evidence_its_steps_make() {
         &main,
         &expected.join("\n"),
     );
+}
+
+#[test]
+fn a_selection_of_the_empty_evidence_traps_for_what_it_lacks() {
+    let tests = selection_tests();
+    for (name, _) in LACKING {
+        let call = format!("std::selection_tests::{name}()");
+        let (native, wasm) = run_in_std_on_both_targets_with_native_asan(
+            "evidence_selection_lacking.trb",
+            &tests,
+            &program(&call),
+        );
+        for (target, output) in [("native", native), ("wasm", wasm)] {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "{target}: {call}: {stderr}");
+            assert!(output.stdout.is_empty(), "{target}: {call}");
+            assert!(
+                !stderr.contains("AddressSanitizer"),
+                "{target}: {call}: {stderr}"
+            );
+        }
+    }
 }
 
 #[test]

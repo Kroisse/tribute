@@ -1541,12 +1541,14 @@ selection을 가진 값이 evidence를 붙잡아 두지 않는다.
 쓰므로 `MarkerRef`가 사슬을 이루지 않는다. 마지막으로 걷어낸 marker를 다시 얹으면
 `dropped`를 하나 줄인다. `tail`이 `base`의 칸을 고르면 `σ`의 `stacks`와 `tails`는 그
 칸의 evidence에 닿지 않으므로 버린다. 따라서 한 selection은 자기가 닿는 marker와 tail
-칸만 적으며, 같은 단계들을 되풀이해도 그 evidence가 같아지는 한 selection도 커지지
-않는다.
+칸만 적는다. 걷어낸 것을 다시 얹거나, 얹은 것을 걷어내거나, 붙인 칸을 다시 붙이는
+단계들은 되풀이해도 selection을 키우지 않는다. 되풀이할 때마다 marker를 하나씩 더
+얹는 단계들은 evidence와 마찬가지로 selection도 키운다.
 
 `instantiate(σ, ev)`는 `ev`를 base evidence로 `σ`가 가리키는 evidence를 만든다.
 `base`의 evidence에서 `Stack`마다 `dropped`개를 `mask`하고 `pushed`를 아래 것부터
-`push`한 뒤, `Attached`마다 그 selection을 `ev`로 instantiate해 `with_tail`한다.
+`push`한 뒤, `Attached`마다 그 selection을 `ev`로 instantiate해 `with_tail`한다. 붙인
+selection으로 내려가는 이 재귀의 깊이는 selection의 중첩 깊이다.
 
 Evidence에 단계 `p`를 적용한 것과 selection에 `p`를 적용한 것은 다음을 만족한다.
 
