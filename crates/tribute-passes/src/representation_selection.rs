@@ -81,6 +81,9 @@ struct Selection<'a> {
     ctx: &'a mut IrContext,
     layouts: HashMap<TypeRef, TypeRef>,
     values: HashMap<TypeRef, TypeRef>,
+    /// The box of each layout, which `layouts` and `values` resetting
+    /// leaves valid.
+    boxes: HashMap<TypeRef, TypeRef>,
 }
 
 impl<'a> Selection<'a> {
@@ -89,7 +92,18 @@ impl<'a> Selection<'a> {
             ctx,
             layouts: HashMap::default(),
             values: HashMap::default(),
+            boxes: HashMap::default(),
         }
+    }
+
+    /// The box of the layout `layout`.
+    fn box_of(&mut self, layout: TypeRef) -> Result<TypeRef, SelectionError> {
+        if let Some(&boxed) = self.boxes.get(&layout) {
+            return Ok(boxed);
+        }
+        let boxed = box_of(self.ctx, layout)?;
+        self.boxes.insert(layout, boxed);
+        Ok(boxed)
     }
 
     /// `ty` in a value position: an aggregate in its box, and any other
@@ -100,7 +114,7 @@ impl<'a> Selection<'a> {
         }
         let layout = self.layout(ty)?;
         let converted = if is_aggregate(self.ctx, ty) {
-            box_of(self.ctx, layout)?
+            self.box_of(layout)?
         } else {
             layout
         };
@@ -287,7 +301,7 @@ fn select(ctx: &mut IrContext, module: Module) -> Result<(), SelectionError> {
         }
     }
 
-    let ctx = selection.ctx;
+    let ctx = &mut *selection.ctx;
     for (name, ty) in alias_updates {
         ctx.register_type_alias(name, ty);
     }
@@ -307,8 +321,9 @@ fn select(ctx: &mut IrContext, module: Module) -> Result<(), SelectionError> {
     // Every built value is boxed before any read is placed, so a read sees
     // a box whatever order the blocks are listed in.
     for &op in &ops {
-        box_built_value(ctx, op)?;
+        box_built_value(&mut selection, op)?;
     }
+    let ctx = selection.ctx;
     for &op in &ops {
         unbox_accessed_value(ctx, op);
         cast_boxes(ctx, op);
@@ -318,15 +333,16 @@ fn select(ctx: &mut IrContext, module: Module) -> Result<(), SelectionError> {
 }
 
 /// Put the aggregate `op` builds into a box.
-fn box_built_value(ctx: &mut IrContext, op: OpRef) -> Result<(), SelectionError> {
-    if !DynValueAccess::get(ctx, op).is_some_and(|access| access.builds(ctx)) {
+fn box_built_value(selection: &mut Selection<'_>, op: OpRef) -> Result<(), SelectionError> {
+    if !DynValueAccess::get(selection.ctx, op).is_some_and(|access| access.builds(selection.ctx)) {
         return Ok(());
     }
+    let value: ValueRef = selection.ctx.op_result(op, 0);
+    let boxed_ty = selection.box_of(selection.ctx.value_ty(value))?;
+    let ctx = &mut *selection.ctx;
     let block = op
         .parent_block(ctx)
         .expect("a value-building operation belongs to a block");
-    let value: ValueRef = ctx.op_result(op, 0);
-    let boxed_ty = box_of(ctx, ctx.value_ty(value))?;
     let boxed = heap::BoxValue::operands(value)
         .results(boxed_ty)
         .build(ctx, ctx.op(op).location);
