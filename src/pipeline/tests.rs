@@ -198,7 +198,7 @@ fn root_dispatch_definition_matches_fixed_wasm_tail_signature_and_validates_bina
         if wasm::ReturnCallIndirect::matches(&ctx, op) {
             signatures.push(
                 trunk_ir::op_interface::DynIndirectCallLike::get(&ctx, op)
-                    .and_then(|call| call.exact_signature(&ctx))
+                    .map(|call| call.exact_signature(&ctx))
                     .unwrap(),
             );
         }
@@ -657,7 +657,7 @@ fn assert_tail_signatures_consume_every_input(
             } else if func_dialect::Constant::matches(&ctx, op) {
                 ctx.op_result_types(op).first().copied()
             } else {
-                DynIndirectCallLike::get(&ctx, op).and_then(|call| call.exact_signature(&ctx))
+                DynIndirectCallLike::get(&ctx, op).map(|call| call.exact_signature(&ctx))
             };
             if let Some(signature) =
                 signature.and_then(|ty| func_dialect::FuncSig::from_type_ref(&ctx, ty))

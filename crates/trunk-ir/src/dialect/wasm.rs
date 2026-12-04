@@ -1158,31 +1158,31 @@ pub fn func_sig_with_attrs(
 
 const INDIRECT_CALL_SIGNATURE_ATTR: &str = "signature";
 
-/// The `wasm.func_sig` an indirect transfer declares, read without assuming
-/// its schema holds.
-fn exact_indirect_signature(ctx: &crate::IrContext, op: crate::OpRef) -> Option<crate::TypeRef> {
-    ctx.op_attrs(op)
-        .get_type(INDIRECT_CALL_SIGNATURE_ATTR)
-        .filter(|&ty| FuncSig::from_type_ref(ctx, ty).is_some())
+fn set_signature_attr(ctx: &mut crate::IrContext, op: crate::OpRef, signature: crate::TypeRef) {
+    debug_assert!(FuncSig::from_type_ref(ctx, signature).is_some());
+    ctx.op_attrs_mut(op).insert(
+        INDIRECT_CALL_SIGNATURE_ATTR,
+        crate::Attribute::Type(signature),
+    );
 }
 
 impl IndirectCallLike for CallIndirect {
-    fn exact_signature(&self, ctx: &crate::IrContext) -> Option<crate::TypeRef> {
-        exact_indirect_signature(ctx, self.op_ref())
+    fn exact_signature(&self, ctx: &crate::IrContext) -> crate::TypeRef {
+        self.signature(ctx)
     }
 
-    fn set_exact_signature(&self, ctx: &mut crate::IrContext, signature: crate::TypeRef) -> bool {
-        set_indirect_call_signature(ctx, self.op_ref(), signature)
+    fn set_exact_signature(&self, ctx: &mut crate::IrContext, signature: crate::TypeRef) {
+        set_signature_attr(ctx, self.op_ref(), signature);
     }
 }
 
 impl IndirectCallLike for ReturnCallIndirect {
-    fn exact_signature(&self, ctx: &crate::IrContext) -> Option<crate::TypeRef> {
-        exact_indirect_signature(ctx, self.op_ref())
+    fn exact_signature(&self, ctx: &crate::IrContext) -> crate::TypeRef {
+        self.signature(ctx)
     }
 
-    fn set_exact_signature(&self, ctx: &mut crate::IrContext, signature: crate::TypeRef) -> bool {
-        set_indirect_call_signature(ctx, self.op_ref(), signature)
+    fn set_exact_signature(&self, ctx: &mut crate::IrContext, signature: crate::TypeRef) {
+        set_signature_attr(ctx, self.op_ref(), signature);
     }
 }
 
@@ -1282,28 +1282,6 @@ impl CallLike for ReturnCallIndirect {
     fn arg_operands<'a>(&self, ctx: &'a IrContext) -> &'a [ValueRef] {
         self.args(ctx)
     }
-}
-
-/// Attach an exact callable contract to a `wasm` indirect transfer.
-///
-/// Returns `false` without mutation when the operation is not a `wasm`
-/// indirect call or the supplied type is not a `wasm.func_sig` contract.
-pub fn set_indirect_call_signature(
-    ctx: &mut crate::IrContext,
-    op: crate::OpRef,
-    signature: crate::TypeRef,
-) -> bool {
-    if FuncSig::from_type_ref(ctx, signature).is_none()
-        || (CallIndirect::from_op(ctx, op).is_err()
-            && ReturnCallIndirect::from_op(ctx, op).is_err())
-    {
-        return false;
-    }
-    ctx.op_attrs_mut(op).insert(
-        INDIRECT_CALL_SIGNATURE_ATTR,
-        crate::Attribute::Type(signature),
-    );
-    true
 }
 
 impl crate::ops::Verify for RefUpcast {
@@ -1463,10 +1441,6 @@ mod tests {
     %result = wasm.call_indirect %table(%value) : (core.i32) -> core.i32
     wasm.return %result
   }
-  wasm.func @plain(%table: core.i32, %value: core.i32) -> core.i32 {
-    %result = "wasm.call_indirect"(%table, %value) : core.i32
-    wasm.return %result
-  }
   wasm.func @tail(%table: core.i32, %value: core.i32) -> core.nil {
     wasm.return_call_indirect %table(%value) : (core.i32) -> core.nil
   }
@@ -1481,21 +1455,17 @@ mod tests {
             ctx.block(ctx.region(body).blocks[0]).ops[0]
         };
         let ordinary = body_op(0);
-        let plain = body_op(1);
-        let tail = body_op(2);
-        let direct = body_op(3);
+        let tail = body_op(1);
+        let direct = body_op(2);
 
         for op in [ordinary, tail] {
             let indirect = DynIndirectCallLike::get(&ctx, op).expect("indirect call");
-            assert!(indirect.exact_signature(&ctx).is_some());
+            assert!(FuncSig::from_type_ref(&ctx, indirect.exact_signature(&ctx)).is_some());
             let call = DynCallLike::get(&ctx, op).expect("call");
             let operands = ctx.op_operands(op);
             assert_eq!(call.callable_for_callee(&ctx), Callee::Value(operands[0]));
             assert_eq!(call.arg_operands(&ctx), &operands[1..]);
         }
-        let plain_call = DynIndirectCallLike::get(&ctx, plain).expect("plain indirect call");
-        assert_eq!(plain_call.exact_signature(&ctx), None);
-        assert!(DynCallLike::get(&ctx, plain).is_some());
         assert!(DynIndirectCallLike::get(&ctx, direct).is_none());
 
         let printed = module.op().display(&ctx).to_string();

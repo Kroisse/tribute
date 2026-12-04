@@ -6,7 +6,7 @@ use crate::op_interface::{
     self, CallLike, CallableExit, CallableOwner, Callee, ControlFlowInterfaceError,
     IndirectCallLike,
 };
-use crate::ops::{DialectOp, DialectType};
+use crate::ops::DialectType;
 use crate::parser::{AsmParser, ParseResult};
 use crate::{Attribute, AttributeMap, IrContext, TypeDataBuilder, TypeRef};
 
@@ -682,12 +682,12 @@ impl CallLike for CallIndirect {
 }
 
 impl IndirectCallLike for CallIndirect {
-    fn exact_signature(&self, ctx: &crate::IrContext) -> Option<crate::TypeRef> {
-        indirect_call_signature(ctx, self.op_ref())
+    fn exact_signature(&self, ctx: &crate::IrContext) -> crate::TypeRef {
+        self.signature(ctx)
     }
 
-    fn set_exact_signature(&self, ctx: &mut crate::IrContext, signature: crate::TypeRef) -> bool {
-        set_indirect_call_signature(ctx, self.op_ref(), signature)
+    fn set_exact_signature(&self, ctx: &mut crate::IrContext, signature: crate::TypeRef) {
+        set_signature_attr(ctx, self.op_ref(), signature);
     }
 }
 
@@ -779,12 +779,12 @@ impl CallLike for TailCallIndirect {
 }
 
 impl IndirectCallLike for TailCallIndirect {
-    fn exact_signature(&self, ctx: &crate::IrContext) -> Option<crate::TypeRef> {
-        indirect_call_signature(ctx, self.op_ref())
+    fn exact_signature(&self, ctx: &crate::IrContext) -> crate::TypeRef {
+        self.signature(ctx)
     }
 
-    fn set_exact_signature(&self, ctx: &mut crate::IrContext, signature: crate::TypeRef) -> bool {
-        set_indirect_call_signature(ctx, self.op_ref(), signature)
+    fn set_exact_signature(&self, ctx: &mut crate::IrContext, signature: crate::TypeRef) {
+        set_signature_attr(ctx, self.op_ref(), signature);
     }
 }
 
@@ -854,33 +854,12 @@ impl CallableExit for Unreachable {
 
 impl CallableExit for Trap {}
 
-/// Attach an exact callable contract to a `func` indirect transfer.
-///
-/// Returns `false` without mutation when the operation is not a `func`
-/// indirect call or the supplied type is not a `func.func_sig` contract.
-pub fn set_indirect_call_signature(
-    ctx: &mut crate::IrContext,
-    op: crate::OpRef,
-    signature: crate::TypeRef,
-) -> bool {
-    if crate::dialect::func::FuncSig::from_type_ref(ctx, signature).is_none()
-        || (CallIndirect::from_op(ctx, op).is_err() && TailCallIndirect::from_op(ctx, op).is_err())
-    {
-        return false;
-    }
+fn set_signature_attr(ctx: &mut crate::IrContext, op: crate::OpRef, signature: crate::TypeRef) {
+    debug_assert!(FuncSig::from_type_ref(ctx, signature).is_some());
     ctx.op_attrs_mut(op).insert(
         INDIRECT_CALL_SIGNATURE_ATTR,
         crate::Attribute::Type(signature),
     );
-    true
-}
-
-/// Read the exact signature without assuming the operation passed its schema;
-/// interface queries must fail closed on malformed IR.
-fn indirect_call_signature(ctx: &crate::IrContext, op: crate::OpRef) -> Option<crate::TypeRef> {
-    ctx.op_attrs(op)
-        .get_type(INDIRECT_CALL_SIGNATURE_ATTR)
-        .filter(|&ty| FuncSig::from_type_ref(ctx, ty).is_some())
 }
 
 /// Remove the `func`-owned exact-signature attribute from copied metadata.
@@ -1108,29 +1087,6 @@ mod tests {
     }
 
     #[test]
-    fn indirect_call_signature_query_rejects_non_signature_types() {
-        let mut ctx = crate::IrContext::new();
-        let module = parse_test_module(
-            &mut ctx,
-            r#"core.module @test {
-  func.func @run(%callee: core.ptr, %value: core.i32) {
-    "func.call_indirect"(%callee, %value) {signature = core.i32}
-    "clif.call_indirect"(%callee, %value) {sig = core.i32}
-    "clif.return_call_indirect"(%callee, %value) {sig = core.i32}
-  }
-}"#,
-        );
-        let function = Func::from_op(&ctx, module.ops(&ctx)[0]).expect("function");
-        let ops = &ctx
-            .block(ctx.region(function.body_if_present(&ctx).unwrap()).blocks[0])
-            .ops;
-        for &op in ops {
-            let call = DynIndirectCallLike::get(&ctx, op).expect("indirect call");
-            assert_eq!(call.exact_signature(&ctx), None);
-        }
-    }
-
-    #[test]
     fn indirect_call_signature_recognizes_only_indirect_calls() {
         let mut ctx = crate::IrContext::new();
         let module = parse_test_module(
@@ -1165,7 +1121,7 @@ mod tests {
 
         for op in [ordinary_op, tail_op] {
             let indirect = DynIndirectCallLike::get(&ctx, op).expect("indirect call");
-            assert!(indirect.exact_signature(&ctx).is_some());
+            assert!(FuncSig::from_type_ref(&ctx, indirect.exact_signature(&ctx)).is_some());
             let call = DynCallLike::get(&ctx, op).expect("call");
             let operands = ctx.op_operands(op);
             assert_eq!(call.callable_for_callee(&ctx), Callee::Value(operands[0]));

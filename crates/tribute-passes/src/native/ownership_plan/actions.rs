@@ -768,7 +768,7 @@ impl ActionPlanner<'_> {
         let entries = match call.callable_for_callee(self.ir) {
             Callee::Value(_) => {
                 let signature = DynIndirectCallLike::get(self.ir, op)
-                .and_then(|call| call.exact_signature(self.ir))
+                .map(|call| call.exact_signature(self.ir))
                 .and_then(|ty| func::FuncSig::from_type_ref(self.ir, ty))
                 .ok_or_else(|| {
                     OwnershipPlanError::new(format!(

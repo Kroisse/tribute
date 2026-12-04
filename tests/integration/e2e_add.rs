@@ -704,7 +704,7 @@ fn test_closure_lowering() {
         assert_eq!(operands[env_index], callback);
         // The transfer's signature is the entry ABI, environment included.
         let signature = trunk_ir::op_interface::DynIndirectCallLike::get(&ctx, call)
-            .and_then(|call| call.exact_signature(&ctx))
+            .map(|call| call.exact_signature(&ctx))
             .and_then(|signature| func::FuncSig::from_type_ref(&ctx, signature))
             .expect("the callback transfer carries its entry signature");
         assert_eq!(signature.inputs(&ctx)[env_index], closure_ty);

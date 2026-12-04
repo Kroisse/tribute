@@ -446,9 +446,7 @@ fn source_data_indirect_calls_carry_their_exact_signature() {
             .map(|closure| closure.func_type(&ctx))
             .and_then(|ty| func::FuncSig::from_type_ref(&ctx, ty))
             .expect("the converted callee is a closure of its source callable");
-        let entry = call
-            .exact_signature(&ctx)
-            .and_then(|ty| func::FuncSig::from_type_ref(&ctx, ty))
+        let entry = func::FuncSig::from_type_ref(&ctx, call.exact_signature(&ctx))
             .expect("a converted transfer carries its entry signature");
         let hidden = usize::from(convention.needs_evidence());
         assert_eq!(
@@ -1455,7 +1453,7 @@ fn multiple_arms_for_one_ability_emit_one_dispatcher() {
     );
     for tail in tails {
         let signature = trunk_ir::op_interface::DynIndirectCallLike::get(&ctx, tail)
-            .and_then(|call| call.exact_signature(&ctx))
+            .map(|call| call.exact_signature(&ctx))
             .expect("every emitted CPS indirect tail has its exact closure contract");
         let callable = func::FuncSig::from_type_ref(&ctx, signature)
             .expect("the indirect tail signature is a func.func_sig");
@@ -1599,7 +1597,7 @@ fn textual_zero_result_cps_and_direct_scf_branches_lower() {
     );
     for tail in tails {
         let signature = trunk_ir::op_interface::DynIndirectCallLike::get(&ctx, tail)
-            .and_then(|call| call.exact_signature(&ctx))
+            .map(|call| call.exact_signature(&ctx))
             .expect("every emitted CPS indirect tail has its exact closure contract");
         let callable = func::FuncSig::from_type_ref(&ctx, signature)
             .expect("the indirect tail signature is a func.func_sig");
@@ -1646,10 +1644,7 @@ fn textual_zero_result_cps_and_direct_scf_branches_lower() {
     assert!(!lowered.contains("closure.new"), "{lowered}");
     let mut exact_transfers = 0;
     let _ = trunk_ir::walk::walk_op::<()>(&ctx, module.op(), &mut |op| {
-        if trunk_ir::op_interface::DynIndirectCallLike::get(&ctx, op)
-            .and_then(|call| call.exact_signature(&ctx))
-            .is_some()
-        {
+        if trunk_ir::op_interface::DynIndirectCallLike::is_implemented(&ctx, op) {
             exact_transfers += 1;
         }
         std::ops::ControlFlow::Continue(trunk_ir::walk::WalkAction::Advance)

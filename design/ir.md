@@ -1194,7 +1194,8 @@ interface를 통해 같은 contract를 보존한다. Callee 값과 인자는 모
 `CallLike`가 답하고, `IndirectCallLike`는 exact signature만 답한다. 각 dialect는
 attribute spelling과
 accessor를 소유한다 (`func`와 `wasm`은 필수 `signature`,
-`clif`는 필수 `sig`).
+`clif`는 필수 `sig`). Signature는 schema가 요구하므로 interface는 schema를 통과한
+IR에서만 묻고 signature를 그대로 돌려준다.
 Generic consumer는 다른 dialect의 attribute key 대신 interface를 query한다.
 Interface를 구현하지 않는 operation에는 exact signature가 없으며, erased callee나
 result operand로 이를 추론해서는 안 된다.

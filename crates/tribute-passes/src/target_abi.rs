@@ -189,21 +189,13 @@ pub(crate) fn lower_cps_signatures_to_physical(
         let original_attributes = converter.ctx.op(op).attributes.clone();
         let mut converted_attributes = original_attributes.clone();
         let indirect = DynIndirectCallLike::get(converter.ctx, op);
-        let indirect_signature = indirect.and_then(|call| call.exact_signature(converter.ctx));
-        if let Some(signature) = indirect_signature {
+        if let Some(signature) = indirect.map(|call| call.exact_signature(converter.ctx)) {
             let convention = exact_convention(converter.ctx, op)?.ok_or_else(|| {
                 TargetAbiError::new(
                     "target ABI: indirect callable signature has no convention metadata",
                 )
             })?;
             let signature = converter.convert_callable(signature, convention)?;
-            if !func::CallIndirect::matches(converter.ctx, op)
-                && !func::TailCallIndirect::matches(converter.ctx, op)
-            {
-                return Err(TargetAbiError::new(
-                    "target ABI: indirect callable signature cannot be set",
-                ));
-            }
             func::remove_indirect_call_signature(converter.ctx, &mut converted_attributes);
             indirect_signatures.push((op, signature));
         }
@@ -293,10 +285,9 @@ pub(crate) fn lower_cps_signatures_to_physical(
             .remove_calling_convention(ctx);
     }
     for (op, signature) in indirect_signatures {
-        assert!(
-            DynIndirectCallLike::get(ctx, op)
-                .is_some_and(|call| call.set_exact_signature(ctx, signature))
-        );
+        DynIndirectCallLike::get(ctx, op)
+            .expect("an indirect call")
+            .set_exact_signature(ctx, signature);
     }
     for (block, index, ty) in block_args {
         ctx.set_block_arg_type(block, index, ty);
@@ -1461,19 +1452,10 @@ fn validate_transfers(
         let Some(call) = DynIndirectCallLike::get(ctx, op) else {
             continue;
         };
-        let signature = call.exact_signature(ctx);
-        let convention = exact_convention(ctx, op)?;
-        // An invalid signature attribute is rejected below, not skipped.
-        let has_signature = ctx.op_attrs(op).contains_key("signature");
-        if !has_signature && convention.is_none() {
-            continue;
-        }
-        let convention = convention.ok_or_else(|| {
+        let convention = exact_convention(ctx, op)?.ok_or_else(|| {
             TargetAbiError::new("target ABI: indirect signature has no convention metadata")
         })?;
-        // The interface yields only valid `func.func_sig` contracts.
-        let callable = signature
-            .and_then(|signature| func::FuncSig::from_type_ref(ctx, signature))
+        let callable = func::FuncSig::from_type_ref(ctx, call.exact_signature(ctx))
             .expect("a schema-valid indirect transfer declares a func signature");
         let signature = callable.as_type_ref();
         let transfer = DynCallLike::get(ctx, op).expect("an indirect call implements CallLike");
@@ -2196,7 +2178,7 @@ mod tests {
             if func::CallIndirect::matches(&ctx, op) {
                 assert!(ctx.op_result_types(op).is_empty());
                 let signature = DynIndirectCallLike::get(&ctx, op)
-                    .and_then(|call| call.exact_signature(&ctx))
+                    .map(|call| call.exact_signature(&ctx))
                     .unwrap();
                 assert!(
                     func::FuncSig::from_type_ref(&ctx, signature)
@@ -2274,7 +2256,7 @@ mod tests {
         let body = run.body_if_present(&ctx).unwrap();
         let indirect = ctx.block(ctx.region(body).blocks[0]).ops[0];
         let signature = DynIndirectCallLike::get(&ctx, indirect)
-            .and_then(|call| call.exact_signature(&ctx))
+            .map(|call| call.exact_signature(&ctx))
             .unwrap();
         ctx.op_attrs_mut(indirect)
             .insert("unrelated_callable_metadata", Attribute::Type(signature));

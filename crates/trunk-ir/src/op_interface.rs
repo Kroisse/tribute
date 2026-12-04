@@ -366,14 +366,17 @@ pub trait CallLike: DialectOp {
 
 /// The exact signature of an indirect call, which also implements `CallLike`.
 ///
-/// An exact signature is optional on otherwise valid ordinary indirect
-/// transfers. When it is absent, consumers must not reconstruct a contract
+/// The schema of each implementing operation requires the signature, a
+/// function signature type of the operation's dialect, so queries assume the
+/// operation satisfies its schema. Consumers do not reconstruct the contract
 /// from erased operands or operation result types.
 #[op_interface]
 pub trait IndirectCallLike: DialectOp {
-    fn exact_signature(&self, ctx: &IrContext) -> Option<TypeRef>;
+    fn exact_signature(&self, ctx: &IrContext) -> TypeRef;
 
-    fn set_exact_signature(&self, ctx: &mut IrContext, signature: TypeRef) -> bool;
+    /// Replace the signature with `signature`, which must be a function
+    /// signature type of the operation's dialect.
+    fn set_exact_signature(&self, ctx: &mut IrContext, signature: TypeRef);
 }
 
 /// Block branch semantics.

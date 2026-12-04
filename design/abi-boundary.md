@@ -223,7 +223,9 @@ arity, 빈 결과 목록에서 소실된 의미를 복원하지 않는다. 의�
 물리 속성으로 복제하는 것도 허용하지 않는다.
 
 출구 검증기는 operation, callable type, alias, 중첩 type 속성, block 인자와 그
-속성을 재귀적으로 검사한다. 속성 값 안의 dictionary key도 깊이와 관계없이 같은
+속성을 재귀적으로 검사한다. 각 operation은 debug checkpoint처럼 선언적 schema와
+선언한 flag의 검증을 먼저 통과해야 하며, 정의와 간접 호출의 exact signature는 이
+schema가 요구한다. 속성 값 안의 dictionary key도 깊이와 관계없이 같은
 규칙으로 분류한다. 금지 목록뿐 아니라 보존 목록에도 없는 언어 전용
 `tribute.*` 속성은 분류되지 않은 metadata로 보고한다. 새 언어 전용 속성은 금지 또는
 보존 중 하나로 분류된 뒤에만 출구를 넘을 수 있다. 입력과 결과 타입이 같은

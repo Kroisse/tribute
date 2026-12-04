@@ -74,8 +74,8 @@ pub(crate) fn exact_call_indirect_signature(
     op: OpRef,
 ) -> CompilationResult<TypeRef> {
     let signature = DynIndirectCallLike::get(ctx, op)
-        .and_then(|call| call.exact_signature(ctx))
-        .expect("schema-verified indirect call has a signature attribute");
+        .expect("an indirect call")
+        .exact_signature(ctx);
     exact_call_indirect_signature_with(ctx, op, signature)
 }
 
@@ -142,8 +142,8 @@ pub(crate) fn exact_return_call_indirect_signature(
     op: OpRef,
 ) -> CompilationResult<TypeRef> {
     let signature = DynIndirectCallLike::get(ctx, op)
-        .and_then(|call| call.exact_signature(ctx))
-        .expect("schema-verified indirect call has a signature attribute");
+        .expect("an indirect call")
+        .exact_signature(ctx);
     exact_return_call_indirect_signature_with(ctx, op, signature, &|ty| ty)
 }
 

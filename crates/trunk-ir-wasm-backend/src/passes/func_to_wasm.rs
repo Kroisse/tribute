@@ -24,7 +24,6 @@ use trunk_ir::SymbolPath;
 use trunk_ir::context::{IrContext, OperationDataBuilder};
 use trunk_ir::dialect::func;
 use trunk_ir::dialect::wasm as wasm_dialect;
-use trunk_ir::op_interface::IndirectCallLike;
 use trunk_ir::ops::{DialectOp, DialectType};
 use trunk_ir::refs::{OpRef, TypeRef};
 use trunk_ir::rewrite::{
@@ -465,7 +464,7 @@ impl OpRewritePattern for FuncCallIndirectPattern {
         let args = call.args(ctx).to_vec();
         let result_types = rewriter.result_types(ctx, op);
 
-        let signature = call.exact_signature(ctx)?;
+        let signature = call.signature(ctx);
         let signature = convert_to_wasm_func_type(ctx, signature, rewriter.type_converter())?;
         // Validate the replacement's converted results against the retained
         // physical contract before mutating the operation.
@@ -559,7 +558,7 @@ impl OpRewritePattern for FuncTailCallIndirectPattern {
         // arguments have already reached their Wasm representations. Convert
         // the attribute with the shared signature converter before validating
         // it; never derive a replacement signature from the operands.
-        let signature = tail.exact_signature(ctx)?;
+        let signature = tail.signature(ctx);
         let signature = convert_to_wasm_func_type(ctx, signature, rewriter.type_converter())?;
 
         let mut converted_attrs = ctx.op(op).attributes.clone();
