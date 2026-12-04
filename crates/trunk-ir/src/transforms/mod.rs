@@ -4,6 +4,7 @@
 //! leveraging use-chains for efficient dead code detection and RAUW for
 //! value remapping.
 
+pub mod boolean_signed;
 pub mod call_graph;
 pub mod canonicalize;
 pub mod dce;
