@@ -324,35 +324,53 @@ impl DynCallableExit {
     }
 }
 
-/// Direct-call semantics supplied by a generated operation wrapper.
-///
-/// The callee is the one symbol reference of the operation that transfers
-/// control to its target. Any other reference takes the target's address.
-///
-/// Queries assume the operation satisfies its schema, so an implementation
-/// reads its callee through the wrapper's generated accessor.
-#[op_interface]
-pub trait CallLike: DialectOp {
-    fn direct_callee<'a>(&self, ctx: &'a IrContext) -> &'a SymbolPath;
+/// What a call transfers control to, as MLIR's `CallInterfaceCallable` is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Callee<'a> {
+    /// The definition a direct call names. It is the one symbol reference of
+    /// the operation that is a call; any other reference takes its target's
+    /// address.
+    Symbol(&'a SymbolPath),
+    /// The value an indirect call calls, such as a function pointer, a
+    /// closure, or a table index.
+    Value(ValueRef),
 }
 
-/// Semantic accessors for indirect calls.
+impl<'a> Callee<'a> {
+    pub fn symbol(self) -> Option<&'a SymbolPath> {
+        match self {
+            Callee::Symbol(path) => Some(path),
+            Callee::Value(_) => None,
+        }
+    }
+
+    pub fn value(self) -> Option<ValueRef> {
+        match self {
+            Callee::Symbol(_) => None,
+            Callee::Value(value) => Some(value),
+        }
+    }
+}
+
+/// A call or tail call, direct or indirect, as MLIR's `CallOpInterface` is.
+///
+/// Queries assume the operation satisfies its schema, so an implementation
+/// reads its callee and arguments through the wrapper's generated accessors.
+#[op_interface]
+pub trait CallLike: DialectOp {
+    fn callable_for_callee<'a>(&self, ctx: &'a IrContext) -> Callee<'a>;
+
+    /// The arguments supplied to the callee, excluding an indirect callee.
+    fn arg_operands<'a>(&self, ctx: &'a IrContext) -> &'a [ValueRef];
+}
+
+/// The exact signature of an indirect call, which also implements `CallLike`.
 ///
 /// An exact signature is optional on otherwise valid ordinary indirect
 /// transfers. When it is absent, consumers must not reconstruct a contract
 /// from erased operands or operation result types.
 #[op_interface]
 pub trait IndirectCallLike: DialectOp {
-    /// The erased runtime callee or table-index value.
-    fn indirect_callee(&self, ctx: &IrContext) -> Option<ValueRef> {
-        ctx.op_operands(self.op_ref()).first().copied()
-    }
-
-    /// The arguments supplied to the transfer, excluding its callee.
-    fn indirect_arguments<'a>(&self, ctx: &'a IrContext) -> Option<&'a [ValueRef]> {
-        ctx.op_operands(self.op_ref()).get(1..)
-    }
-
     fn exact_signature(&self, ctx: &IrContext) -> Option<TypeRef>;
 
     fn set_exact_signature(&self, ctx: &mut IrContext, signature: TypeRef) -> bool;

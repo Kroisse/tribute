@@ -504,7 +504,7 @@ Each method takes `&self`, then the context (`&IrContext` or
 `&mut IrContext`), and may be generic over lifetimes only; default bodies
 are dispatched like other methods. A result borrowed from the context names
 the context's lifetime, since elision would tie it to `&self`, as
-`direct_callee` does below. The trait hooks a declaration opts into, such as
+`arg_operands` does below. The trait hooks a declaration opts into, such as
 `Verify` and `OpAsmFormat`, take `&self` the same way. `#[implements(..)]`
 registers the implementation by the operation's name, and a missing `impl`
 is reported at its entry. The paths resolve where the `#[dialect]` module is declared.
@@ -531,8 +531,8 @@ such as `DynRegionBranch::value_transfer(ctx, op, point, successor)` and
 directly, getting the handle once when they ask it several things:
 
 ```rust
-let call = DynIndirectCallLike::get(ctx, op)?;
-let (callee, signature) = (call.indirect_callee(ctx)?, call.exact_signature(ctx));
+let call = DynCallLike::get(ctx, op)?;
+let (callee, args) = (call.callable_for_callee(ctx), call.arg_operands(ctx));
 ```
 
 Any crate can declare an interface; an implementation follows the orphan
@@ -833,20 +833,24 @@ A compiler-owned runtime item is identified by its canonical path under
 dictionary through `tribute_ir::metadata`. See
 [the runtime module](../../design/modules.md#compiler-소유-runtime-모듈).
 
-A direct call operation implements the `CallLike`
+A call operation implements the `CallLike`
 [operation interface](#operation-interfaces), declared with
 `#[implements(CallLike)]`, so analyses can tell its callee
-from an address reference. Each implementation names its callee through the
-wrapper's accessor:
+from an address reference. Each implementation names its callee and arguments
+through the wrapper's accessors:
 
 ```rust
 impl CallLike for Call {
-    fn direct_callee<'a>(&self, ctx: &'a IrContext) -> &'a SymbolPath {
-        self.callee(ctx)
+    fn callable_for_callee<'a>(&self, ctx: &'a IrContext) -> Callee<'a> {
+        Callee::Symbol(self.callee(ctx))
+    }
+
+    fn arg_operands<'a>(&self, ctx: &'a IrContext) -> &'a [ValueRef] {
+        self.args(ctx)
     }
 }
 
-let callee = DynCallLike::get(ctx, op).map(|call| call.direct_callee(ctx));
+let callee = DynCallLike::get(ctx, op).and_then(|call| call.callable_for_callee(ctx).symbol());
 ```
 
 Every other reference an operation holds takes its target's address, which

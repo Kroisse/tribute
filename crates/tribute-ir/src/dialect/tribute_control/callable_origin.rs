@@ -5,7 +5,6 @@
 use itertools::Itertools;
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use trunk_ir::op_flag::OpFlag;
-use trunk_ir::op_interface::CallLike;
 use trunk_ir::ops::{DialectOp, DialectType};
 use trunk_ir::refs::{OpRef, RegionRef, TypeRef, ValueDef, ValueRef};
 use trunk_ir::symbol_table::{SymbolTable, qualified_name};
@@ -368,7 +367,7 @@ impl CallableResultOrigin for FuncRef {
 }
 
 impl CallableResultOrigin for Call {
-    // The callee is read through `CallLike` once the call's structure
+    // The callee is read through its accessor once the call's structure
     // satisfies its schema.
     fn result_is_callable_origin<'q>(
         &self,
@@ -380,7 +379,7 @@ impl CallableResultOrigin for Call {
             .schema
             .verify_structure(ctx, self.op_ref())
             .is_empty()
-            && query.names_verified_function(ctx, self.op_ref(), self.direct_callee(ctx))
+            && query.names_verified_function(ctx, self.op_ref(), self.callee(ctx))
     }
 }
 

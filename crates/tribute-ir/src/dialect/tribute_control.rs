@@ -21,7 +21,8 @@ use trunk_ir::analysis::AnalysisCache;
 use trunk_ir::dialect::core;
 use trunk_ir::op_def::OpDef;
 use trunk_ir::op_interface::{
-    CallLike, CallableExit, DynCallableExit, DynRegionBranch, RegionBranchPoint, RegionSuccessor,
+    CallLike, CallableExit, Callee, DynCallableExit, DynRegionBranch, RegionBranchPoint,
+    RegionSuccessor,
 };
 use trunk_ir::op_schema::OpSchema;
 use trunk_ir::ops::{DialectOp, DialectType};
@@ -517,7 +518,7 @@ mod tribute_control {
     #[verify]
     #[asm_format(callee "(" args ")" attr_dict ":" signature(callee))]
     #[flags(SourceCallIndirect)]
-    #[implements(CallableResultOrigin)]
+    #[implements(CallLike, CallableResultOrigin)]
     fn call_indirect<S: FuncSig>(
         evidence_plan: Option<Attr<[EvidenceStep]>>,
         callee: Value<S>,
@@ -612,7 +613,7 @@ mod tribute_control {
     #[verify]
     #[asm_format(callee "(" args ")" attr_dict ":" signature(callee))]
     #[flags(SourceTailCallIndirect, Terminator)]
-    #[implements(CallableExit, LocalValidation)]
+    #[implements(CallLike, CallableExit, LocalValidation)]
     fn tail_call_indirect<S: FuncSig>(callee: Value<S>, args: Values<S::Inputs>) {}
 
     /// Return the enclosing callable's logical result.
