@@ -1,0 +1,14 @@
+---
+source: crates/trunk-ir/src/transforms/boolean_signed.rs
+expression: output
+---
+core.module @test {
+  func.func @f(%0: core.i1, %1: core.i1) -> core.i1 {
+      %2 = arith.constant true : core.i1
+      %3 = arith.xori %0, %2 : core.i1
+      %4 = arith.andi %1, %3 : core.i1
+      %5 = arith.divui %0, %4 : core.i1
+      %6 = arith.remui %5, %1 : core.i1
+      func.return %6
+  }
+}

@@ -23,6 +23,9 @@ use trunk_ir::refs::{OpRef, TypeRef};
 use trunk_ir::rewrite::{
     Module, OpRewritePattern, PatternApplicator, PatternRewriter, RewritePattern, TypeConverter,
 };
+use trunk_ir::transforms::boolean_signed::{
+    BooleanDivsiPattern, BooleanRemsiPattern, BooleanShrsiPattern,
+};
 use trunk_ir::types::Attribute;
 
 /// Lower arith dialect to wasm dialect using arena IR.
@@ -30,6 +33,13 @@ use trunk_ir::types::Attribute;
 /// The `type_converter` parameter allows language-specific backends to provide
 /// their own type conversion rules.
 pub fn lower(ctx: &mut IrContext, module: Module, type_converter: TypeConverter) {
+    // Signed boolean arithmetic becomes the unsigned arithmetic that reads
+    // a `core.i1` held as 0 or 1.
+    PatternApplicator::new(TypeConverter::new())
+        .add_pattern(BooleanDivsiPattern)
+        .add_pattern(BooleanRemsiPattern)
+        .add_pattern(BooleanShrsiPattern)
+        .apply_partial(ctx, module);
     let applicator = PatternApplicator::new(type_converter)
         .add_pattern(ArithIndexPattern)
         .add_pattern(ArithConstPattern)
@@ -1293,6 +1303,40 @@ core.module @test {
             .filter(|op| output.contains(&format!("wasm.{op}")))
             .collect();
         assert_eq!(ops.len(), 4, "{output}");
+    }
+
+    #[test]
+    fn signed_boolean_arithmetic_lowers_to_unsigned_instructions() {
+        let mut ctx = IrContext::new();
+        let module = parse_test_module(
+            &mut ctx,
+            r#"core.module @test {
+  func.func @f(%a: core.i1, %b: core.i1) -> core.i1 {
+    %d = arith.divsi %a, %b : core.i1
+    %r = arith.remsi %d, %b : core.i1
+    %s = arith.shrsi %r, %b : core.i1
+    func.return %s
+  }
+}"#,
+        );
+
+        lower(&mut ctx, module, TypeConverter::new());
+
+        // The divisor `%b & ~%a` is zero exactly when the signed division traps.
+        assert_eq!(
+            module.op().display(&ctx).to_string(),
+            r#"core.module @test {
+  func.func @f(%0: core.i1, %1: core.i1) -> core.i1 {
+      %2 = wasm.i32_const 1 : core.i1
+      %3 = wasm.i32_xor %0, %2 : core.i1
+      %4 = wasm.i32_and %1, %3 : core.i1
+      %5 = wasm.i32_div_u %0, %4 : core.i1
+      %6 = wasm.i32_rem_u %5, %1 : core.i1
+      func.return %6
+  }
+}
+"#
+        );
     }
 
     #[test]

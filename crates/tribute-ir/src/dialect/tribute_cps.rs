@@ -14,7 +14,7 @@
 use trunk_ir::IrContext;
 use trunk_ir::attr_kind::{Dict, SymbolRef};
 use trunk_ir::op_flag::{IsolatedFromAbove, OpFlag, Pure, Terminator};
-use trunk_ir::op_interface::CallableExit;
+use trunk_ir::op_interface::{CallLike, CallableExit, Callee};
 use trunk_ir::ops::DialectOp;
 use trunk_ir::refs::{RegionRef, ValueRef};
 
@@ -312,7 +312,7 @@ mod tribute_cps {
     #[verify]
     #[asm_format(callee "(" args ")" attr_dict ":" signature(callee))]
     #[flags(SourceCallIndirect)]
-    #[implements(CallableResultOrigin)]
+    #[implements(CallLike, CallableResultOrigin)]
     fn call_indirect<S: FuncSig>(
         convention: Attr<CallingConvention>,
         evidence_plan: Option<Attr<[EvidenceStep]>>,
@@ -355,7 +355,7 @@ mod tribute_cps {
     #[verify]
     #[asm_format(callee "(" args ")" attr_dict ":" signature(callee))]
     #[flags(SourceTailCallIndirect, Terminator)]
-    #[implements(CallableExit, LocalValidation)]
+    #[implements(CallLike, CallableExit, LocalValidation)]
     fn tail_call_indirect<S: FuncSig>(
         convention: Attr<CallingConvention>,
         callee: Value<S>,
@@ -759,6 +759,26 @@ impl trunk_ir::asm_format::OpAsmFormat for Lambda {
 }
 
 impl CallableExit for TailCallIndirect {}
+
+impl CallLike for CallIndirect {
+    fn callable_for_callee<'a>(&self, ctx: &'a IrContext) -> Callee<'a> {
+        Callee::Value(self.callee(ctx))
+    }
+
+    fn arg_operands<'a>(&self, ctx: &'a IrContext) -> &'a [ValueRef] {
+        self.args(ctx)
+    }
+}
+
+impl CallLike for TailCallIndirect {
+    fn callable_for_callee<'a>(&self, ctx: &'a IrContext) -> Callee<'a> {
+        Callee::Value(self.callee(ctx))
+    }
+
+    fn arg_operands<'a>(&self, ctx: &'a IrContext) -> &'a [ValueRef] {
+        self.args(ctx)
+    }
+}
 
 /// As `tribute_control.func`.
 impl trunk_ir::op_interface::SymbolDefinition for Func {

@@ -93,7 +93,7 @@ fn dialect_impl(
 /// `&mut IrContext`); methods may be generic over lifetimes only. A result
 /// borrowed from the context names the context's lifetime, since elision
 /// would tie it to `&self`:
-/// `fn direct_callee<'a>(&self, ctx: &'a IrContext) -> &'a SymbolPath`.
+/// `fn arg_operands<'a>(&self, ctx: &'a IrContext) -> &'a [ValueRef]`.
 /// Default bodies are kept and dispatched like any other method.
 ///
 /// ## Generated code

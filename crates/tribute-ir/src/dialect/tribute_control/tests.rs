@@ -225,6 +225,26 @@ fn control_ops(ctx: &IrContext, module: Module, name: trunk_ir::OpName) -> Vec<O
     matches
 }
 
+#[test]
+fn calls_name_their_callee_and_arguments() {
+    use trunk_ir::op_interface::{Callee, DynCallLike};
+
+    let (ctx, module) = parse_fixture(VALID_CONTROL_MODULE);
+    let direct = control_op(&ctx, module, Call::NAME);
+    let call = DynCallLike::get(&ctx, direct).expect("a call");
+    assert_eq!(
+        call.callable_for_callee(&ctx).symbol(),
+        Some(&SymbolPath::new(["id"]))
+    );
+    assert_eq!(call.arg_operands(&ctx), ctx.op_operands(direct));
+
+    let indirect = control_op(&ctx, module, CallIndirect::NAME);
+    let call = DynCallLike::get(&ctx, indirect).expect("a call");
+    let operands = ctx.op_operands(indirect);
+    assert_eq!(call.callable_for_callee(&ctx), Callee::Value(operands[0]));
+    assert_eq!(call.arg_operands(&ctx), &operands[1..]);
+}
+
 fn control_op(ctx: &IrContext, module: Module, name: trunk_ir::OpName) -> OpRef {
     let matches = control_ops(ctx, module, name);
     assert_eq!(
@@ -3394,6 +3414,26 @@ fn evidence_plans_with_row_tails_validate_and_round_trip() {
 }
 
 #[test]
+fn evidence_plans_with_fresh_tails_validate_and_round_trip() {
+    let plan = "[{tails = [[{fresh = unit}, {push = @State}], [{fresh = unit}]]}]";
+    let (ctx, module) = parse_fixture(&evidence_plan_module(plan, "[{mask = @State}]"));
+    let result = validate_local(&ctx, module);
+    assert!(result.errors.is_empty(), "{result}");
+    let call = Call::from_op(&ctx, control_op(&ctx, module, Call::NAME)).unwrap();
+    let steps: Vec<_> = call.evidence_plan(&ctx).unwrap().collect();
+    let [EvidenceStep::Tails(tails)] = steps.as_slice() else {
+        panic!("unexpected plan: {steps:?}");
+    };
+    assert!(matches!(
+        tails[0].as_slice(),
+        [EvidenceStep::Fresh, EvidenceStep::Push(_)]
+    ));
+    assert_eq!(tails[1], [EvidenceStep::Fresh]);
+    let printed = module.op().display(&ctx).to_string();
+    assert!(printed.contains(plan), "{printed}");
+}
+
+#[test]
 fn evidence_plan_verifier_rejects_malformed_selections() {
     for (call, handle, expected) in [
         ("[]", "[{mask = @State}]", "evidence_plan must not be empty"),
@@ -3405,8 +3445,14 @@ fn evidence_plan_verifier_rejects_malformed_selections() {
         (
             "[{keep = @State}]",
             "[{mask = @State}]",
-            "must be mask, dup, select, push, or tails, found keep",
+            "must be mask, dup, select, fresh, push, or tails, found keep",
         ),
+        (
+            "[{mask = @State}, {fresh = unit}]",
+            "[{mask = @State}]",
+            "fresh must be the first step",
+        ),
+        ("[{fresh = 0}]", "[{mask = @State}]", "fresh takes no value"),
         (
             "[{mask = @State}, {select = 0}]",
             "[{mask = @State}]",
@@ -3440,7 +3486,7 @@ fn evidence_plan_verifier_rejects_malformed_selections() {
         (
             "[{outer = @State}]",
             "[{mask = @State}]",
-            "must be mask, dup, select, push, or tails, found outer",
+            "must be mask, dup, select, fresh, push, or tails, found outer",
         ),
         (
             "[{mask = core.i32}]",

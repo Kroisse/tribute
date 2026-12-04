@@ -22,7 +22,7 @@ use std::ops::ControlFlow;
 
 use trunk_ir::SymbolPath;
 use trunk_ir::context::{IrContext, OperationDataBuilder};
-use trunk_ir::dialect::func::{self, CallLike, TailCallLike};
+use trunk_ir::dialect::func;
 use trunk_ir::dialect::wasm as wasm_dialect;
 use trunk_ir::op_interface::IndirectCallLike;
 use trunk_ir::ops::{DialectOp, DialectType};
@@ -462,7 +462,7 @@ impl OpRewritePattern for FuncCallIndirectPattern {
         let op = call.op_ref();
         let loc = ctx.op(op).location;
         let callee = call.callee(ctx);
-        let args = CallLike::call_args(&call, ctx).to_vec();
+        let args = call.args(ctx).to_vec();
         let result_types = rewriter.result_types(ctx, op);
 
         let signature = call.exact_signature(ctx)?;
@@ -584,11 +584,7 @@ impl OpRewritePattern for FuncTailCallIndirectPattern {
         }
 
         let callee = tail.callee(ctx);
-        let args = CallLike::call_args(&tail, ctx).to_vec();
-        rewriter.ensure(
-            TailCallLike::is_resultless(&tail, ctx),
-            "tail call has results",
-        )?;
+        let args = tail.args(ctx).to_vec();
 
         let loc = ctx.op(op).location;
         let new_op = wasm_dialect::ReturnCallIndirect::operands(callee, args)

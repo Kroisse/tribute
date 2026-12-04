@@ -766,6 +766,10 @@ Wasm에는 `i8`과 `i16` 값 타입이 없다. `core.i8`과 `core.i16` 값은 `i
 `i32.and 1`을 적용하고, `core.i1` 상수는 0 또는 1로 낮춘다. `wasm.i32.add`는
 `core.i32` operand만 받으므로 `core.i1`의 `addi`는 낮추지 않는다. `core.i1`의
 부호 있는 순서 비교는 방향을 뒤집은 부호 없는 비교(`slt`는 `i32.gt_u`)로 낮춘다.
+`core.i1`의 `divsi`, `remsi`, `shrsi`는 [Cranelift 백엔드](cranelift-backend.md#cranelift-정수보다-좁은-정수)와
+같은 부호 없는 연산으로 바꿔 써서 `i32.div_u`, `i32.rem_u`, `i32.and`/`i32.xor`로
+낮추고, `shrsi`는 명령 없이 `value`를 낸다. `divsi`의 overflow는 0으로 나누기
+trap이 된다.
 그 밖에 부호 있는 해석이 필요한 연산은 [Cranelift 백엔드](cranelift-backend.md#cranelift-정수보다-좁은-정수)와
 같이 부호 확장한 값으로 계산하거나, 낮추지 않고 변환 경계에서 거부한다.
 
