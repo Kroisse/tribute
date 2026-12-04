@@ -1241,7 +1241,7 @@ operation은 `core.array`를 받지 않으며, 어느 target도 `core.array`를 
 새 값으로 내며, operand 배열은 그대로다. 범위를 바꾼 배열은 `adt.array_splice`가 낸다.
 
 `adt`의 배열 operation은 target이 객체를 회수하는 방식을 가정하지 않는다.
-Native RC가 배열 object에 두는 ownership 규칙과 순환 제약은
+RC가 배열 object에 두는 ownership 규칙과 순환 제약은
 [rc.md](rc.md#비순환-object-그래프)가 정한다.
 
 `adt.array_get`과 `adt.array_set`의 index, `adt.array_splice`의 `start`와 `end`,
@@ -1395,7 +1395,7 @@ struct와 배열 operation으로 내린다.
 표현 선택 뒤에도 unboxed 타입의 값은 `adt` struct 값이며, ownership 계획은 그 값을
 unit 하나 이하를 가진 값 하나로 본다. Target lowering의 scalarization이 이 값을 leaf로
 쪼갠다. Native와 Wasm의 linear memory 표현에서는 ownership 계획과 RC materialization
-뒤에, WasmGC 표현에서는 signature 변환 앞에 둔다([pipeline](lowering.md#native-lowering)).
+뒤에, WasmGC 표현에서는 signature 변환 앞에 둔다([pipeline](lowering.md#ownership-planning)).
 
 - SSA에서는 필드마다 값 하나로 쪼갠다. 매개변수, 결과, block 인자, structured
   control의 결과가 모두 그렇다. 결과를 쪼갠 callable은 결과를 여러 개 가진다.
@@ -1485,7 +1485,7 @@ Signature나 필드에서만 참조하는 nominal 인스턴스도 의존 layout�
 
 CPS, closure, target ABI 변환은 layout의 필드 타입을
 [nominal layout 변환](#nominal-layout-변환) 규칙으로 변환하고, 게시된
-alias도 변환한 키로 바꾼다. Native ownership 검사는 IR에서 도달하는 layout만
+alias도 변환한 키로 바꾼다. Ownership 검사는 IR에서 도달하는 layout만
 사용하며, interner 전체 검색이나 이름의 일부를 맞추는 방식으로 layout을 추정하지
 않는다.
 

@@ -47,13 +47,14 @@ Target lowering은 도달 가능한 함수에만 적용한다. Shared middle-end
 
 일반 inlining은 지원되는 single-block, `cf` 없는 함수만 변환한다. 효과 호출을
 인라인해도 operation declaration이나 handler의 의미를 다시 추론하지 않는다.
-선택적인 native RC 정책과 materialization 순서는 [rc.md](rc.md)를 따른다.
+선택적인 RC 정책과 materialization 순서는 [rc.md](rc.md)를 따른다.
 
-## 선택 가능한 native 정책
+## 선택 가능한 RC 정책
 
-`OptimizationOptions`는 active native pipeline이 소비하는 정책만 노출한다.
+`OptimizationOptions`는 RC를 쓰는 target의 pipeline이 소비하는 정책만 노출한다. 두
+target이 같은 ownership 계획을 쓰므로 같은 정책을 읽는다.
 `production()`과 `baseline()`은 같은 frontend와 shared legalization을 실행한다.
-Baseline은 다음 native 최적화만 끈다.
+Baseline은 다음 RC 최적화만 끈다.
 
 | 정책 | Baseline | Production |
 | ---- | -------- | ---------- |

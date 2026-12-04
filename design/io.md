@@ -168,8 +168,9 @@ target pipeline 이전에는 제거된다. Shared contract는 target ABI를 포�
 ### Wasm Runtime Boundary
 
 Wasm의 linear memory 표현에서 `Bytes`의 byte 배열은 linear memory에 있다
-([wasm-backend.md](wasm-backend.md#bytes와-배열)). `fd_write`의 iovec은 slice의
-주소와 길이를 그대로 가리키고, `print_line`이 붙이는 `\n`은 별도의 iovec으로 둔다.
+([wasm-backend.md](wasm-backend.md#bytes와-배열)). `tribute_io.write`의 lowering은
+byte 배열을 호출 동안 빌리고, `fd_write`의 iovec은 빌린 slice의 주소와 길이를 그대로
+가리키며, `print_line`이 붙이는 `\n`은 별도의 iovec으로 둔다.
 Byte를 복사하지 않는다. 아래 partial write, interrupt, pointer 수명과 single-threaded
 규칙은 이 표현에도 같이 적용된다.
 

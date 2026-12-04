@@ -87,8 +87,11 @@ Wasm target의 object 배치, RTTI, 해제 방식은 native와 같으며 [rc.md]
 - 배열은 [`[len][elements...]`](rc.md#array) 배치의 RC object이고 byte 배열은 원소가
   `core.i8`인 배열이다. `Bytes`는 native와 같은 표현 struct
   ([Bytes](rc.md#bytes))이며 byte는 linear memory에 연속으로 놓인다.
-- Byte 범위를 받는 host 호출은 `data` payload의 `start`부터 `len` byte를 가리키는
-  주소와 길이를 그대로 넘긴다. Linear memory 밖으로 옮기는 복사가 없다.
+- Byte 범위를 받는 host 호출은 native의 runtime 함수처럼 byte 배열을 호출 동안
+  빌린다([Bytes](rc.md#bytes)). 그 호출을 내리는 lowering이 빌린 배열의 payload
+  주소에서 `start`부터 `len` byte를 가리키는 주소와 길이를 만들어 넘기며, 이 주소는
+  호출이 끝나면 쓰지 않는다. Managed 값을 `core.ptr`로 바꾸는 operation은 이 과정에
+  없다. Tribute가 넘기는 byte는 이렇게 복사 없이 넘긴다.
 - 배열은 원소를 연속된 memory에 두므로 aggregate 값을 원소로 inline 배치할 수 있다.
   WasmGC 배열은 aggregate를 원소로 담지 못한다. 배열 원소를 box에 담을지는
   [표현 선택](abi-boundary.md#표현-선택)이 정하며, 이 배치는 두 target에 같다.
@@ -99,9 +102,11 @@ Wasm target의 object 배치, RTTI, 해제 방식은 native와 같으며 [rc.md]
 넘는다. Canonical ABI는 linear memory를 전제로 하므로 linear memory 표현은 그 ABI를
 그대로 쓴다.
 
-- **값은 경계에서 복사한다.** Tribute가 넘기는 `Bytes`, `String`, record와 variant는
-  canonical ABI 배치로 linear memory에 펼쳐 넘기고, host가 넘기는 값은 host가
-  `cabi_realloc`으로 받은 linear memory 구간에 쓴다. `cabi_realloc`은 module이
+- **값은 경계에서 Tribute object와 분리된다.** Tribute가 넘기는 `Bytes`, `String`,
+  record와 variant는 canonical ABI 배치로 linear memory에 펼쳐 넘긴다. 연속된 byte
+  slice는 [Bytes와 배열](#bytes와-배열)처럼 빌린 배열을 가리키고, 그 밖의 값은 펼친
+  사본을 넘긴다. Host가 넘기는 값은 host가 `cabi_realloc`으로 받은 linear memory 구간에
+  쓰고, Tribute는 그 내용을 자기 object로 옮긴다. `cabi_realloc`은 module이
   export하며 [allocator](rc.md#allocator-interface)를 쓴다. 경계에서 받은 buffer는
   Tribute 값으로 옮긴 뒤 해제한다. Managed 참조의 소유권은 경계를 넘지 않는다.
 - **Host resource는 handle로 들고 RC로 관리한다.** WIT `resource`의 handle은 host가
@@ -127,7 +132,12 @@ Wasm target의 object 배치, RTTI, 해제 방식은 native와 같으며 [rc.md]
   지원할지도 함께 정한다.
 - **Host 참조 table의 모양.** `externref` table을 하나만 둘지 resource 타입마다 둘지,
   빈 칸을 어떻게 재사용할지, table을 module이 소유할지 host가 공급할지.
-- **Allocator 알고리즘.** [rc.md](rc.md#deferred-decisions)가 다룬다.
+- **Allocator 알고리즘과 할당 실패.** [rc.md](rc.md#deferred-decisions)가 다룬다.
+- **Linear memory 표현의 pass 순서.** [Ownership 계획](lowering.md#ownership-planning)
+  뒤 Wasm dialect lowering의 구체적인 pass 순서. Scalarization이 계획 뒤에 온다는
+  것만 [unboxed 값 규칙](tribute-dialects.md#target-lowering의-unboxed-값)이 정한다.
+- **Component와 command entry.** Component로 내보낼 때 WASI preview1 `_start`
+  entrypoint와 component export lifting의 관계.
 
 ---
 
@@ -291,7 +301,8 @@ Loop를 감싼 탈출 block은 `wasm.loop`의 결과를 `wasm.yield`로 넘긴�
 `i32`와 `i64`뿐이므로
 discriminant는 `core.i32`, `core.i64`, `core.index` 중 하나여야 한다.
 `core.i64`는 `wasm.i64_eq`로 비교하고, 나머지는 `wasm.i32_eq`로 비교한다.
-`core.index`는 Wasm에서 `core.i32`이다. 두 비교 모두 `core.i32` 조건을
+`core.index`는 module memory의 index type이므로 그 폭의 비교로 낮춘다. 두 비교 모두
+`core.i32` 조건을
 만든다. 모든 case 값은 discriminant 타입의 부호 있는 범위에 들어가야 한다. 다른
 discriminant 타입과
 범위를 벗어난 case 값은 변환을 시작하기 전에 해당 switch와 이유를 담은
@@ -487,7 +498,8 @@ indirect call만 `wasm.call_indirect`를 유지한다.
 ### 모듈 수준 자원의 선언
 
 Operation을 낮추는 단계는 그 결과가 의존하는 모듈 수준 자원을 같은 단계에서 IR에
-선언한다. 자원은 passive data segment, host import, linear memory이며, 같은 자원이 이미
+선언한다. 자원은 active와 passive data segment, host import, linear memory, function
+table과 그 element segment, allocator 같은 module 내부 helper 함수이며, 같은 자원이 이미
 선언되어 있으면 재사용한다. 뒤의 단계와 모듈 조립은 IR에 선언된 자원만 읽는다. 앞
 단계의 입력에서 정한 배치 결정을 IR 밖으로 넘겨받지 않는다. Data index는 모듈 안
 `wasm.data` operation의 순서이다. 모듈 조립은 선언된 memory를 export하고 entrypoint

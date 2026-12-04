@@ -85,7 +85,8 @@ host imports, and the host does not allocate Tribute objects. Allocation that
 the host boundary needs (the canonical ABI's `cabi_realloc`) goes through the
 same allocator ([wasm-backend.md](wasm-backend.md#linear-memory-표현)).
 Neither target lets a valid allocation contain address `0`, which is the
-null reference.
+null reference. Every allocation is 8-byte aligned, so the payload after the
+8-byte header is 8-byte aligned too.
 
 ### Alloc Sequence (compiler-generated inline)
 
@@ -669,9 +670,19 @@ region이 실행되는 횟수가 모두 이 인터페이스의 답이며, operat
   넘겨지지 않은 값은 region 안에서 죽는다.
 - **여러 번 실행될 수 있는 region은 바깥 값의 unit을 옮기지 않는다.** `RegionBranch`가
   한 번보다 많이 실행될 수 있다고 답하는 region(예: loop body) 밖에서 정의된 값은 그
-  region 안에서 release하거나 last-use move로 옮기지 않는다. Unit이 필요한 사용은
-  실행마다 새 unit을 획득하고, 값이 operation 뒤에서 살아 있지 않으면 operation 직후에
-  release한다. 많아야 한 번 실행되는 region은 바깥 값의 마지막 사용을 담을 수 있다.
+  region 안의 일반 사용에서 release하거나 last-use move로 옮기지 않는다. Unit이 필요한
+  사용은 실행마다 새 unit을 획득하고, 값이 operation 뒤에서 살아 있지 않으면 operation
+  직후에 release한다. 많아야 한 번 실행되는 region은 바깥 값의 마지막 사용을 담을 수
+  있다.
+- **Region을 떠나는 terminator는 그 경로에서 죽는 값을 직전에 release한다.**
+  `scf.break`, `scf.continue`처럼 다른 region이나 parent로 제어를 넘기는 terminator와
+  `func.return`, proper tail transfer처럼 callable을 떠나는 terminator가 nested region
+  안에 있으면, 그 terminator의 목적지에서 살아 있지 않은 값은 바깥에서 정의된 값이라도
+  terminator 직전에 release한다. 그 경로는 같은 region 실행으로 돌아오지 않으므로
+  여러 번 실행될 수 있는 region 안에서도 이 release는 한 번이다. `scf.continue`의
+  목적지인 loop 머리에서 살아 있는 바깥 값은 release하지 않는다. 그래서 terminator로
+  끝나는 arm은 같은 operation의 다른 arm과 달리 operation 뒤의 liveness가 아니라 자기
+  목적지의 liveness로 release를 정한다.
 - **Field move는 region 경계를 넘지 않는다.** Field move의 "한 block" 조건은 nested
   region 안의 사용을 그 block 안의 사용으로 보지 않는다. 파생 borrow가 nested region
   안에서 쓰이면 liveness가 그 사용을 owner의 사용으로 세므로, owner의 final release는
@@ -1180,9 +1191,11 @@ field:   u32 name | u32 name_len | u32 field_kind
 Wasm에는 함수의 memory 주소가 없다. Wasm RTTI 생성은 table을 linear memory의 data
 segment(`wasm.data`)로, `__tribute_deep_release`를 `wasm.func`로 선언하고,
 `release_fn` 칸에는 release 함수의 주소 대신 module function table의 index를 둔다.
-`__tribute_deep_release`는 그 index로 `call_indirect`한다. 칸의 폭은 pointer 폭이며,
-table과 index는 emitter가 module 안에서 정하므로 Wasm에는 링크 시점에 정해지는 값이
-없다.
+`__tribute_deep_release`는 그 index로 `call_indirect`한다. 칸의 폭은 pointer 폭이다.
+Table의 index `0`은 어떤 함수도 담지 않으므로 칸의 `0`은 native의 null처럼 얕은
+해제를 뜻한다. 각 함수의 table index는 IR이 선언한 element segment(`wasm.elem`)에서의
+위치로 정해지며, RTTI 생성은 그 index를 data에 그대로 적는다. 그래서 Wasm에는 링크
+시점에 정해지는 값이 없다.
 
 | `kind` | 뜻 |
 | ---- | ---- |
@@ -1335,3 +1348,8 @@ for both sides of the optimization comparison.
   [wasm-backend.md](wasm-backend.md#미정-사항)가 다룬다.
 - **Wasm allocator:** Module 안 `__tribute_alloc`/`__tribute_dealloc`의 알고리즘
   (size class, free list, memory를 돌려주는지)과 data segment와의 배치.
+- **할당 실패:** `memory.grow` 실패를 포함한 할당 실패의 동작, 그리고 32비트 주소에서
+  배열 할당 크기 `16 + len × stride`가 넘칠 때의 동작.
+- **깊은 release:** 긴 참조 사슬을 재귀로 해제할 때 stack 깊이의 한계. Wasm의 stack
+  한계는 runtime이 정하며 native와 다르다.
+- **Host 재진입:** Host가 Tribute export를 다시 부를 때 진행 중인 ownership unit의 규칙.
