@@ -7,7 +7,7 @@ use rustc_hash::FxHashMap as HashMap;
 
 use trunk_ir::IrContext;
 use trunk_ir::dialect::wasm;
-use trunk_ir::op_interface::DynIndirectCallLike;
+use trunk_ir::op_interface::{Callee, DynCallLike, DynIndirectCallLike};
 use trunk_ir::ops::DialectType;
 use trunk_ir::refs::{OpRef, TypeRef, ValueRef};
 use trunk_ir::types::{Attribute, AttributeMap};
@@ -127,15 +127,11 @@ pub(crate) fn exact_call_indirect_signature_with_results(
 
 /// The table index and arguments of a schema-verified indirect call.
 pub(crate) fn indirect_call_operands(ctx: &IrContext, op: OpRef) -> (ValueRef, &[ValueRef]) {
-    let call =
-        DynIndirectCallLike::get(ctx, op).expect("wasm indirect call implements IndirectCallLike");
-    let table_index = call
-        .indirect_callee(ctx)
-        .expect("schema-verified indirect call has a table index operand");
-    let args = call
-        .indirect_arguments(ctx)
-        .expect("schema-verified indirect call has argument operands");
-    (table_index, args)
+    let call = DynCallLike::get(ctx, op).expect("wasm indirect call implements CallLike");
+    let Callee::Value(table_index) = call.callable_for_callee(ctx) else {
+        unreachable!("a wasm indirect call calls a table index");
+    };
+    (table_index, call.arg_operands(ctx))
 }
 
 /// Read and validate the exact physical function type required by an indirect

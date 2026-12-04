@@ -225,6 +225,26 @@ fn control_ops(ctx: &IrContext, module: Module, name: trunk_ir::OpName) -> Vec<O
     matches
 }
 
+#[test]
+fn calls_name_their_callee_and_arguments() {
+    use trunk_ir::op_interface::{Callee, DynCallLike};
+
+    let (ctx, module) = parse_fixture(VALID_CONTROL_MODULE);
+    let direct = control_op(&ctx, module, Call::NAME);
+    let call = DynCallLike::get(&ctx, direct).expect("a call");
+    assert_eq!(
+        call.callable_for_callee(&ctx).symbol(),
+        Some(&SymbolPath::new(["id"]))
+    );
+    assert_eq!(call.arg_operands(&ctx), ctx.op_operands(direct));
+
+    let indirect = control_op(&ctx, module, CallIndirect::NAME);
+    let call = DynCallLike::get(&ctx, indirect).expect("a call");
+    let operands = ctx.op_operands(indirect);
+    assert_eq!(call.callable_for_callee(&ctx), Callee::Value(operands[0]));
+    assert_eq!(call.arg_operands(&ctx), &operands[1..]);
+}
+
 fn control_op(ctx: &IrContext, module: Module, name: trunk_ir::OpName) -> OpRef {
     let matches = control_ops(ctx, module, name);
     assert_eq!(

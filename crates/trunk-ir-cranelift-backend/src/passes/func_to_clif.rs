@@ -16,7 +16,7 @@ use rustc_hash::FxHashMap as HashMap;
 use trunk_ir::context::IrContext;
 use trunk_ir::dialect::clif;
 use trunk_ir::dialect::core;
-use trunk_ir::dialect::func::{self, CallLike, TailCallLike};
+use trunk_ir::dialect::func;
 use trunk_ir::op_interface::IndirectCallLike;
 use trunk_ir::ops::{DialectOp, DialectType};
 use trunk_ir::refs::{OpRef, TypeRef};
@@ -265,7 +265,7 @@ impl OpRewritePattern for FuncCallIndirectPattern {
             .copied()
             .filter(|ty| !crate::function::is_nil_type(ctx, *ty))
             .collect::<Vec<_>>();
-        let args = CallLike::call_args(&call, ctx);
+        let args = call.args(ctx);
         rewriter.ensure(
             callable.inputs(ctx).len() == args.len()
                 && callable
@@ -368,11 +368,7 @@ impl OpRewritePattern for FuncTailCallIndirectPattern {
             callable.results(ctx) == caller_results.as_slice(),
             "indirect tail call results differ from the caller's",
         )?;
-        rewriter.ensure(
-            TailCallLike::is_resultless(&tail, ctx),
-            "indirect tail call has results",
-        )?;
-        let args = CallLike::call_args(&tail, ctx);
+        let args = tail.args(ctx);
         rewriter.ensure(
             callable.inputs(ctx).len() == args.len()
                 && callable
