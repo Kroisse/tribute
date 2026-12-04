@@ -623,7 +623,9 @@ descriptor](runtime-types.md#wasm-배치) index를 두어 runtime identity를 �
   - 원소가 참조인 배열은 erased `wasm.arrayref`가 되고, 배열 연산은 operand를 자기
     GC 배열 타입으로 cast한 뒤 쓴다. 원소가 그 배열을 담은 struct를 다시 가리키면
     재귀 GC 타입이 되기 때문이다([WasmGC evidence](cps-effects.md#wasmgc)의
-    `Slots(Marker)`).
+    `Slots(Marker)`). Cast할 타입은 연산이 선언한 `adt.array`의 GC 배열이다.
+    원소만 선언하는 `adt.array_get`은 그 원소의 배열로 정한다. 배열 layout이
+    없으므로 원소가 배열 타입을 정한다.
 
   Wasm backend는 unmanaged `core.array`를 GC 배열로 다루지 않는다.
 - Backend에 도달하는 `adt` 타입은 [`layout`](ir.md#runtime-layout-식별자)을 가진

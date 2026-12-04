@@ -195,7 +195,8 @@ lowering이 쓰는 runtime 항목 경로의 집합을 가진다.
   부르는 lowering이 그 함수 자신을 다시 lowering 대상으로 삼지 않는다.
 - 단형(monomorphic)이다. Type parameter를 갖지 않는다.
 - 반복은 tail position의 재귀로만 쓴다. `Direct` route의 proper tail call은
-  stack을 늘리지 않는다.
+  stack을 늘리지 않는다. 중첩된 값을 따라 내려가는 재귀는 반복이 아니며, 그 깊이는
+  값의 중첩 깊이다.
 - Closure 값은 저장하고 돌려줄 수 있지만 부르지 않는다.
 
 **생존 범위.** Runtime 함수 항목은 아직 아무도 부르지 않아도 그 항목을 쓰는
