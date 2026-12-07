@@ -100,9 +100,9 @@ pub fn convert_function_type(
 /// type is rebuilt only if a type parameter or a type-bearing attribute
 /// (searched recursively, including lists and dictionaries) holds a callable
 /// signature that `convert_signature` changed; otherwise `ty` itself is
-/// returned. Non-callable types are never converted, so a physical layout
-/// that merely mentions other types stays in step with values already typed
-/// by it. Returns `None` if `convert_signature` rejects a nested signature.
+/// returned. Other nested types are not converted, so a layout stays the
+/// same type as the values it already describes. Returns `None` if
+/// `convert_signature` rejects a nested signature.
 pub fn convert_nested_callable_type(
     ctx: &mut IrContext,
     ty: TypeRef,
@@ -663,13 +663,13 @@ mod result_list_tests {
         let plain = crate::types::TypeDataBuilder::new("test.wrap")
             .param(a)
             .intern(&mut ctx);
-        let to_b = move |ctx: &mut IrContext, ty: TypeRef| {
+        let mut to_b = |ctx: &mut IrContext, ty: TypeRef| {
             let sig = func::FuncSig::from_type_ref(ctx, ty)?;
             let inputs = sig.inputs(ctx).iter().map(|_| b).collect::<Vec<_>>();
             Some(func::func_sig(ctx, inputs, [b]).as_type_ref())
         };
 
-        let converted = convert_nested_callable_type(&mut ctx, wrapper, &mut { to_b }).unwrap();
+        let converted = convert_nested_callable_type(&mut ctx, wrapper, &mut to_b).unwrap();
         let expected_sig = func::func_sig(&mut ctx, [b], [b]).as_type_ref();
         let expected = crate::types::TypeDataBuilder::new("test.wrap")
             .param(expected_sig)
@@ -677,7 +677,7 @@ mod result_list_tests {
             .intern(&mut ctx);
         assert_eq!(converted, expected);
         assert_eq!(
-            convert_nested_callable_type(&mut ctx, plain, &mut { to_b }),
+            convert_nested_callable_type(&mut ctx, plain, &mut to_b),
             Some(plain)
         );
         assert_eq!(

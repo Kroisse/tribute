@@ -28,10 +28,7 @@ use trunk_ir::ops::{DialectOp, DialectType};
 use trunk_ir::refs::{OpRef, TypeRef};
 use trunk_ir::rewrite::{
     Module, OpRewritePattern, PatternApplicator, PatternRewriter, TypeConverter,
-    clone_attrs_except,
-    convert_nested_callable_attribute as shared_convert_nested_callable_attribute,
-    convert_nested_callable_components,
-    convert_nested_callable_type as shared_convert_nested_callable_type,
+    clone_attrs_except, convert_nested_callable_components,
 };
 use trunk_ir::types::{Attribute, TypeDataBuilder};
 use trunk_ir::walk::{WalkAction, walk_op};
@@ -235,15 +232,14 @@ fn add_function_table(ctx: &mut IrContext, module: Module, funcs: &[SymbolPath],
 /// Pattern for `func.func` -> `wasm.func`
 struct FuncFuncPattern;
 
-/// Recurse through a composite type only to materialize nested callable
-/// contracts. Rewriting every nested physical type would desynchronize an ADT
-/// layout from already-typed values that use that layout.
+/// [`trunk_ir::rewrite::convert_nested_callable_type`] with the Wasm
+/// signature conversion.
 fn convert_nested_callable_type(
     ctx: &mut IrContext,
     ty: TypeRef,
     converter: &TypeConverter,
 ) -> Option<TypeRef> {
-    shared_convert_nested_callable_type(ctx, ty, &mut |ctx, signature| {
+    trunk_ir::rewrite::convert_nested_callable_type(ctx, ty, &mut |ctx, signature| {
         convert_type_to_wasm(ctx, signature, converter)
     })
 }
@@ -253,7 +249,7 @@ fn convert_nested_callable_attribute(
     attribute: &Attribute,
     converter: &TypeConverter,
 ) -> Option<Attribute> {
-    shared_convert_nested_callable_attribute(ctx, attribute, &mut |ctx, signature| {
+    trunk_ir::rewrite::convert_nested_callable_attribute(ctx, attribute, &mut |ctx, signature| {
         convert_type_to_wasm(ctx, signature, converter)
     })
 }
