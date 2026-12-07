@@ -20,7 +20,8 @@ pub use pattern::{OpRewritePattern, RewritePattern};
 pub use rewriter::PatternRewriter;
 pub use signature_conversion::{
     ConvertedSignatureComponents, FuncSignatureConversionPattern, convert_function_type,
-    convert_signature_components, rewrite_function_signature,
+    convert_nested_callable_attribute, convert_nested_callable_components,
+    convert_nested_callable_type, convert_signature_components, rewrite_function_signature,
 };
 pub use type_converter::TypeConverter;
 

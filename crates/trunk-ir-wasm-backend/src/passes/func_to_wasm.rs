@@ -27,7 +27,11 @@ use trunk_ir::dialect::wasm as wasm_dialect;
 use trunk_ir::ops::{DialectOp, DialectType};
 use trunk_ir::refs::{OpRef, TypeRef};
 use trunk_ir::rewrite::{
-    Module, OpRewritePattern, PatternApplicator, PatternRewriter, TypeConverter, clone_attrs_except,
+    Module, OpRewritePattern, PatternApplicator, PatternRewriter, TypeConverter,
+    clone_attrs_except,
+    convert_nested_callable_attribute as shared_convert_nested_callable_attribute,
+    convert_nested_callable_components,
+    convert_nested_callable_type as shared_convert_nested_callable_type,
 };
 use trunk_ir::types::{Attribute, TypeDataBuilder};
 use trunk_ir::walk::{WalkAction, walk_op};
@@ -239,33 +243,9 @@ fn convert_nested_callable_type(
     ty: TypeRef,
     converter: &TypeConverter,
 ) -> Option<TypeRef> {
-    if func::FuncSig::from_type_ref(ctx, ty).is_some() {
-        return convert_type_to_wasm(ctx, ty, converter);
-    }
-    let data = ctx.get_type(ty).clone();
-    let params = data
-        .params
-        .iter()
-        .map(|parameter| convert_nested_callable_type(ctx, *parameter, converter))
-        .collect::<Option<Vec<_>>>()?;
-    let attrs = data
-        .attrs
-        .iter()
-        .map(|(key, value)| {
-            Some((
-                key,
-                convert_nested_callable_attribute(ctx, value, converter)?,
-            ))
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let attrs = trunk_ir::AttributeMap::from_refs(ctx, attrs);
-    if params.as_slice() == data.params.as_slice() && attrs == data.attrs {
-        return Some(ty);
-    }
-    let mut converted_data = data;
-    converted_data.params = params.into();
-    converted_data.attrs = attrs;
-    Some(ctx.intern_type(converted_data))
+    shared_convert_nested_callable_type(ctx, ty, &mut |ctx, signature| {
+        convert_type_to_wasm(ctx, signature, converter)
+    })
 }
 
 fn convert_nested_callable_attribute(
@@ -273,9 +253,9 @@ fn convert_nested_callable_attribute(
     attribute: &Attribute,
     converter: &TypeConverter,
 ) -> Option<Attribute> {
-    attribute
-        .try_map_types(&mut |ty| convert_nested_callable_type(ctx, ty, converter).ok_or(()))
-        .ok()
+    shared_convert_nested_callable_attribute(ctx, attribute, &mut |ctx, signature| {
+        convert_type_to_wasm(ctx, signature, converter)
+    })
 }
 
 fn convert_nested_callable_attributes(
@@ -316,30 +296,9 @@ fn convert_type_to_wasm(
         return convert_to_wasm_func_type(ctx, ty, converter);
     }
 
-    let data = ctx.get_type(ty).clone();
-    let params = data
-        .params
-        .iter()
-        .map(|parameter| convert_nested_callable_type(ctx, *parameter, converter))
-        .collect::<Option<Vec<_>>>()?;
-    let attrs = data
-        .attrs
-        .iter()
-        .map(|(key, value)| {
-            Some((
-                key,
-                convert_nested_callable_attribute(ctx, value, converter)?,
-            ))
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let attrs = trunk_ir::AttributeMap::from_refs(ctx, attrs);
-    if params.as_slice() == data.params.as_slice() && attrs == data.attrs {
-        return Some(ty);
-    }
-    let mut converted_data = data;
-    converted_data.params = params.into();
-    converted_data.attrs = attrs;
-    Some(ctx.intern_type(converted_data))
+    convert_nested_callable_components(ctx, ty, &mut |ctx, nested| {
+        convert_type_to_wasm(ctx, nested, converter)
+    })
 }
 
 fn convert_to_wasm_func_type(

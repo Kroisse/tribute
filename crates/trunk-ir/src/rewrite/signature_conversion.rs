@@ -93,6 +93,75 @@ pub fn convert_function_type(
     )
 }
 
+/// Convert the callable signatures nested inside `ty`, leaving every other
+/// type unchanged.
+///
+/// A `func.func_sig` type is converted whole by `convert_signature`. Any other
+/// type is rebuilt only if a type parameter or a type-bearing attribute
+/// (searched recursively, including lists and dictionaries) holds a callable
+/// signature that `convert_signature` changed; otherwise `ty` itself is
+/// returned. Non-callable types are never converted, so a physical layout
+/// that merely mentions other types stays in step with values already typed
+/// by it. Returns `None` if `convert_signature` rejects a nested signature.
+pub fn convert_nested_callable_type(
+    ctx: &mut IrContext,
+    ty: TypeRef,
+    convert_signature: &mut dyn FnMut(&mut IrContext, TypeRef) -> Option<TypeRef>,
+) -> Option<TypeRef> {
+    if func::FuncSig::from_type_ref(ctx, ty).is_some() {
+        return convert_signature(ctx, ty);
+    }
+    convert_nested_callable_components(ctx, ty, convert_signature)
+}
+
+/// Like [`convert_nested_callable_type`], but treats `ty` itself as a
+/// non-callable type: only its parameters and attributes are searched for
+/// callable signatures. For a converter that has already handled `ty`'s own
+/// shape and needs the walk of what it contains.
+pub fn convert_nested_callable_components(
+    ctx: &mut IrContext,
+    ty: TypeRef,
+    convert_signature: &mut dyn FnMut(&mut IrContext, TypeRef) -> Option<TypeRef>,
+) -> Option<TypeRef> {
+    let data = ctx.get_type(ty).clone();
+    let params = data
+        .params
+        .iter()
+        .map(|parameter| convert_nested_callable_type(ctx, *parameter, convert_signature))
+        .collect::<Option<Vec<_>>>()?;
+    let attrs = data
+        .attrs
+        .iter()
+        .map(|(key, value)| {
+            Some((
+                key,
+                convert_nested_callable_attribute(ctx, value, convert_signature)?,
+            ))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let attrs = crate::AttributeMap::from_refs(ctx, attrs);
+    if params.as_slice() == data.params.as_slice() && attrs == data.attrs {
+        return Some(ty);
+    }
+    let mut converted_data = data;
+    converted_data.params = params.into();
+    converted_data.attrs = attrs;
+    Some(ctx.intern_type(converted_data))
+}
+
+/// Apply [`convert_nested_callable_type`] to every type `attribute` holds,
+/// directly or inside lists and dictionaries. Returns `None` if any type is
+/// rejected.
+pub fn convert_nested_callable_attribute(
+    ctx: &mut IrContext,
+    attribute: &Attribute,
+    convert_signature: &mut dyn FnMut(&mut IrContext, TypeRef) -> Option<TypeRef>,
+) -> Option<Attribute> {
+    attribute
+        .try_map_types(&mut |ty| convert_nested_callable_type(ctx, ty, convert_signature).ok_or(()))
+        .ok()
+}
+
 /// Validate the entry block arity before changing callable signature state.
 fn entry_block_for_signature_update(
     ctx: &IrContext,
@@ -579,6 +648,42 @@ mod result_list_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn nested_callable_conversion_rewrites_only_signatures() {
+        let mut ctx = IrContext::new();
+        let a = crate::types::TypeDataBuilder::new("test.a").intern(&mut ctx);
+        let b = crate::types::TypeDataBuilder::new("test.b").intern(&mut ctx);
+        let sig = func::func_sig(&mut ctx, [a], [a]).as_type_ref();
+        let wrapper = crate::types::TypeDataBuilder::new("test.wrap")
+            .param(sig)
+            .param(a)
+            .intern(&mut ctx);
+        let plain = crate::types::TypeDataBuilder::new("test.wrap")
+            .param(a)
+            .intern(&mut ctx);
+        let to_b = move |ctx: &mut IrContext, ty: TypeRef| {
+            let sig = func::FuncSig::from_type_ref(ctx, ty)?;
+            let inputs = sig.inputs(ctx).iter().map(|_| b).collect::<Vec<_>>();
+            Some(func::func_sig(ctx, inputs, [b]).as_type_ref())
+        };
+
+        let converted = convert_nested_callable_type(&mut ctx, wrapper, &mut { to_b }).unwrap();
+        let expected_sig = func::func_sig(&mut ctx, [b], [b]).as_type_ref();
+        let expected = crate::types::TypeDataBuilder::new("test.wrap")
+            .param(expected_sig)
+            .param(a)
+            .intern(&mut ctx);
+        assert_eq!(converted, expected);
+        assert_eq!(
+            convert_nested_callable_type(&mut ctx, plain, &mut { to_b }),
+            Some(plain)
+        );
+        assert_eq!(
+            convert_nested_callable_type(&mut ctx, wrapper, &mut |_, _| None),
+            None
+        );
     }
 
     #[test]
