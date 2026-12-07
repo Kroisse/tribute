@@ -10,8 +10,6 @@
 use itertools::Itertools;
 use std::error::Error;
 use std::fmt;
-
-use crate::extern_decl::build_extern_func;
 use tribute_ir::calling_convention::DynConventionBearing;
 
 use tribute_ir::dialect::ability;
@@ -27,6 +25,8 @@ use trunk_ir::pass::{Pass, PassRunResult};
 use trunk_ir::refs::{BlockRef, OpRef, RegionRef, TypeRef, ValueDef, ValueRef};
 use trunk_ir::rewrite::{Module, erase_op};
 use trunk_ir::types::{Attribute, TypeDataBuilder};
+
+use crate::extern_decl::build_extern_func;
 
 // ============================================================================
 // Helper type constructors
