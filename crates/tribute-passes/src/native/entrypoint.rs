@@ -80,15 +80,16 @@ fn generate_native_entrypoint(ctx: &mut IrContext, module: Module, sanitize: boo
     let i32_ty = TypeDataBuilder::new("core.i32").intern(ctx);
 
     if !has_tribute_init {
-        let init_op = super::build_extern_func(ctx, loc, "__tribute_init", &[], nil_ty);
+        let init_op =
+            crate::extern_decl::build_extern_func(ctx, loc, "__tribute_init", &[], nil_ty);
         ctx.insert_op_before(first_block, ctx.block(first_block).ops[0], init_op);
     }
     if sanitize && !has_asan_init {
-        let asan_op = super::build_extern_func(ctx, loc, "__asan_init", &[], nil_ty);
+        let asan_op = crate::extern_decl::build_extern_func(ctx, loc, "__asan_init", &[], nil_ty);
         ctx.insert_op_before(first_block, ctx.block(first_block).ops[0], asan_op);
     }
     if sanitize && !has_asan_exit {
-        let asan_op = super::build_extern_func(ctx, loc, "__asan_exit", &[], nil_ty);
+        let asan_op = crate::extern_decl::build_extern_func(ctx, loc, "__asan_exit", &[], nil_ty);
         ctx.insert_op_before(first_block, ctx.block(first_block).ops[0], asan_op);
     }
 
