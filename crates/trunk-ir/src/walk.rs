@@ -68,11 +68,6 @@ fn walk<B>(
     ControlFlow::Continue(())
 }
 
-/// Call `f` on each operation [`preorder_region`] yields.
-pub fn for_each_op(ctx: &IrContext, region: RegionRef, f: &mut impl FnMut(OpRef)) {
-    preorder_region(ctx, region).for_each(f);
-}
-
 /// `op` and the operations nested in it, each before its nested operations,
 /// in the order [`walk_op`] visits them.
 ///
