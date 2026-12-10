@@ -342,7 +342,8 @@ visibility에서 정하며 호출 지점의 형상이나 symbol 이름에서 추
 tail-resumptive handler의 dispatch closure 호출)도 같은 규칙으로 `tail` signature가
 되며 `consumed` parameter 계약을 쓴다. 호출 signature와 target 정의의 규약이 다르면
 machine 호출이 잘못된 register와 stack 배치를 쓴다. 간접 호출은 signature만 가지므로,
-`func_to_clif`는 `public` 정의나 본문 없는 선언을 가리키는 함수 참조를 거부한다.
+native backend의 입력 검증은 `public` 정의나 본문 없는 선언을 가리키는 함수 참조를
+거부한다.
 
 외부 경계는 platform 규약을 유지한다. 본문 없는 선언과 `public` 정의(exported
 `main`)가 여기에 해당하며, 이 함수로는 proper tail transfer를 하지 않는다. 소스

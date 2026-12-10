@@ -1167,8 +1167,11 @@ operation identity나 callable provenance를 대신하지 않는다.
   (`func.func`, `clif.func`)는 이를 keyword 속성 `sym_visibility`로 선언하며, 값은
   `public`과 `private`이고 기본값은 `private`이다. `public` 정의는 module 밖에서
   참조될 수 있으므로 쓰이지 않아도 지울 수 없다. `private` 정의는 module 안의
-  참조가 사용의 전부이므로 쓰이지 않으면 지운다. `SymbolDefinition`의 "지워도
-  되는가"는 이 visibility가 답한다.
+  참조가 사용의 전부이므로 쓰이지 않으면 지운다. Visibility를 선언한 정의에서
+  `SymbolDefinition`의 "지워도 되는가"는 이 visibility가 답한다. 선언하지 않는 정의는
+  그 operation의 계약이 답을 정한다. 여기서 module은 컴파일 단위인 root
+  `core.module` 전체다. Visibility는 중첩된 `core.module` 사이의 참조를 제한하지
+  않는다.
 - 본문 없는 함수 선언은 module 밖에 있는 정의를 가리키는 import다. 선언은 항상
   `private`이며, `public` 선언은 검증이 거부한다. 선언이 가리키는 외부 정의는
   선언의 링크 이름(`link_name`, 없으면 `sym_name`)으로 링크 시점에 정해진다.
@@ -1728,20 +1731,23 @@ CPS `[core.never]`, 물리 CPS `[]`의 구분은
 Cranelift 호출 규약은 `clif.func_sig`의 `call_conv` 속성이 정한다. 값은 `tail`
 하나이며, 속성이 없으면 platform 규약이다. 이 속성은 `clif` dialect의 것이고
 `func.func_sig`에는 기계 호출 규약이 없다. Native lowering(`func_to_clif`)이
-`func.func_sig`를 `clif.func_sig`로 바꿀 때 규약을 고른다.
+`func.func_sig`를 `clif.func_sig`로 바꿀 때 규약을 고른다. 내부 callable과 외부
+callable의 `func.func_sig`는 같은 타입일 수 있으므로, 규약은 signature 타입이 아니라
+signature가 놓인 자리에서 정한다. 아래 규칙은 이 변환에만 적용된다.
 
 - `private` 정의의 signature는 `tail`이다.
 - `public` 정의와 본문 없는 선언의 signature는 platform 규약이다
   ([symbol visibility](#core-invariants)).
 - 간접 호출과 간접 tail transfer의 signature, 함수 참조(`func.constant`)의 결과
   타입은 `tail`이다. Signature만으로는 대상을 알 수 없으므로, 함수 값이 될 수 있는
-  것은 `private` 정의뿐이다. `public` 정의나 선언을 가리키는 함수 참조는 lowering이
-  거부한다.
+  것은 `private` 정의뿐이다. `public` 정의나 선언을 가리키는 함수 참조는 native
+  backend의 입력 검증이 거부한다.
 - Proper tail transfer(`func.tail_call`)는 둘러싼 함수와 대상이 모두 `private`
-  정의일 때만 낮춘다.
+  정의여야 하며, 그렇지 않으면 같은 검증이 거부한다.
 
 `clif` dialect로 직접 함수를 만드는 producer는 `clif.func_sig`에 규약을 스스로
-적는다. Emitter는 operation이나 함수의 다른 속성에서 호출 규약을 고르지 않는다.
+적으며, `private` 정의에 platform 규약을 줄 수 있다. Emitter는 operation이나 함수의
+다른 속성에서 호출 규약을 고르지 않는다.
 
 네이티브 최종 호출 계약의 각 operand와 result slot은 `clif.func_sig`의 같은 순서
 slot과 정확히 같은 TrunkIR type이어야 한다. semantic reference SSA 값은 native

@@ -613,12 +613,17 @@ lowering은 계속 supported identity와 complete signature를 요구한다.
 dialect는 이를 알지 못한다. Source-logical callable(`tribute_control.func`,
 `tribute_cps.func`)이 선언된 keyword 속성 `abi`로 가지며, 값은 `c`와 `intrinsic`
 둘이고 그 밖의 값은 parser와 verifier가 거부한다. Trusted FFI policy처럼 ABI에 따라
-달라지는 source-logical 규칙은 이 속성을 읽는다. CPS legalization은 `func.func`를
-만들 때 이 속성을 옮기지 않는다. 외부 함수 선언은 본문 없는 `private` 선언이 되고
-([symbol visibility](ir.md#core-invariants)), 이후 단계는 본문 유무, visibility,
-링크 이름, compiler intrinsic identity만 읽는다. 그래서 intrinsic lowering을 지난
-본문 없는 선언은 모두 외부 함수 선언이며, native ownership 계획은 본문 없는 선언에
-위의 borrowed/fresh owned 계약을 적용한다.
+달라지는 source-logical 규칙은 이 속성을 읽는다. 외부 함수는 항상 본문 없는
+선언이며, 본문을 가진 정의는 이 속성을 갖지 않는다. Source-logical callable은 symbol
+visibility를 선언하지 않고 쓰이지 않으면 지울 수 있다. Root `main`은 DCE의 진입점
+설정이 남긴다.
+
+CPS legalization은 `func.func`를 만들 때 `abi`를 옮기지 않는다. 외부 함수 선언은
+본문 없는 `private` 선언이 되고([symbol visibility](ir.md#core-invariants)), 이후
+단계는 본문 유무, visibility, 링크 이름, compiler intrinsic identity만 읽는다.
+Intrinsic lowering이 identity를 소비한 뒤에는 남은 선언이 어느 ABI에서 왔는지
+구별하지 않으며, native ownership 계획은 본문 없는 선언 모두에 위의 borrowed/fresh
+owned 계약을 적용한다.
 
 Frontend는 해석된 canonical declaration과 specialization을 qualified
 symbol에 대응시킨다. 정의, 직접 호출, 함수 참조와 intrinsic declaration

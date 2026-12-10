@@ -147,8 +147,10 @@ compiler가 값마다 표현을 고른다. 표현 선택은 값 의미론인 [`a
   모두 `private` 정의다. Module 경계를 넘는 것은 본문 없는 선언과 `public` 정의뿐이며
   ([symbol visibility](ir.md#core-invariants)), 출구에서 `public` 정의는 root
   `main` 하나다. 함수 참조(`func.constant`)와 간접 호출의 대상은 `private` 정의뿐이다.
-  Source의 외부 함수를 값으로 쓰면 그 선언을 직접 호출하는 `private` adapter가 값이
-  된다. 기계 규약을 구별하는 target은 이 구분에서 규약을 고르고
+  Source의 외부 함수를 값으로 쓰면 CPS legalization이 만든, 그 선언을 직접 호출하는
+  `private` `func_ref` adapter가 값이 된다. 함수 값은 closure 표현이며 C 함수
+  포인터가 아니므로, module 밖의 코드가 이를 platform 규약으로 호출하는 것은 어떤
+  계약에도 없다. 기계 규약을 구별하는 target은 이 구분에서 규약을 고르고
   ([`clif.func_sig`](ir.md#cliffunc_sig-네이티브-호출-계약)), 구별하지 않는 target은
   아무것도 하지 않는다.
 - **제어 이전의 세 가지 구별:** 빈 결과 목록은 machine stack에 결과가 없다는 뜻일
