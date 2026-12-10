@@ -28,8 +28,8 @@ evidence 전달과 target ABI 물리화는 필수 lowering이며 선택적인 �
 | Shared CPS 이후, 일반 inlining 이전 | 쓰이지 않는 함수를 지우는 global DCE | reachability root와 모든 symbol 참조([ir.md](ir.md)의 symbol 정의 규칙) |
 | Shared CPS 이후, target closure storage 이전 | 일반 함수 inlining | exact callable ABI, 명시적 evidence·ContinuationFrame, proper-tail control flow |
 | Target cleanup | global DCE, canonicalization, local DCE | side effect, reachable transfer와 target type legality |
-| Native typed ownership planning | proven borrowed parameter·field temporary elision | managed layout, entry ownership와 사용·탈출 증명 |
-| Native RC lowering 이전 | paired retain/release elimination | alias barrier, 각 reference의 수명과 소유권 |
+| Typed ownership planning(두 target 공통) | proven borrowed parameter·field temporary elision | managed layout, entry ownership와 사용·탈출 증명 |
+| RC materialization 뒤, target RC lowering 이전 | paired retain/release elimination | alias barrier, 각 reference의 수명과 소유권 |
 
 Prelude 전체와 모든 struct의 필드 함수가 source-logical IR로 내려오지만 프로그램은
 그 일부만 쓴다. 산출물을 만드는 컴파일은 shared CPS 이전에 global DCE를 실행해, 이후
@@ -47,13 +47,14 @@ Target lowering은 도달 가능한 함수에만 적용한다. Shared middle-end
 
 일반 inlining은 지원되는 single-block, `cf` 없는 함수만 변환한다. 효과 호출을
 인라인해도 operation declaration이나 handler의 의미를 다시 추론하지 않는다.
-선택적인 native RC 정책과 materialization 순서는 [rc.md](rc.md)를 따른다.
+선택적인 RC 정책과 materialization 순서는 [rc.md](rc.md)를 따른다.
 
-## 선택 가능한 native 정책
+## 선택 가능한 RC 정책
 
-`OptimizationOptions`는 active native pipeline이 소비하는 정책만 노출한다.
+`OptimizationOptions`는 RC를 쓰는 target의 pipeline이 소비하는 정책만 노출한다. 두
+target이 같은 ownership 계획을 쓰므로 같은 정책을 읽는다.
 `production()`과 `baseline()`은 같은 frontend와 shared legalization을 실행한다.
-Baseline은 다음 native 최적화만 끈다.
+Baseline은 다음 RC 최적화만 끈다.
 
 | 정책 | Baseline | Production |
 | ---- | -------- | ---------- |

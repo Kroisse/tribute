@@ -34,11 +34,16 @@ object를 만들어 링크하는 backend separate compilation은 제공하지 �
 ## WasmGC
 
 Wasm backend는 완성된 shared module을 하나의 `.wasm`으로 emit한다. Module 내부의
-GC type index, recursive type group, function/table index는 emitter가 함께 정한다.
-WASI import는 [wasm-backend.md](wasm-backend.md)의 target ABI 계약을 따른다.
+function/table index와, WasmGC 표현의 GC type index와 recursive type group은 emitter가
+함께 정한다. WASI import는 [wasm-backend.md](wasm-backend.md)의 target ABI 계약을 따른다.
 
-별도 compilation unit 사이에서 GC object나 closure를 주고받는 별도 linker ABI는
-정의하지 않는다. Source nominal identity를 backend type index와 동일시하거나,
+Linear memory 표현의 module은 자기 linear memory, allocator(`__tribute_alloc`,
+`__tribute_dealloc`), RTTI table과 release 함수를 모두 안에 정의한다. Native처럼
+runtime library와 link하지 않으며, host와는 [host 경계](wasm-backend.md#host-경계)의
+import와 export로만 만난다.
+
+별도 compilation unit 사이에서 RC object, GC object나 closure를 주고받는 별도 linker
+ABI는 정의하지 않는다. Source nominal identity를 backend type index와 동일시하거나,
 서로 다른 module의 같은 정수 index가 같은 타입이라고 가정해서는 안 된다.
 
 ## Native
@@ -83,8 +88,9 @@ module을 만들어 링크하는 것을 뜻한다. 이 단계는 제공하지 �
 1. Source graph, module visibility와 canonical declaration identity
 2. Generic specialization의 소유권과 중복 제거
 3. Exact callable convention, parameter/result ABI와 closure storage
-4. WasmGC recursive type group과 nominal layout의 module 간 대응
-5. Native ownership, RTTI 및 runtime helper identity의 link 경계
+4. Wasm module 사이의 linear memory와 allocator 공유, WasmGC 표현에서는 recursive
+   type group과 nominal layout의 module 간 대응
+5. Ownership, RTTI 및 runtime helper identity의 link 경계
 6. Effect operation identity와 evidence/handler dispatch 계약
 
 1번은 [Compilation Unit](#compilation-unit)의 패키지 모델과

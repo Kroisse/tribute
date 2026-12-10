@@ -97,7 +97,7 @@ flowchart TB
         storage["finalize_closure_storage_layout"]
         list_lower["opaque List lowering\nnative::list::lower\nlist.* → private RC nodes"]
         cfg["structured control normalization\nscf_to_cf"]
-        rc_plan["typed ownership/RTTI plan\nsemantic type + CFG"]
+        rc_plan["typed ownership/RTTI plan (shared)\nsemantic type + structured control"]
         rc_pass["explicit RC materialization\nretain/release 삽입"]
         structural["struct_to_mem\nfield 접근의 adt.struct → mem.struct"]
         adt["adt_to_clif\nadt.* → clif.load/store + malloc"]
@@ -118,8 +118,8 @@ flowchart TB
 
     output[".o (object file)\n→ cc 링크 → 실행 파일"]
 
-    input --> abi --> effect --> storage --> list_lower --> cfg --> rc_plan --> rc_pass
-    rc_pass --> structural --> func --> cf --> adt --> arith --> intrinsic
+    input --> abi --> effect --> storage --> list_lower --> rc_plan --> rc_pass --> cfg
+    cfg --> structural --> func --> cf --> adt --> arith --> intrinsic
     intrinsic --> validate --> codegen --> obj --> output
 ```
 
@@ -128,8 +128,9 @@ flowchart TB
 | 측면 | WASM | Native |
 | ---- | ---- | ------ |
 | Effect | CPS tail-call handling | CPS tail-call handling |
-| 메모리 | WasmGC (런타임 GC) | Reference Counting |
-| ADT | GC struct/array | 포인터 + load/store |
+| 메모리 | Reference Counting (linear memory). 전환용 WasmGC 표현은 런타임 GC | Reference Counting |
+| ADT | linear memory 주소 + load/store. WasmGC 표현은 GC struct/array | 포인터 + load/store |
+| Ownership 계획 | 두 target 공통 계획 | 두 target 공통 계획 |
 | 제어 흐름 | Structured (block/loop/if) | CFG (brif/jump/br_table) |
 | 함수 참조 | funcref + table | 함수 포인터 |
 | 출력 | `.wasm` binary | `.o` object file |
@@ -355,9 +356,10 @@ Private native runtime helper는 target stage에서 exact physical callable ABI�
 `heap.box`와 nominal 값 타입을 사용할 수 없다. Source-logical managed reference와 private runtime
 pointer 사이의 경계는 이름, `abi` 문자열 또는 symbol 위치로 추론하지 않는다.
 
-Native ownership/RTTI plan은 `scf_to_cf` 뒤와 `func_to_clif` 앞에서 한 번 만들며
-IR을 변경하지 않는다. Nominal 값 타입과 compiler-generated managed layout의 semantic
-type, exact callable contract와 CFG liveness만 사용한다. RTTI deep-release field와
+Ownership/RTTI plan은 두 target이 공유하며, [계획 지점](rc.md#계획-지점)에서
+`scf_to_cf`와 `func_to_clif` 앞에 한 번 만들고 IR을 변경하지 않는다. Nominal 값
+타입과 compiler-generated managed layout의 semantic type, exact callable contract와
+structured control을 포함한 liveness만 사용한다. RTTI deep-release field와
 entry/call/store/load/final-use/tail action은 이 plan에 함께 들어간다. 이후
 `core.ptr`는 이미 선택된 explicit RC operation의 physical operand일 뿐이다.
 

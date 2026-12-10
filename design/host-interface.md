@@ -126,7 +126,9 @@ ambient ability다. Host interface는 같은 생각을 사용자가 정의한 ab
   한다.
 - **Host가 잡는 resource.** 파일이나 소켓처럼 host가 소유한 object를 Tribute가
   가리키는 불투명 handle 타입이다. WIT의 `resource`로 옮긴다. Tribute 쪽 handle은
-  RC로 관리하고, 마지막 참조가 사라지면 resource의 drop을 호출하는 방식을 검토한다.
+  RC object로 관리하며, 마지막 참조가 사라지면 그 release가 resource의 drop을
+  호출한다([host 경계](wasm-backend.md#host-경계)). Handle 타입을 source에서 선언하는
+  문법과, handle을 경계 밖으로 돌려줄 때의 소유권 규칙은 정해야 한다.
 - **Callback.** Host가 Tribute 함수를 다시 부르는 경로다. WIT에 함수 값이 없으므로
   Tribute가 export하는 resource로 감싼다. 이것도 entrypoint의 한 종류다. 그 함수가
   수행할 수 있는 effect와, 한 entrypoint가 실행 중일 때 host가 다른 entrypoint를 부르는

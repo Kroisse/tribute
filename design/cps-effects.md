@@ -1589,6 +1589,10 @@ decomposition, indirect call로 변환한다. Evidence는 일반 managed 배열�
 
 ### WasmGC
 
+Wasm target의 linear memory 표현에서 evidence와 marker는 native와 같은 RC 배열과
+struct이며, ownership도 [typed ownership plan](rc.md#evidence)이 정한다. 아래 저장
+형식은 전환용 WasmGC 표현의 것이다.
+
 WasmGC도 같은 shared middle-end와 evidence lowering을 사용한다. Evidence
 lowering(`evidence_lowering`)은 target과 무관한 pass로, representation/ABI 경계
 안에서 두 target의 `effect.*`를 같은 구조로 낮춘다.
