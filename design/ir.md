@@ -1165,7 +1165,9 @@ operation identity나 callable provenance를 대신하지 않는다.
   남으며, DCE가 무엇을 남길지 정하지 않는다.
 - Symbol 정의는 visibility를 가진다(MLIR의 symbol visibility). 함수 정의
   (`func.func`, `clif.func`)는 이를 keyword 속성 `sym_visibility`로 선언하며, 값은
-  `public`과 `private`이고 기본값은 `private`이다. `public` 정의는 module 밖에서
+  `public`과 `private`이고 기본값은 MLIR과 같이 `public`이다. 전용 문법은 이름 앞에
+  keyword로 쓰고(`func.func private @f`) 기본값인 `public`은 쓰지 않는다. Generic
+  형식에서는 문자열 속성 `sym_visibility = "private"`이다. `public` 정의는 module 밖에서
   참조될 수 있으므로 쓰이지 않아도 지울 수 없다. `private` 정의는 module 안의
   참조가 사용의 전부이므로 쓰이지 않으면 지운다. Visibility를 선언한 정의에서
   `SymbolDefinition`의 "지워도 되는가"는 이 visibility가 답한다. 선언하지 않는 정의는
@@ -1173,7 +1175,7 @@ operation identity나 callable provenance를 대신하지 않는다.
   `core.module` 전체다. Visibility는 중첩된 `core.module` 사이의 참조를 제한하지
   않는다.
 - 본문 없는 함수 선언은 module 밖에 있는 정의를 가리키는 import다. 선언은 항상
-  `private`이며, `public` 선언은 검증이 거부한다. 선언이 가리키는 외부 정의는
+  `private`이며, `private`을 적지 않은 선언은 `public`이므로 검증이 거부한다. 선언이 가리키는 외부 정의는
   선언의 링크 이름(`link_name`, 없으면 `sym_name`)으로 링크 시점에 정해진다.
   선언은 쓰이지 않으면 지운다.
 - Module 경계를 넘는 함수는 `public` 정의와 본문 없는 선언뿐이다. 언어의 외부 함수

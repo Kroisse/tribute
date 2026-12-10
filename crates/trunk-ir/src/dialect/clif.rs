@@ -82,15 +82,16 @@ mod clif {
     /// when it has no body.
     ///
     /// ```text
-    /// clif.func @f(%a: core.i32) -> core.i32, {call_conv = "tail"} {
+    /// clif.func private @f(%a: core.i32) -> core.i32, {call_conv = "tail"} {
     ///     clif.return %a
     /// }
     /// ```
     ///
     /// - **Shape:** the attributes `sym_name` and `type`, a
     ///   `clif.func_sig`, the keyword attribute `sym_visibility` (`public`
-    ///   or `private`, `private` by default), and the optional region
-    ///   `body`.
+    ///   or `private`, `public` by default), and the optional region
+    ///   `body`. The visibility is written before the name, and `public`
+    ///   is not written.
     /// - **Verification:** a declaration is `private`.
     /// - **Symbol:** a `public` definition is exported under its link name,
     ///   `link_name` or else `sym_name`, and a `private` one has local

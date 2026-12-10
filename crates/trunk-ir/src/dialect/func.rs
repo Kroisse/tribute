@@ -23,12 +23,15 @@ mod func {
     /// func.func @f(%a: core.i32) -> core.i32 {
     ///     func.return %a
     /// }
+    ///
+    /// func.func private @g(%a: core.i32) -> core.i32
     /// ```
     ///
     /// - **Shape:** the attributes `sym_name` and `type`, a
     ///   `func.func_sig`, the keyword attribute `sym_visibility` (`public`
-    ///   or `private`, `private` by default), and the optional region
-    ///   `body`.
+    ///   or `private`, `public` by default), and the optional region
+    ///   `body`. The visibility is written before the name, and `public`
+    ///   is not written.
     /// - **Verification:** a body has an entry block whose arguments have
     ///   the signature's input types, in order. A declaration is `private`.
     /// - **Symbol:** a `SymbolDefinition`. A `public` definition can be
