@@ -609,6 +609,17 @@ transfer로 취급한다. `C` 이외의 bodyless declaration은 이 trusted FFI 
 얻지 않는다. `extern "C"`는 compiler intrinsic directive가 아니다. Intrinsic
 lowering은 계속 supported identity와 complete signature를 요구한다.
 
+외부 함수의 ABI(`C`, `intrinsic`)는 Tribute 언어의 개념이며 language-agnostic
+dialect는 이를 알지 못한다. Source-logical callable(`tribute_control.func`,
+`tribute_cps.func`)이 선언된 keyword 속성 `abi`로 가지며, 값은 `c`와 `intrinsic`
+둘이고 그 밖의 값은 parser와 verifier가 거부한다. Trusted FFI policy처럼 ABI에 따라
+달라지는 source-logical 규칙은 이 속성을 읽는다. CPS legalization은 `func.func`를
+만들 때 이 속성을 옮기지 않는다. 외부 함수 선언은 본문 없는 `private` 선언이 되고
+([symbol visibility](ir.md#core-invariants)), 이후 단계는 본문 유무, visibility,
+링크 이름, compiler intrinsic identity만 읽는다. 그래서 intrinsic lowering을 지난
+본문 없는 선언은 모두 외부 함수 선언이며, native ownership 계획은 본문 없는 선언에
+위의 borrowed/fresh owned 계약을 적용한다.
+
 Frontend는 해석된 canonical declaration과 specialization을 qualified
 symbol에 대응시킨다. 정의, 직접 호출, 함수 참조와 intrinsic declaration
 metadata는 같은 대응을 사용한다. Import alias나 prelude의 짧은 이름은 이

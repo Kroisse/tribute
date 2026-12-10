@@ -274,9 +274,9 @@ data object를 같은 단계에서 `clif.data`로 선언하며, 같은 내용과
 ### Bodyless 선언의 바인딩
 
 Callable의 선언·정의·malformed 분류는 [공통 본문 구조](ir.md#callable-본문-구조)를
-따른다. Native 최종 경계에서 bodyless `clif.func`는 외부 바인딩을 나타내는 `abi`가
-필수이며, 없으면 함수 identity와 바인딩 누락을 진단한다. 본문과 `abi`가 함께 있는
-`clif.func`도 모순된 입력으로 거부한다. 이 규칙은 target emission의 계약이며,
+따른다. Native 최종 경계에서 bodyless `clif.func`는 링크 이름으로 묶이는 외부
+바인딩이며 별도의 표시를 요구하지 않는다. `public`인 bodyless `clif.func`는
+[symbol visibility](ir.md#core-invariants) 규칙에 따라 거부한다. 이 규칙은 target emission의 계약이며,
 target 이전 ownership planner의 bodyless signature 검증에 바인딩 조건을 추가하지
 않는다. Runtime helper의 외부 선언을 생성하는 producer도 region 없이 생성하며,
 `unreachable` 가짜 본문을 외부 바인딩 표기로 사용하지 않는다.
@@ -285,10 +285,10 @@ Emitter는 바인딩된 선언을 import로 등록하고, 참조가 없어도 �
 결과 타입을 native 시그니처로 변환할 수 없으면 함수 identity와 변환 오류를 진단하며,
 무참조 선언이라는 이유로 오류를 숨기거나 선언을 생략하지 않는다. 함수는
 [root 기준 qualified name](ir.md#core-invariants)으로 등록하고 참조를 해석한다. 정의는
-root module의 `main`이면 export하고, 그 밖에는 qualified name에서 만든 local linkage
-이름으로 등록한다. 외부 바인딩 선언은 자신의 `sym_name`으로 링크한다. Define pass는 공통 구조
-판정으로 선언을 건너뛰고 정의의 본문만 생성한다. `abi` 유무로 본문을 추정하거나
-없는 본문에 접근하지 않는다. 이 처분은 IR이나 `global_dce`의 reachability root를
+`public`이면 링크 이름으로 export하고, `private`이면 qualified name에서 만든 local
+linkage 이름으로 등록한다. 외부 바인딩 선언은 자신의 링크 이름으로 링크한다. Define pass는 공통 구조
+판정으로 선언을 건너뛰고 정의의 본문만 생성한다. Visibility나 다른 속성으로 본문을
+추정하거나 없는 본문에 접근하지 않는다. 이 처분은 IR이나 `global_dce`의 reachability root를
 변경하지 않는다.
 
 ### Zero-width `core.nil`
@@ -311,11 +311,12 @@ Native target은 exact callable contract를 검증하고 CPS signature를 물리
 이어서 closure storage layout을 확정하고 경계 출구를 검증하며, 여기까지가
 `lower_to_clif` 이전의 [representation/ABI 경계](abi-boundary.md#representationabi-경계)이다.
 `func_to_clif`는 proper transfer operation을 `clif.return_call`과
-`clif.return_call_indirect`로 내리고, Cranelift 호출 규약은 signature의
+`clif.return_call_indirect`로 내리고, [꼬리 호출 규약](#꼬리-호출-규약)에 따라
+`clif.func_sig`의 `call_conv`를 고른다. 그 뒤 Cranelift 호출 규약은 이
 `call_conv`에서만 정한다.
 
 경계 안의 물리 CPS 판정은 exact `Cps` convention과 빈 결과 목록의 조합이며,
-경계 이후에는 `call_conv = "tail"` signature와 proper-tail operation만 남는다. 실제
+경계 이후에는 exact signature와 proper-tail operation만 남는다. 실제
 Direct/EvidenceDirect Unit 결과와 살아 있는 nil SSA 값의 zero-width 처리는 유지한다.
 최종 dispatch는 operand와 독립적인 compiler-owned canonical shared signature를
 기존 Native 변환으로 낮추며 machine 입력은 `ptr, ptr, ptr, i32, i32, i32, ptr`,
@@ -328,21 +329,29 @@ Direct/EvidenceDirect Unit 결과와 살아 있는 nil SSA 값의 zero-width 처
 Cranelift는 caller와 callee가 모두 `tail` 규약일 때만 `return_call`을 proper tail
 transfer로 만든다. Source [`become`](syntax.md#tail-call-become)은 module 내부의 어떤
 callable 사이에서도 쓸 수 있고 callable value의 target은 정적으로 열거할 수 없다.
-그래서 representation/ABI 경계는 module 내부의 모든 `Direct`/`EvidenceDirect`
-callable(정의, lambda, `func_ref` adapter)의 physical signature에도
-`call_conv = "tail"`을 붙이고, RC-managed parameter를 `consumed`로 기록한다
-([rc.md](rc.md#proper-tail-ownership-transfer)). 이 선택은 경계가 소유하며 호출
-지점의 형상에서 추론하지 않는다.
+그래서 module 내부의 모든 callable은 CPS인지와 관계없이 `tail` 규약을 쓴다.
+Representation/ABI 경계는 module 내부 callable(정의, lambda, `func_ref` adapter,
+continuation)을 `private` 정의로 두고 RC-managed parameter를 `consumed`로 기록한다
+([abi-boundary.md](abi-boundary.md#representationabi-경계),
+[rc.md](rc.md#proper-tail-ownership-transfer)). `func_to_clif`는 `private` 정의,
+간접 호출 signature, 함수 참조의 타입을 `call_conv = "tail"`인 `clif.func_sig`로
+낮춘다([`clif.func_sig`](ir.md#cliffunc_sig-네이티브-호출-계약)). 규약은 symbol
+visibility에서 정하며 호출 지점의 형상이나 symbol 이름에서 추론하지 않는다.
 
 경계 이후 target lowering이 내부 callable을 부르려고 만드는 간접 호출(예:
-tail-resumptive handler의 dispatch closure 호출)도 같은 `tail` signature와
-`consumed` parameter 계약을 쓴다. 호출 signature와 target 정의의 규약이 다르면
-machine 호출이 잘못된 register와 stack 배치를 쓴다.
+tail-resumptive handler의 dispatch closure 호출)도 같은 규칙으로 `tail` signature가
+되며 `consumed` parameter 계약을 쓴다. 호출 signature와 target 정의의 규약이 다르면
+machine 호출이 잘못된 register와 stack 배치를 쓴다. 간접 호출은 signature만 가지므로,
+`func_to_clif`는 `public` 정의나 본문 없는 선언을 가리키는 함수 참조를 거부한다.
 
-외부 경계는 platform 규약을 유지한다. `abi` 속성이 있는 함수와 exported `main`이
-여기에 해당하며, 이 함수로는 proper tail transfer를 하지 않는다. 소스 `extern`
-함수가 `become`의 피연산자가 될 수 없는 이유다. Root entry bridge는 platform
+외부 경계는 platform 규약을 유지한다. 본문 없는 선언과 `public` 정의(exported
+`main`)가 여기에 해당하며, 이 함수로는 proper tail transfer를 하지 않는다. 소스
+`extern` 함수가 `become`의 피연산자가 될 수 없는 이유다. Root entry bridge는 platform
 `main`에서 내부 worker를 일반 호출로 부른다.
+
+`clif` dialect로 직접 만드는 함수는 이 규칙의 대상이 아니며 `clif.func_sig`에 규약을
+스스로 적는다. RTTI release 함수는 `private` 정의이지만 platform 규약을 쓰고, 그
+간접 호출 signature도 platform 규약이다.
 
 ---
 
@@ -353,7 +362,7 @@ machine 호출이 잘못된 register와 stack 배치를 쓴다.
 Private native runtime helper는 target stage에서 exact physical callable ABI로만
 선언한다. 이 helper의 parameter와 result는 `core.ptr` 또는 scalar physical type이며
 `heap.box`와 nominal 값 타입을 사용할 수 없다. Source-logical managed reference와 private runtime
-pointer 사이의 경계는 이름, `abi` 문자열 또는 symbol 위치로 추론하지 않는다.
+pointer 사이의 경계는 이름이나 symbol 위치로 추론하지 않는다.
 
 Native ownership/RTTI plan은 `scf_to_cf` 뒤와 `func_to_clif` 앞에서 한 번 만들며
 IR을 변경하지 않는다. Nominal 값 타입과 compiler-generated managed layout의 semantic
