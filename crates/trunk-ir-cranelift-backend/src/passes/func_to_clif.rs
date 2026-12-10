@@ -22,7 +22,7 @@ use trunk_ir::ops::{DialectOp, DialectType};
 use trunk_ir::refs::{OpRef, TypeRef};
 use trunk_ir::rewrite::{
     ConversionError, ConversionTarget, Module, OpRewritePattern, PatternApplicator,
-    PatternRewriter, TypeConverter,
+    PatternRewriter, TypeConverter, convert_nested_callable_components,
 };
 use trunk_ir::symbol_table::SymbolTable;
 use trunk_ir::types::{Attribute, AttributeMap};
@@ -62,50 +62,6 @@ fn convert_attribute_to_clif(
         .ok()
 }
 
-fn convert_nested_callable_type(
-    ctx: &mut IrContext,
-    ty: TypeRef,
-    converter: &TypeConverter,
-) -> Option<TypeRef> {
-    if func::FuncSig::from_type_ref(ctx, ty).is_some() {
-        return convert_type_to_clif(ctx, ty, converter);
-    }
-    let data = ctx.get_type(ty).clone();
-    let params = data
-        .params
-        .iter()
-        .map(|parameter| convert_nested_callable_type(ctx, *parameter, converter))
-        .collect::<Option<Vec<_>>>()?;
-    let attrs = data
-        .attrs
-        .iter()
-        .map(|(key, value)| {
-            Some((
-                key,
-                convert_nested_callable_attribute(ctx, value, converter)?,
-            ))
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let attrs = AttributeMap::from_refs(ctx, attrs);
-    if params.as_slice() == data.params.as_slice() && attrs == data.attrs {
-        return Some(ty);
-    }
-    let mut converted_data = data;
-    converted_data.params = params.into();
-    converted_data.attrs = attrs;
-    Some(ctx.intern_type(converted_data))
-}
-
-fn convert_nested_callable_attribute(
-    ctx: &mut IrContext,
-    attribute: &Attribute,
-    converter: &TypeConverter,
-) -> Option<Attribute> {
-    attribute
-        .try_map_types(&mut |ty| convert_nested_callable_type(ctx, ty, converter).ok_or(()))
-        .ok()
-}
-
 fn convert_type_to_clif(
     ctx: &mut IrContext,
     ty: TypeRef,
@@ -137,30 +93,9 @@ fn convert_type_to_clif(
     if converted != ty {
         return convert_type_to_clif(ctx, converted, converter);
     }
-    let data = ctx.get_type(ty).clone();
-    let params = data
-        .params
-        .iter()
-        .map(|parameter| convert_nested_callable_type(ctx, *parameter, converter))
-        .collect::<Option<Vec<_>>>()?;
-    let attrs = data
-        .attrs
-        .iter()
-        .map(|(key, value)| {
-            Some((
-                key,
-                convert_nested_callable_attribute(ctx, value, converter)?,
-            ))
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let attrs = AttributeMap::from_refs(ctx, attrs);
-    if params.as_slice() == data.params.as_slice() && attrs == data.attrs {
-        return Some(ty);
-    }
-    let mut converted_data = data;
-    converted_data.params = params.into();
-    converted_data.attrs = attrs;
-    Some(ctx.intern_type(converted_data))
+    convert_nested_callable_components(ctx, ty, &mut |ctx, nested| {
+        convert_type_to_clif(ctx, nested, converter)
+    })
 }
 
 fn convert_to_clif_func_type(
