@@ -26,9 +26,20 @@ mod func {
     /// ```
     ///
     /// - **Shape:** the attributes `sym_name` and `type`, a
-    ///   `func.func_sig`, and the optional region `body`.
+    ///   `func.func_sig`, the keyword attribute `sym_visibility` (`public`
+    ///   or `private`, `private` by default), and the optional region
+    ///   `body`.
     /// - **Verification:** a body has an entry block whose arguments have
-    ///   the signature's input types, in order.
+    ///   the signature's input types, in order. A declaration is `private`.
+    /// - **Symbol:** a `SymbolDefinition`. A `public` definition can be
+    ///   referenced from outside the module and is not discardable; a
+    ///   `private` one is removed once nothing live uses it. A declaration
+    ///   is an import: its link name, `link_name` or else `sym_name`, names
+    ///   the definition outside the module (`design/ir.md`, "Core
+    ///   Invariants").
+    /// - **Convention:** the signature carries no machine calling
+    ///   convention. A backend chooses one from the visibility and the body
+    ///   (`design/ir.md`, "`clif.func_sig` 네이티브 호출 계약").
     #[verify]
     #[asm_format(symbol(sym_name) signature(r#type, body) attr_dict region(body))]
     #[implements(CallableOwner, op_interface::SymbolDefinition)]

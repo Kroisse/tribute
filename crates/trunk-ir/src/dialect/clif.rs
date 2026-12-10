@@ -78,7 +78,27 @@ impl From<arith::CmpfPredicate> for FloatCond {
 
 #[trunk_ir::dialect]
 mod clif {
-    // Module
+    /// A native function `sym_name` of signature `type`, or its declaration
+    /// when it has no body.
+    ///
+    /// ```text
+    /// clif.func @f(%a: core.i32) -> core.i32, {call_conv = "tail"} {
+    ///     clif.return %a
+    /// }
+    /// ```
+    ///
+    /// - **Shape:** the attributes `sym_name` and `type`, a
+    ///   `clif.func_sig`, the keyword attribute `sym_visibility` (`public`
+    ///   or `private`, `private` by default), and the optional region
+    ///   `body`.
+    /// - **Verification:** a declaration is `private`.
+    /// - **Symbol:** a `public` definition is exported under its link name,
+    ///   `link_name` or else `sym_name`, and a `private` one has local
+    ///   linkage. A declaration is an external binding linked by its link
+    ///   name (`design/cranelift-backend.md`, "Bodyless 선언의 바인딩").
+    /// - **Convention:** the machine calling convention is the signature's
+    ///   `call_conv`, whatever the visibility (`design/ir.md`,
+    ///   "`clif.func_sig` 네이티브 호출 계약").
     #[asm_format(symbol(sym_name) signature(r#type, body) attr_dict region(body))]
     #[flags(IsolatedFromAbove)]
     fn func<S: FuncSig>(sym_name: Attr<String>, r#type: Attr<TypeOf<S>>) {
