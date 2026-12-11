@@ -280,9 +280,13 @@ mod tribute_control {
     ///   operation prints generically with its complete `type` attribute.
     /// - **Ownership and value flow:** the body is isolated from above. Only
     ///   source locals and parameters enter as block arguments.
-    /// - **Symbol:** a `SymbolDefinition`. A definition with a body and a
-    ///   foreign `abi` is not discardable; any other is removed once nothing
-    ///   live uses it (`design/ir.md`, "Core Invariants").
+    /// - **Extern ABI:** the keyword attribute `abi`, `c` or `intrinsic`,
+    ///   marks a source `extern` function, which is always a declaration; a
+    ///   definition with a body has none. Legalization does not copy it to
+    ///   the physical function (`design/tribute-dialects.md`, "Named
+    ///   callable과 symbol").
+    /// - **Symbol:** a `SymbolDefinition` without a visibility, removed
+    ///   once nothing live uses it (`design/ir.md`, "Core Invariants").
     /// - **Signature:** a `SourceCallable` whose signature is `type`.
     /// - **Flags:** `SourceFunc`, shared with `tribute_cps.func`.
     /// - **Location:** the whole span of the source function or extern

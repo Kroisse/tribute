@@ -843,7 +843,7 @@ dialect 이름을 알지 못하며, `signature`는 형식이 묶은 타입 변�
 - 꼬리 표기는 결과 뒤에 오는 codec 고유의 절이며, codec이 출력과 파싱을 모두
   맡는다. `func.func_sig` 계열은 매개변수 속성을 매개변수 뒤에 `%a: A {k = v}`로
   쓰고, 두 count 밖의 type attribute를 결과 뒤에 쉼표로 이어 dictionary로 쓴다
-  (`-> R, {call_conv = "tail"}`, 결과가 없으면 `-> (), {..}`). 쉼표 없이 타입
+  (`-> R, {k = v}`, 결과가 없으면 `-> (), {..}`). 쉼표 없이 타입
   바로 뒤에 오는 dictionary는 그 타입의 매개변수 속성이므로 쉼표가 둘을 구분한다.
   `tribute_control.func_sig`는
   [ability row](tribute-dialects.md#ability-row)를 `row(..)` 절로
@@ -1161,10 +1161,25 @@ operation identity나 callable provenance를 대신하지 않는다.
   설정이 지정한 진입점(기본값은 root module의 `main`과 `_start`)은 살아 있다. 살아
   있는 operation이 사용하는 정의도 살아 있으며, 이 관계를 따라 닫는다. 살아 있지 않은
   정의는 지운다. 그래서 region 없는 정의의 속성이 가리키는 대상은 그 정의가 살아
-  있는 동안에만 살아 있다. 본문과 `abi` 속성을 함께 가진 함수 정의는 module 밖에서
-  호출되므로 지울 수 없고, `abi`가 있는 본문 없는 선언은 import이므로 쓰이지 않으면
-  지운다. Call graph는 callable 사이의 호출·주소 참조 분석으로 남으며, DCE가 무엇을
-  남길지 정하지 않는다.
+  있는 동안에만 살아 있다. Call graph는 callable 사이의 호출·주소 참조 분석으로
+  남으며, DCE가 무엇을 남길지 정하지 않는다.
+- Symbol 정의는 visibility를 가진다(MLIR의 symbol visibility). 함수 정의
+  (`func.func`, `clif.func`)는 이를 keyword 속성 `sym_visibility`로 선언하며, 값은
+  `public`과 `private`이고 기본값은 MLIR과 같이 `public`이다. 전용 문법은 이름 앞에
+  keyword로 쓰고(`func.func private @f`) 기본값인 `public`은 쓰지 않는다. Generic
+  형식에서는 문자열 속성 `sym_visibility = "private"`이다. `public` 정의는 module 밖에서
+  참조될 수 있으므로 쓰이지 않아도 지울 수 없다. `private` 정의는 module 안의
+  참조가 사용의 전부이므로 쓰이지 않으면 지운다. Visibility를 선언한 정의에서
+  `SymbolDefinition`의 "지워도 되는가"는 이 visibility가 답한다. 선언하지 않는 정의는
+  그 operation의 계약이 답을 정한다. 여기서 module은 컴파일 단위인 root
+  `core.module` 전체다. Visibility는 중첩된 `core.module` 사이의 참조를 제한하지
+  않는다.
+- 본문 없는 함수 선언은 module 밖에 있는 정의를 가리키는 import다. 선언은 항상
+  `private`이며, `private`을 적지 않은 선언은 `public`이므로 검증이 거부한다. 선언이 가리키는 외부 정의는
+  선언의 링크 이름(`link_name`, 없으면 `sym_name`)으로 링크 시점에 정해진다.
+  선언은 쓰이지 않으면 지운다.
+- Module 경계를 넘는 함수는 `public` 정의와 본문 없는 선언뿐이다. 언어의 외부 함수
+  ABI 이름이나 symbol 철자는 이 판단에 쓰지 않는다.
 - Nested regions use normal SSA visibility rules: values defined inside a
   nested region are not visible outside it unless yielded or otherwise modeled
   by the operation.
@@ -1381,7 +1396,7 @@ core.i32
 core.tuple<core.i32, core.ptr {k = "v"}>
 core.ref<core.i32, {nullable = true}>
 adt.struct<"Point">
-func.func_sig<(core.i32 {tribute.ownership = "consumed"}) -> core.i64, {call_conv = "tail"}>
+clif.func_sig<(core.i32 {tribute.ownership = "consumed"}) -> core.i64, {call_conv = "tail"}>
 ```
 
 - 매개변수도 속성도 없는 타입은 이름만 쓴다.
@@ -1394,7 +1409,7 @@ func.func_sig<(core.i32 {tribute.ownership = "consumed"}) -> core.i64, {call_con
   밖에는 괄호로 감싼 목록으로 쓴다(`-> ()`, `-> (R1, R2)`, `-> (R {k = v})`).
   Type 속성은 결과 뒤의 꼬리 표기로 쓰며, 그 표기는 타입을 정의하는 dialect가
   정한다. `func.func_sig` 계열은 일반 형태처럼 쉼표 뒤의 dictionary로 쓰고
-  (`-> R, {call_conv = "tail"}`, `-> (), {..}`), `tribute_control.func_sig`는
+  (`-> R, {k = v}`, `-> (), {..}`), `tribute_control.func_sig`는
   `row(..)` 절로 쓴다. 입력과 결과도 각각 매개변수 속성을 가질 수 있고,
   저장 표현은
   [`func.func_sig`](#funcfunc_sig-function-type)의 평탄한 매개변수 벡터와 두
@@ -1457,9 +1472,10 @@ type 이름, import의 module·name처럼 정해진 짧은 이름(atom)이 여�
 generic 형식에서는 `predicate = "slt"`로 쓴다. 비교 조건처럼 값의 집합이 정해진
 keyword 종류는 전용 형식에서 따옴표 없이 쓴다(`arith.cmpi slt, ..`). Operation
 이름(`op_name`), operation kind(`"fn"`, `"op"`), compiler intrinsic identity
-(`tribute.compiler_intrinsic`)도 symbol table의 정의가 아니므로 문자열이다. 기계 호출
-규약(`call_conv = "tail"`), 매개변수 ownership 계약(`tribute.ownership = "consumed"`),
-block 인자의 binding 이름(`bind_name`)도 같은 이유로 문자열이다.
+(`tribute.compiler_intrinsic`)도 symbol table의 정의가 아니므로 문자열이다.
+`clif.func_sig`의 기계 호출 규약(`call_conv = "tail"`), 매개변수 ownership
+계약(`tribute.ownership = "consumed"`), block 인자의 binding 이름(`bind_name`)도 같은
+이유로 문자열이다.
 
 정의의 이름(`sym_name`)도 문자열이다. 정의는 symbol table에 자기 이름을 등록할 뿐
 다른 정의를 가리키지 않으므로 참조가 아니다(MLIR의 `sym_name`도 `StringAttr`다).
@@ -1581,7 +1597,7 @@ its parameter attributes, and the remaining type attributes follow the results
 as a dictionary after a comma:
 
 ```text
-func.func_sig<(core.i32 {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"}>
+func.func_sig<(core.i32 {tribute.ownership = "consumed"}) -> (), {k = "v"}>
 ```
 
 The interned representation is:
@@ -1625,8 +1641,9 @@ CPS. Before the
 physical CPS callable is identified by its semantic calling convention together
 with `results = []`. After the boundary, the semantic convention is gone: a
 proper tail transfer is the `func.tail_call`/`func.tail_call_indirect` operation
-itself, and the machine calling convention is the signature's `call_conv`
-attribute.
+itself. A `func.func_sig` carries no machine calling convention: a backend that
+distinguishes conventions chooses one when it lowers to its own signature type
+([`clif.func_sig`](#cliffunc_sig-네이티브-호출-계약)).
 
 A result list with several entries returns one value per entry; it is not a
 tuple or aggregate value. Lowering that splits one logical value into several
@@ -1692,7 +1709,6 @@ Wasm 함수와 가져오기 선언, 직접·간접 호출, 반환, 타입 섹션
 시그니처를 재구성하지 않는다. 빈 결과 목록만으로
 CPS를 판정하지 않는다. 논리적 Unit 함수, 논리적 CPS 함수, 물리적 CPS 함수의
 결과 구분은 [공통 `func.func_sig` 계약](#funcfunc_sig-function-type)을 따른다.
-Wasm에는 별도의 기계 호출 규약이 없으므로 `call_conv`도 위 규칙에 따라 버린다.
 Proper tail transfer는 `wasm.return_call`과
 `wasm.return_call_indirect` operation으로만 표현하며, 그 검증은 피호출자와 둘러싼
 함수의 결과 목록 호환만 본다.
@@ -1714,9 +1730,26 @@ Proper tail transfer는 `wasm.return_call`과
 결과가 비었다는 사실만으로 CPS를 판정하지 않는다. 논리 Unit `[core.nil]`, 논리
 CPS `[core.never]`, 물리 CPS `[]`의 구분은
 [공통 `func.func_sig` 계약](#funcfunc_sig-function-type)을 따른다.
-Cranelift 호출 규약은 `clif.func_sig`의 `call_conv` 속성이 정하며, native
-lowering은 `func.func_sig`의 `call_conv`를 그대로 옮긴다. 속성이 없으면 platform
-규약이다. Emitter는 operation이나 함수의 다른 속성에서 호출 규약을 고르지 않는다.
+Cranelift 호출 규약은 `clif.func_sig`의 `call_conv` 속성이 정한다. 값은 `tail`
+하나이며, 속성이 없으면 platform 규약이다. 이 속성은 `clif` dialect의 것이고
+`func.func_sig`에는 기계 호출 규약이 없다. Native lowering(`func_to_clif`)이
+`func.func_sig`를 `clif.func_sig`로 바꿀 때 규약을 고른다. 내부 callable과 외부
+callable의 `func.func_sig`는 같은 타입일 수 있으므로, 규약은 signature 타입이 아니라
+signature가 놓인 자리에서 정한다. 아래 규칙은 이 변환에만 적용된다.
+
+- `private` 정의의 signature는 `tail`이다.
+- `public` 정의와 본문 없는 선언의 signature는 platform 규약이다
+  ([symbol visibility](#core-invariants)).
+- 간접 호출과 간접 tail transfer의 signature, 함수 참조(`func.constant`)의 결과
+  타입은 `tail`이다. Signature만으로는 대상을 알 수 없으므로, 함수 값이 될 수 있는
+  것은 `private` 정의뿐이다. `public` 정의나 선언을 가리키는 함수 참조는 native
+  backend의 입력 검증이 거부한다.
+- Proper tail transfer(`func.tail_call`)는 둘러싼 함수와 대상이 모두 `private`
+  정의여야 하며, 그렇지 않으면 같은 검증이 거부한다.
+
+`clif` dialect로 직접 함수를 만드는 producer는 `clif.func_sig`에 규약을 스스로
+적으며, `private` 정의에 platform 규약을 줄 수 있다. Emitter는 operation이나 함수의
+다른 속성에서 호출 규약을 고르지 않는다.
 
 네이티브 최종 호출 계약의 각 operand와 result slot은 `clif.func_sig`의 같은 순서
 slot과 정확히 같은 TrunkIR type이어야 한다. semantic reference SSA 값은 native
