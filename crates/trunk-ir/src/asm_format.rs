@@ -11,6 +11,7 @@ pub mod declarative;
 
 use std::fmt::{self, Write as _};
 
+use crate::attr_kind::{AttrKind as _, SymbolVisibility};
 use crate::ops::{DialectOp, DialectType};
 use crate::parser::{AsmParser, OpAsmParser, OperationState, ParseResult};
 use crate::printer::{AsmNamer, AsmPrinter, AsmState, OpAsmPrinter};
@@ -402,6 +403,56 @@ pub fn parse_dict_tail(p: &mut AsmParser<'_>) -> ParseResult<AttributeMap> {
         return Ok(AttributeMap::new());
     }
     p.parse_attr_dict()
+}
+
+/// A definition's visibility as a keyword before its name, the `custom`
+/// format element of a `sym_visibility` attribute: `private`, or nothing for
+/// the default `public`.
+pub struct VisibilityKeyword;
+
+impl OpAsmDirective for VisibilityKeyword {
+    type Parts<'a> = Option<SymbolVisibility>;
+
+    const SPACED: bool = false;
+
+    fn decompose<'a>(
+        ctx: &'a IrContext,
+        entities: &'a [CustomEntity<'a>],
+    ) -> Option<Self::Parts<'a>> {
+        let [CustomEntity::Attribute(attr)] = entities else {
+            return None;
+        };
+        match attr {
+            None => Some(None),
+            Some(attr) => SymbolVisibility::accepts(ctx, attr)
+                .then(|| Some(SymbolVisibility::read(ctx, attr))),
+        }
+    }
+
+    fn print(p: &mut OpAsmPrinter<'_>, parts: Self::Parts<'_>) -> fmt::Result {
+        match parts {
+            Some(visibility) => write!(p, " {visibility}"),
+            None => Ok(()),
+        }
+    }
+
+    fn parse(p: &mut OpAsmParser<'_>) -> ParseResult<Vec<ParsedEntity>> {
+        p.peek();
+        let offset = p.offset();
+        let visibility = match p.parse_optional_identifier() {
+            None => None,
+            Some(word) => {
+                let visibility = SymbolVisibility::from_keyword(word).ok_or_else(|| {
+                    p.error_at(
+                        offset,
+                        format!("expected `public` or `private`, found `{word}`"),
+                    )
+                })?;
+                Some(p.ctx_mut().string_attr(visibility.keyword()))
+            }
+        };
+        Ok(vec![ParsedEntity::Attribute(visibility)])
+    }
 }
 
 // =============================================================================

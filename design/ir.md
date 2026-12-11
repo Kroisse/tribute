@@ -570,9 +570,13 @@ operation 이름으로 찾는다. 어느 쪽이든 generic 형식은 항상 읽�
 생성하지 않는다.
 
 ```rust
-#[asm_format(symbol(sym_name) signature(r#type, body) attr_dict region(body))]
+#[asm_format(custom(VisibilityKeyword(sym_visibility)) symbol(sym_name) signature(r#type, body) attr_dict region(body))]
 #[flags(IsolatedFromAbove)]
-fn func<S: FuncSig>(sym_name: Attr<String>, r#type: Attr<TypeOf<S>>) {
+fn func<S: FuncSig>(
+    sym_name: Attr<String>,
+    r#type: Attr<TypeOf<S>>,
+    #[default(SymbolVisibility::Public)] sym_visibility: Attr<SymbolVisibility>,
+) {
     #[region(body?)]
     {}
 }
@@ -585,7 +589,7 @@ fn invoke(callee: Attr<SymbolRef>, args: Variadic<_>) -> Variadic<_> {}
 func.func @add(%a: core.i32, %b: core.i32) -> core.i32 {
   ...
 }
-func.func @decl(%arg0: core.i32)
+func.func private @decl(%arg0: core.i32)
 %r = test.invoke call @add(%x, %y) : core.i32
 ```
 

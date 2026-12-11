@@ -245,6 +245,17 @@ macro_rules! keyword_kind {
 
 pub(crate) use keyword_kind;
 
+keyword_kind! {
+    /// Where a symbol definition can be referenced from, as MLIR's symbol
+    /// visibility is (`design/ir.md`, "Core Invariants").
+    pub enum SymbolVisibility {
+        /// Referenced from outside the module as well.
+        Public = "public",
+        /// Referenced only inside the module.
+        Private = "private",
+    }
+}
+
 impl AttrKind for f32 {
     const KIND: AttributeKind = AttributeKind::F32;
     type Out<'ctx> = f32;

@@ -1,6 +1,7 @@
 //! Arena-based func dialect.
 
-use crate::attr_kind::SymbolRef;
+use crate::asm_format::VisibilityKeyword;
+use crate::attr_kind::{SymbolRef, SymbolVisibility};
 use crate::op_flag::{IsolatedFromAbove, Pure, Terminator};
 use crate::op_interface::{
     self, CallLike, CallableExit, CallableOwner, Callee, ControlFlowInterfaceError,
@@ -44,10 +45,14 @@ mod func {
     ///   convention. A backend chooses one from the visibility and the body
     ///   (`design/ir.md`, "`clif.func_sig` 네이티브 호출 계약").
     #[verify]
-    #[asm_format(symbol(sym_name) signature(r#type, body) attr_dict region(body))]
+    #[asm_format(custom(VisibilityKeyword(sym_visibility)) symbol(sym_name) signature(r#type, body) attr_dict region(body))]
     #[implements(CallableOwner, op_interface::SymbolDefinition)]
     #[flags(IsolatedFromAbove)]
-    fn func<S: FuncSig>(sym_name: Attr<String>, r#type: Attr<TypeOf<S>>) {
+    fn func<S: FuncSig>(
+        sym_name: Attr<String>,
+        r#type: Attr<TypeOf<S>>,
+        #[default(SymbolVisibility::Public)] sym_visibility: Attr<SymbolVisibility>,
+    ) {
         #[region(body?)]
         {}
     }
@@ -968,6 +973,78 @@ mod tests {
             signature_layout("wasm.func_sig<() -> (core.i32, core.i64)>");
         assert_eq!(params.len(), 2);
         assert_eq!((inputs, results), (0, 2));
+    }
+
+    #[test]
+    fn visibility_is_a_keyword_before_the_name_and_public_is_not_written() {
+        let input = r#"core.module @test {
+  func.func private @helper(%0: core.i32) -> core.i32 {
+    func.return %0
+  }
+  func.func public @exported() -> core.nil {
+    func.unreachable
+  }
+  func.func private @declared(%0: core.i32) -> core.i32
+  "func.func"() {sym_name = "generic", sym_visibility = "private", type = func.func_sig<() -> ()>}
+  "func.func"() {sym_name = "generic_public", sym_visibility = "public", type = func.func_sig<() -> ()>}
+}"#;
+        let mut ctx = crate::IrContext::new();
+        let module = parse_test_module(&mut ctx, input);
+
+        let visibilities: Vec<_> = module
+            .ops(&ctx)
+            .iter()
+            .map(|&op| {
+                let func = Func::from_op(&ctx, op).expect("a function");
+                (
+                    func.sym_name(&ctx).to_owned(),
+                    func.sym_visibility(&ctx),
+                    ctx.op_attrs(op).contains_key("sym_visibility"),
+                )
+            })
+            .collect();
+        assert_eq!(
+            visibilities,
+            [
+                ("helper".to_owned(), SymbolVisibility::Private, true),
+                ("exported".to_owned(), SymbolVisibility::Public, false),
+                ("declared".to_owned(), SymbolVisibility::Private, true),
+                ("generic".to_owned(), SymbolVisibility::Private, true),
+                ("generic_public".to_owned(), SymbolVisibility::Public, false),
+            ]
+        );
+
+        assert_eq!(
+            module.op().display(&ctx).to_string(),
+            r#"core.module @test {
+  func.func private @helper(%0: core.i32) -> core.i32 {
+      func.return %0
+  }
+  func.func @exported() -> core.nil {
+      func.unreachable
+  }
+  func.func private @declared(%arg0: core.i32) -> core.i32
+  func.func private @generic()
+  func.func @generic_public()
+}
+"#
+        );
+    }
+
+    #[test]
+    fn visibility_keyword_rejects_another_word() {
+        let mut ctx = crate::IrContext::new();
+        let error = crate::parser::parse_module(
+            &mut ctx,
+            "core.module @test {\n  func.func nested @f() -> core.nil\n}",
+        )
+        .expect_err("`nested` is not a visibility");
+        assert!(
+            error
+                .to_string()
+                .contains("expected `public` or `private`, found `nested`"),
+            "{error}"
+        );
     }
 
     #[test]
