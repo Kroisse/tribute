@@ -212,10 +212,8 @@ where
   `asm_format::parse_keyword`, as `tribute_control.perform` writes its
   `operation_kind`. `custom(D(a, b))` leaves the
   operands, attributes, successors, and regions it names to `D`'s
-  `asm_format::OpAsmDirective`, as MLIR's `custom<D>` does; `func.func`
-  writes its `sym_visibility` as a keyword before its name
-  (`func.func private @f`) this way, `clif.switch`
-  writes each case with its target as `[0: ^first, 5: ^second]`,
+  `asm_format::OpAsmDirective`, as MLIR's `custom<D>` does; `clif.switch`
+  writes each case with its target as `[0: ^first, 5: ^second]` this way,
   `scf.index_switch` writes each case with its region on its own line
   through `OpAsmPrinter::newline`, and `tribute_control.handle` writes
   each arm after its binding with the arm's entry block arguments, through
@@ -239,7 +237,8 @@ where
   every `keyword_kind!` kind does, may instead stand outside a group, right
   before `symbol(..)` or punctuation and not right after a group that a
   keyword opens: its keyword is written when it is present, and the parser
-  reads a word there as its value. A
+  reads a word there as its value, as `func.func private @f` writes its
+  `sym_visibility`. A
   format may begin with any element, closes each variadic successor list
   with `")"` or `"]"`, writes no operand or `,` right after a variadic operand
   list, and writes results that may be absent in an optional group that ends

@@ -570,7 +570,7 @@ operation 이름으로 찾는다. 어느 쪽이든 generic 형식은 항상 읽�
 생성하지 않는다.
 
 ```rust
-#[asm_format(custom(OptionalKeyword<SymbolVisibility>(sym_visibility)) symbol(sym_name) signature(r#type, body) attr_dict region(body))]
+#[asm_format(sym_visibility symbol(sym_name) signature(r#type, body) attr_dict region(body))]
 #[flags(IsolatedFromAbove)]
 fn func<S: FuncSig>(
     sym_name: Attr<String>,
@@ -615,7 +615,8 @@ literal은 문자열 literal로 쓴다.
   선택 attribute는 선택 묶음의 anchor로 쓴다. 다만 종류가 모든 값을 식별자 하나로
   쓰는 keyword 종류이면 묶음 밖에 그대로 쓸 수 있다. 값이 있으면 그 keyword를 쓰고
   없으면 아무것도 쓰지 않으며, parser는 그 자리에 식별자가 있는지로 유무를 정한다
-  (`private @f`와 `@f`). 저장된 기본값은 다른 원소와 마찬가지로 쓰지 않는다.
+  (`func.func`의 `sym_visibility`가 쓰는 `private @f`와 `@f`). 저장된 기본값은
+  다른 원소와 마찬가지로 쓰지 않는다.
   `symbol(attr)`는
   문자열 attribute를 정의 이름 `@name`으로 쓴다.
 - **Operand 타입** — `type(x)`는 하나뿐인 operand `x`의 타입을 쓴다
