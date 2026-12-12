@@ -70,6 +70,18 @@ pub trait AttrKind {
     }
 }
 
+/// A kind whose every value [`AttrKind::print_text`] writes as one
+/// identifier, a letter or `_` and then letters, digits, or `_`, and whose
+/// [`AttrKind::parse_text`] reads that word back. A declarative format may
+/// write an optional attribute of such a kind outside an optional group,
+/// since the parser tells the word from its absence (`design/ir.md`,
+/// "선언적 어셈블리 형식").
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is the kind of an optional attribute written outside an optional group but is not a `KeywordKind`",
+    label = "an optional attribute outside a group has a keyword kind"
+)]
+pub trait KeywordKind: AttrKind {}
+
 /// A kind whose value is a pooled handle, read without borrowing the context.
 pub trait AttrHandle: AttrKind {
     type Handle<'a>;
@@ -202,6 +214,8 @@ macro_rules! keyword_kind {
                 f.write_str(self.keyword())
             }
         }
+
+        impl $crate::attr_kind::KeywordKind for $name {}
 
         impl $crate::attr_kind::AttrKind for $name {
             const KIND: $crate::op_schema::AttributeKind = $crate::op_schema::AttributeKind::String;

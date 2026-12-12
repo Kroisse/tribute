@@ -232,7 +232,12 @@ where
   without results names only `xs` and writes `-> ()`. The parser rejects
   written operand types that differ from the operands' types. `("kw" .. x^)?`
   opens with a literal and is written only when its anchor `x` is present;
-  an optional `bool` anchor is a flag the group's literals stand for. A
+  an optional `bool` anchor is a flag the group's literals stand for. An
+  optional attribute whose kind implements `attr_kind::KeywordKind`, as
+  every `keyword_kind!` kind does, may instead stand outside a group, right
+  before `symbol(..)` or punctuation and not right after a group that a
+  keyword opens: its keyword is written when it is present, and the parser
+  reads a word there as its value. A
   format may begin with any element, closes each variadic successor list
   with `")"` or `"]"`, writes no operand or `,` right after a variadic operand
   list, and writes results that may be absent in an optional group that ends
