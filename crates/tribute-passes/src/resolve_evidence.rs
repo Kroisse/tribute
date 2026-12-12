@@ -185,6 +185,7 @@ fn ensure_prompt_tag_runtime(ctx: &mut IrContext, module: Module) {
             )
             .attr("type", Attribute::Type(func_ty))
             .attr("abi", ctx.string_attr("C"))
+            .attr("sym_visibility", ctx.string_attr("private"))
             .build(ctx);
         let func_op = ctx.create_op(data);
         let first_op = ctx.block(module_block).ops.first().copied();

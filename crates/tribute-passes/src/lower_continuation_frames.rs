@@ -617,7 +617,7 @@ mod tests {
         // One factory for the two frames without a selection, one for the
         // frame with it. A factory also calls itself to rebuild its layer.
         let factories = printed
-            .matches("func.func @__tribute_make_dispatch_adapter_")
+            .matches("func.func private @__tribute_make_dispatch_adapter_")
             .count();
         assert_eq!(factories, 2, "{printed}");
         let calls = |index: usize| {

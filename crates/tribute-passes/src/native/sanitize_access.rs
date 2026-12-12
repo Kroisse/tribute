@@ -198,6 +198,7 @@ fn declare_check(ctx: &mut IrContext, loc: Location, name: &str) -> OpRef {
         .attr("sym_name", Attribute::String(ctx.intern_str(name)))
         .attr("type", Attribute::Type(signature))
         .attr("abi", ctx.string_attr("C"))
+        .attr("sym_visibility", ctx.string_attr("private"))
         .build(ctx);
     ctx.create_op(data)
 }

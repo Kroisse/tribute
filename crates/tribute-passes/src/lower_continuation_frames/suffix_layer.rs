@@ -260,6 +260,7 @@ pub(super) fn build_dispatch_adapter_factory(
     let factory = func::Func::operands()
         .sym_name(ctx.intern_symbol_text(&symbol))
         .r#type(factory_type)
+        .sym_visibility(trunk_ir::attr_kind::SymbolVisibility::Private)
         .regions(factory_region)
         .build(ctx, location);
     factory.set_calling_convention(ctx, CallingConvention::Direct);

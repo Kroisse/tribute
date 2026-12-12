@@ -634,6 +634,7 @@ fn helper_function(
     clif::Func::operands()
         .sym_name(name)
         .r#type(func_ty)
+        .sym_visibility(trunk_ir::attr_kind::SymbolVisibility::Private)
         .regions(region)
         .build(ctx, loc)
         .op_ref()
@@ -793,7 +794,11 @@ mod tests {
         let mut kept = String::new();
         let mut keeping = false;
         for line in module.op().display(&ctx).to_string().lines() {
-            if let Some(header) = line.strip_prefix("  clif.func @") {
+            if let Some(header) = line
+                .strip_prefix("  clif.func ")
+                .map(|rest| rest.strip_prefix("private ").unwrap_or(rest))
+                .and_then(|rest| rest.strip_prefix('@'))
+            {
                 keeping = keep(header.split('(').next().unwrap());
             }
             if keeping {
@@ -830,7 +835,9 @@ mod tests {
         );
         // One helper of each kind serves every operation on the descriptor.
         assert_eq!(
-            lowered.matches("clif.func @__tribute_array_new_").count(),
+            lowered
+                .matches("clif.func private @__tribute_array_new_")
+                .count(),
             1
         );
         insta::assert_snapshot!(lowered);

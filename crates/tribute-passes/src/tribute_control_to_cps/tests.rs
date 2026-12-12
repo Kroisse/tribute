@@ -237,9 +237,9 @@ fn textual_callable_graph_converts_and_reparses() {
     assert!(!printed.contains("tribute_control.func "));
     assert!(!printed.contains("tribute_control.func_ref "));
     assert!(!printed.contains("tribute_control.call_indirect "));
-    assert!(printed.contains("func.func @decl"));
+    assert!(printed.contains("func.func private @decl"));
     assert!(
-        printed.contains("func.func @\"outer::__lambda_0\""),
+        printed.contains("func.func private @\"outer::__lambda_0\""),
         "{printed}"
     );
     assert!(printed.contains("closure.new"), "{printed}");
@@ -478,7 +478,7 @@ fn nested_textual_module_converts_its_callable_graph_atomically() {
     lower_continuation_frames(&mut ctx, module).unwrap();
     let printed = module.op().display(&ctx).to_string();
     assert!(printed.contains("core.module @inner"));
-    assert!(printed.contains("func.func @nested"));
+    assert!(printed.contains("func.func private @nested"));
     assert!(printed.contains("func.tail_call_indirect"));
     assert!(!printed.contains("tribute_control."));
 
@@ -511,9 +511,19 @@ fn nested_modules_resolve_same_named_callables_in_their_own_module() {
     tribute_control_to_cps(&mut ctx, module, &[], &mut Default::default()).unwrap();
     verify_tribute_control_post_cps(&ctx, module, &mut Default::default()).unwrap();
     let printed = module.op().display(&ctx).to_string();
-    assert_eq!(printed.matches("func.func @same").count(), 2, "{printed}");
-    assert!(printed.contains("func.func @outer_call"), "{printed}");
-    assert!(printed.contains("func.func @inner_call"), "{printed}");
+    assert_eq!(
+        printed.matches("func.func private @same").count(),
+        2,
+        "{printed}"
+    );
+    assert!(
+        printed.contains("func.func private @outer_call"),
+        "{printed}"
+    );
+    assert!(
+        printed.contains("func.func private @inner_call"),
+        "{printed}"
+    );
     assert!(printed.contains("tribute.calling_convention = \"direct\""));
     assert!(printed.contains("tribute.calling_convention = \"evidence_direct\""));
 
@@ -1872,7 +1882,7 @@ fn references_sharing_a_table_share_its_entries() {
     let printed = module.op().display(&ctx).to_string();
     assert_eq!(
         printed
-            .matches("func.func @__tribute_func_ref_adapter")
+            .matches("func.func private @__tribute_func_ref_adapter")
             .count(),
         3,
         "{printed}"
@@ -1936,7 +1946,7 @@ fn a_table_of_two_targets_enters_each_through_its_convention() {
     assert!(entries[2].contains("entry_adapter"), "{printed}");
     for (entry, target) in [(&entries[0], "@direct"), (&entries[1], "@evidence")] {
         let function = printed
-            .split("func.func @")
+            .split("func.func private @")
             .find(|function| function.starts_with(entry.as_str()))
             .unwrap_or_else(|| panic!("{entry}: {printed}"));
         let body = function.split("\n  }").next().unwrap();
