@@ -570,7 +570,7 @@ operation 이름으로 찾는다. 어느 쪽이든 generic 형식은 항상 읽�
 생성하지 않는다.
 
 ```rust
-#[asm_format(custom(OptionalKeyword<SymbolVisibility>(sym_visibility)) symbol(sym_name) signature(r#type, body) attr_dict region(body))]
+#[asm_format(sym_visibility symbol(sym_name) signature(r#type, body) attr_dict region(body))]
 #[flags(IsolatedFromAbove)]
 fn func<S: FuncSig>(
     sym_name: Attr<String>,
@@ -612,6 +612,11 @@ literal은 문자열 literal로 쓴다.
   convention의 `cps`). 저장 형태는 종류가 정하므로 문자열이 아니어도 되고,
   parser는 그 종류가 받지 않는 식별자를 거부한다. 형식이 쓰는 값은 종류의
   schema가 받는 값이며, 받지 않는 값을 가진 operation은 generic 형식으로 쓴다.
+  선택 attribute는 선택 묶음의 anchor로 쓴다. 다만 종류가 모든 값을 식별자 하나로
+  쓰는 keyword 종류이면 묶음 밖에 그대로 쓸 수 있다. 값이 있으면 그 keyword를 쓰고
+  없으면 아무것도 쓰지 않으며, parser는 그 자리에 식별자가 있는지로 유무를 정한다
+  (`func.func`의 `sym_visibility`가 쓰는 `private @f`와 `@f`). 저장된 기본값은
+  다른 원소와 마찬가지로 쓰지 않는다.
   `symbol(attr)`는
   문자열 attribute를 정의 이름 `@name`으로 쓴다.
 - **Operand 타입** — `type(x)`는 하나뿐인 operand `x`의 타입을 쓴다
@@ -705,6 +710,10 @@ Macro는 형식 기술을 선언과 대조해 다음을 어기면 그 원소를 
   literal과 같지 않고 구두점끼리는 접두사도 겹치지 않는다. Parser는 여는 literal을
   읽으면 묶음이 있다고 정한다.
 - Anchor는 선택 attribute, 가변 operand, 가변 result 중 하나다.
+- 선택 묶음 밖에 쓴 선택 attribute는 종류가 keyword 종류이고, 바로 뒤에
+  `symbol(..)`이나 구두점 literal이 온다. 뒤 원소가 식별자로 시작하면 parser가
+  그것을 attribute의 값으로 읽기 때문이다. 같은 이유로 keyword가 여는 선택 묶음
+  바로 뒤에는 쓰지 않는다.
 - 가변 result나 선택 result의 타입은 선택 묶음 안에 쓴다. 타입 목록 바로 뒤에는
   `,`가 아닌 literal이 오거나, 형식을 끝내는 묶음의 끝이 온다
   (`(":" types(..)^)?`, `("->" "(" types(..)^ ")")?`).
