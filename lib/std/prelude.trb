@@ -995,5 +995,308 @@ pub(pkg) mod runtime {
             let marker = source.top(ability_id)
             ev.install(ability_id, marker.prompt_tag, marker.tr_dispatch_fn, marker.outer)
         }
+
+        // A selection is the evidence that some steps make of a base
+        // evidence, written without that base (`design/cps-effects.md`).
+        // On top of its `base`, `stacks` holds the markers each ability lost
+        // and gained, and `tails` the tail slots attached since. A selection
+        // holds no evidence and no marker.
+        pub(pkg) struct Selection {
+            pub(pkg) base: Base,
+            pub(pkg) stacks: Slots(Stack),
+            pub(pkg) tails: Slots(Attached),
+        }
+
+        // Where a selection starts: the evidence that following these tail
+        // slots from the base evidence reaches, or the empty evidence.
+        pub(pkg) enum Base {
+            At(Slots(Int)),
+            Empty,
+        }
+
+        // The marker `depth` below the top of `ability_id` in the evidence
+        // at `path` of the base evidence.
+        pub(pkg) struct MarkerRef {
+            pub(pkg) path: Slots(Int),
+            pub(pkg) ability_id: Int,
+            pub(pkg) depth: Nat,
+        }
+
+        // `dropped` markers off the top of `ability_id`, then `pushed`, whose
+        // first is the new top.
+        pub(pkg) struct Stack {
+            pub(pkg) ability_id: Int,
+            pub(pkg) dropped: Nat,
+            pub(pkg) pushed: Slots(MarkerRef),
+        }
+
+        pub(pkg) struct Attached {
+            pub(pkg) slot: Int,
+            pub(pkg) selection: Selection,
+        }
+
+        // Each step of the evidence above, read on a selection, so that
+        // `step(selection).instantiate(ev)` is `step(selection.instantiate(ev))`
+        // wherever the latter does not trap and finds its tail slots.
+        pub(pkg) mod Selection {
+            use pkg::{Int, Nat, absurd}
+            use pkg::runtime::{Slots, trap_missing_ability}
+            use pkg::runtime::evidence
+            use pkg::runtime::evidence::{Marker, Selection, Base, MarkerRef, Stack, Attached}
+
+            // The base evidence itself.
+            pub(pkg) fn unchanged() ->{} Selection {
+                Selection { base: .At(Slots::empty()), stacks: Slots::empty(), tails: Slots::empty() }
+            }
+
+            // The empty evidence.
+            pub(pkg) fn empty() ->{} Selection {
+                Selection { base: .Empty, stacks: Slots::empty(), tails: Slots::empty() }
+            }
+
+            // Where the stack of `ability_id` is from `at` on, or the length.
+            fn stack_at(stacks: Slots(Stack), ability_id: Int, at: Nat) ->{} Nat {
+                case at < stacks.len {
+                    True -> case stacks.get(at).ability_id == ability_id {
+                        True -> at
+                        False -> stack_at(stacks, ability_id, at + 1)
+                    }
+                    False -> at
+                }
+            }
+
+            fn attached_at(tails: Slots(Attached), slot: Int, at: Nat) ->{} Nat {
+                case at < tails.len {
+                    True -> case tails.get(at).slot == slot {
+                        True -> at
+                        False -> attached_at(tails, slot, at + 1)
+                    }
+                    False -> at
+                }
+            }
+
+            fn same_path(left: Slots(Int), right: Slots(Int), at: Nat) ->{} Bool {
+                case left.len == right.len {
+                    True -> case at < left.len {
+                        True -> case left.get(at) == right.get(at) {
+                            True -> same_path(left, right, at + 1)
+                            False -> False
+                        }
+                        False -> True
+                    }
+                    False -> False
+                }
+            }
+
+            fn stack(sel: Selection, ability_id: Int) ->{} Stack {
+                let at = stack_at(sel.stacks, ability_id, 0)
+                case at < sel.stacks.len {
+                    True -> sel.stacks.get(at)
+                    False -> Stack { ability_id, dropped: 0, pushed: Slots::empty() }
+                }
+            }
+
+            // `sel` with `stack` for its ability; a stack that changes
+            // nothing is left out.
+            fn with_stack(sel: Selection, stack: Stack) ->{} Selection {
+                let at = stack_at(sel.stacks, stack.ability_id, 0)
+                let unchanged = case stack.dropped == 0 {
+                    True -> stack.pushed.len == 0
+                    False -> False
+                }
+                let stacks = case at < sel.stacks.len {
+                    True -> case unchanged {
+                        True -> sel.stacks.remove(at)
+                        False -> sel.stacks.replace(at, stack)
+                    }
+                    False -> case unchanged {
+                        True -> sel.stacks
+                        False -> sel.stacks.insert(at, stack)
+                    }
+                }
+                Selection { base: sel.base, stacks, tails: sel.tails }
+            }
+
+            // The top marker of `ability_id`: a pushed marker's own
+            // reference, so that references never chain.
+            fn top(sel: Selection, ability_id: Int) ->{} MarkerRef {
+                let stack = stack(sel, ability_id)
+                case stack.pushed.len == 0 {
+                    True -> case sel.base {
+                        .At(path) -> MarkerRef { path, ability_id, depth: stack.dropped }
+                        .Empty -> absurd(trap_missing_ability())
+                    }
+                    False -> stack.pushed.get(0)
+                }
+            }
+
+            // Whether `marker` is the one `stack` dropped last.
+            fn restores(sel: Selection, stack: Stack, marker: MarkerRef) ->{} Bool {
+                case stack.pushed.len == 0 {
+                    True -> case stack.dropped == 0 {
+                        True -> False
+                        False -> case marker.ability_id == stack.ability_id {
+                            True -> case marker.depth + 1 == stack.dropped {
+                                True -> case sel.base {
+                                    .At(path) -> same_path(marker.path, path, 0)
+                                    .Empty -> False
+                                }
+                                False -> False
+                            }
+                            False -> False
+                        }
+                    }
+                    False -> False
+                }
+            }
+
+            // Putting back the marker that was dropped last undoes the drop.
+            fn place(sel: Selection, ability_id: Int, marker: MarkerRef) ->{} Selection {
+                let stack = stack(sel, ability_id)
+                case restores(sel, stack, marker) {
+                    True -> with_stack(sel, Stack {
+                        ability_id,
+                        dropped: stack.dropped - 1,
+                        pushed: stack.pushed,
+                    })
+                    False -> with_stack(sel, Stack {
+                        ability_id,
+                        dropped: stack.dropped,
+                        pushed: stack.pushed.insert(0, marker),
+                    })
+                }
+            }
+
+            pub(pkg) fn mask(sel: Selection, ability_id: Int) ->{} Selection {
+                let stack = stack(sel, ability_id)
+                case stack.pushed.len == 0 {
+                    True -> case sel.base {
+                        .At(_) -> with_stack(sel, Stack {
+                            ability_id,
+                            dropped: stack.dropped + 1,
+                            pushed: stack.pushed,
+                        })
+                        .Empty -> absurd(trap_missing_ability())
+                    }
+                    False -> with_stack(sel, Stack {
+                        ability_id,
+                        dropped: stack.dropped,
+                        pushed: stack.pushed.remove(0),
+                    })
+                }
+            }
+
+            pub(pkg) fn dup(sel: Selection, ability_id: Int) ->{} Selection {
+                place(sel, ability_id, top(sel, ability_id))
+            }
+
+            pub(pkg) fn push(sel: Selection, source: Selection, ability_id: Int) ->{} Selection {
+                place(sel, ability_id, top(source, ability_id))
+            }
+
+            // An attached tail is that selection. Any other is a slot of
+            // the base, which the stacks and tails of `sel` do not reach.
+            pub(pkg) fn tail(sel: Selection, slot: Int) ->{} Selection {
+                let at = attached_at(sel.tails, slot, 0)
+                case at < sel.tails.len {
+                    True -> sel.tails.get(at).selection
+                    False -> case sel.base {
+                        .At(path) -> Selection {
+                            base: .At(path.insert(path.len, slot)),
+                            stacks: Slots::empty(),
+                            tails: Slots::empty(),
+                        }
+                        .Empty -> absurd(trap_missing_ability())
+                    }
+                }
+            }
+
+            pub(pkg) fn with_tail(sel: Selection, slot: Int, tail: Selection) ->{} Selection {
+                let at = attached_at(sel.tails, slot, 0)
+                let attached = Attached { slot, selection: tail }
+                let tails = case at < sel.tails.len {
+                    True -> sel.tails.replace(at, attached)
+                    False -> sel.tails.insert(at, attached)
+                }
+                Selection { base: sel.base, stacks: sel.stacks, tails }
+            }
+
+            fn follow(ev: Slots(Marker), path: Slots(Int), at: Nat) ->{} Slots(Marker) {
+                case at < path.len {
+                    True -> follow(evidence::tail(ev, path.get(at)), path, at + 1)
+                    False -> ev
+                }
+            }
+
+            fn drop(ev: Slots(Marker), ability_id: Int, count: Nat) ->{} Slots(Marker) {
+                case count == 0 {
+                    True -> ev
+                    False -> drop(evidence::mask(ev, ability_id), ability_id, count - 1)
+                }
+            }
+
+            // `ev` with the first `count` markers of `pushed` on top, the
+            // first of them topmost. Each is read from `base`.
+            fn pushed_onto(
+                ev: Slots(Marker),
+                base: Slots(Marker),
+                pushed: Slots(MarkerRef),
+                count: Nat,
+            ) ->{} Slots(Marker) {
+                case count == 0 {
+                    True -> ev
+                    False -> {
+                        let marker = pushed.get(count - 1)
+                        let source = drop(follow(base, marker.path, 0), marker.ability_id, marker.depth)
+                        let next = evidence::push(ev, source, marker.ability_id)
+                        pushed_onto(next, base, pushed, count - 1)
+                    }
+                }
+            }
+
+            fn with_stacks(
+                ev: Slots(Marker),
+                base: Slots(Marker),
+                stacks: Slots(Stack),
+                at: Nat,
+            ) ->{} Slots(Marker) {
+                case at < stacks.len {
+                    True -> {
+                        let stack = stacks.get(at)
+                        let dropped = drop(ev, stack.ability_id, stack.dropped)
+                        let next = pushed_onto(dropped, base, stack.pushed, stack.pushed.len)
+                        with_stacks(next, base, stacks, at + 1)
+                    }
+                    False -> ev
+                }
+            }
+
+            fn with_tails(
+                ev: Slots(Marker),
+                base: Slots(Marker),
+                tails: Slots(Attached),
+                at: Nat,
+            ) ->{} Slots(Marker) {
+                case at < tails.len {
+                    True -> {
+                        let attached = tails.get(at)
+                        let tail = instantiate(attached.selection, base)
+                        with_tails(evidence::with_tail(ev, attached.slot, tail), base, tails, at + 1)
+                    }
+                    False -> ev
+                }
+            }
+
+            // The evidence `sel` makes of the base evidence `base`. It
+            // descends into the attached selections, as deep as they nest.
+            pub(pkg) fn instantiate(sel: Selection, base: Slots(Marker)) ->{} Slots(Marker) {
+                let start = case sel.base {
+                    .At(path) -> follow(base, path, 0)
+                    .Empty -> Slots::empty()
+                }
+                let stacked = with_stacks(start, base, sel.stacks, 0)
+                with_tails(stacked, base, sel.tails, 0)
+            }
+        }
     }
 }
