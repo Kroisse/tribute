@@ -570,7 +570,7 @@ operation 이름으로 찾는다. 어느 쪽이든 generic 형식은 항상 읽�
 생성하지 않는다.
 
 ```rust
-#[asm_format(custom(VisibilityKeyword(sym_visibility)) symbol(sym_name) signature(r#type, body) attr_dict region(body))]
+#[asm_format(custom(OptionalKeyword<SymbolVisibility>(sym_visibility)) symbol(sym_name) signature(r#type, body) attr_dict region(body))]
 #[flags(IsolatedFromAbove)]
 fn func<S: FuncSig>(
     sym_name: Attr<String>,

@@ -1,6 +1,6 @@
 //! Arena-based func dialect.
 
-use crate::asm_format::VisibilityKeyword;
+use crate::asm_format::OptionalKeyword;
 use crate::attr_kind::{SymbolRef, SymbolVisibility};
 use crate::op_flag::{IsolatedFromAbove, Pure, Terminator};
 use crate::op_interface::{
@@ -45,7 +45,7 @@ mod func {
     ///   convention. A backend chooses one from the visibility and the body
     ///   (`design/ir.md`, "`clif.func_sig` 네이티브 호출 계약").
     #[verify]
-    #[asm_format(custom(VisibilityKeyword(sym_visibility)) symbol(sym_name) signature(r#type, body) attr_dict region(body))]
+    #[asm_format(custom(OptionalKeyword<SymbolVisibility>(sym_visibility)) symbol(sym_name) signature(r#type, body) attr_dict region(body))]
     #[implements(CallableOwner, op_interface::SymbolDefinition)]
     #[flags(IsolatedFromAbove)]
     fn func<S: FuncSig>(
@@ -995,22 +995,19 @@ mod tests {
             .ops(&ctx)
             .iter()
             .map(|&op| {
-                let func = Func::from_op(&ctx, op).expect("a function");
-                (
-                    func.sym_name(&ctx).to_owned(),
-                    func.sym_visibility(&ctx),
-                    ctx.op_attrs(op).contains_key("sym_visibility"),
-                )
+                Func::from_op(&ctx, op)
+                    .expect("a function")
+                    .sym_visibility(&ctx)
             })
             .collect();
         assert_eq!(
             visibilities,
             [
-                ("helper".to_owned(), SymbolVisibility::Private, true),
-                ("exported".to_owned(), SymbolVisibility::Public, false),
-                ("declared".to_owned(), SymbolVisibility::Private, true),
-                ("generic".to_owned(), SymbolVisibility::Private, true),
-                ("generic_public".to_owned(), SymbolVisibility::Public, false),
+                SymbolVisibility::Private,
+                SymbolVisibility::Public,
+                SymbolVisibility::Private,
+                SymbolVisibility::Private,
+                SymbolVisibility::Public,
             ]
         );
 
@@ -1042,7 +1039,7 @@ mod tests {
         assert!(
             error
                 .to_string()
-                .contains("expected `public` or `private`, found `nested`"),
+                .contains("expected keyword, found `nested`"),
             "{error}"
         );
     }

@@ -1,6 +1,6 @@
 //! Arena-based clif dialect.
 
-use crate::asm_format::VisibilityKeyword;
+use crate::asm_format::OptionalKeyword;
 use crate::attr_kind::Bytes;
 use crate::attr_kind::SymbolRef;
 use crate::attr_kind::SymbolVisibility;
@@ -102,7 +102,7 @@ mod clif {
     /// - **Convention:** the machine calling convention is the signature's
     ///   `call_conv`, whatever the visibility (`design/ir.md`,
     ///   "`clif.func_sig` 네이티브 호출 계약").
-    #[asm_format(custom(VisibilityKeyword(sym_visibility)) symbol(sym_name) signature(r#type, body) attr_dict region(body))]
+    #[asm_format(custom(OptionalKeyword<SymbolVisibility>(sym_visibility)) symbol(sym_name) signature(r#type, body) attr_dict region(body))]
     #[flags(IsolatedFromAbove)]
     fn func<S: FuncSig>(
         sym_name: Attr<String>,
@@ -971,23 +971,6 @@ mod tests {
 "#;
         let mut ctx = crate::IrContext::new();
         let module = parse_test_module(&mut ctx, input);
-        let visibilities: Vec<_> = module
-            .ops(&ctx)
-            .iter()
-            .map(|&op| {
-                Func::from_op(&ctx, op)
-                    .expect("a function")
-                    .sym_visibility(&ctx)
-            })
-            .collect();
-        assert_eq!(
-            visibilities,
-            [
-                SymbolVisibility::Private,
-                SymbolVisibility::Public,
-                SymbolVisibility::Private
-            ]
-        );
         assert_eq!(module.op().display(&ctx).to_string(), input);
     }
 

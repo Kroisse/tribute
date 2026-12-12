@@ -10,8 +10,9 @@
 pub mod declarative;
 
 use std::fmt::{self, Write as _};
+use std::marker::PhantomData;
 
-use crate::attr_kind::{AttrKind as _, SymbolVisibility};
+use crate::attr_kind::AttrKind;
 use crate::ops::{DialectOp, DialectType};
 use crate::parser::{AsmParser, OpAsmParser, OperationState, ParseResult};
 use crate::printer::{AsmNamer, AsmPrinter, AsmState, OpAsmPrinter};
@@ -215,7 +216,7 @@ impl SignatureCodecHooks {
 
 /// Read a bare identifier as the attribute `attribute` makes of it, for an
 /// attribute kind whose values are keywords
-/// ([`AttrKind::parse_text`](crate::attr_kind::AttrKind::parse_text)).
+/// ([`AttrKind::parse_text`]).
 /// A word `attribute` rejects is an error at the word.
 pub fn parse_keyword(
     p: &mut AsmParser<'_>,
@@ -405,13 +406,14 @@ pub fn parse_dict_tail(p: &mut AsmParser<'_>) -> ParseResult<AttributeMap> {
     p.parse_attr_dict()
 }
 
-/// A definition's visibility as a keyword before its name, the `custom`
-/// format element of a `sym_visibility` attribute: `private`, or nothing for
-/// the default `public`.
-pub struct VisibilityKeyword;
+/// An optional attribute of the keyword kind `K` as a bare word, the
+/// `custom` format element that writes `func.func private @f`: the keyword
+/// when the attribute is present and nothing when it is absent. The element
+/// after it begins with no identifier.
+pub struct OptionalKeyword<K>(PhantomData<K>);
 
-impl OpAsmDirective for VisibilityKeyword {
-    type Parts<'a> = Option<SymbolVisibility>;
+impl<K: AttrKind> OpAsmDirective for OptionalKeyword<K> {
+    type Parts<'a> = Option<&'a Attribute>;
 
     const SPACED: bool = false;
 
@@ -422,36 +424,28 @@ impl OpAsmDirective for VisibilityKeyword {
         let [CustomEntity::Attribute(attr)] = entities else {
             return None;
         };
-        match attr {
+        match *attr {
             None => Some(None),
-            Some(attr) => SymbolVisibility::accepts(ctx, attr)
-                .then(|| Some(SymbolVisibility::read(ctx, attr))),
+            Some(attr) => K::accepts(ctx, attr).then_some(Some(attr)),
         }
     }
 
     fn print(p: &mut OpAsmPrinter<'_>, parts: Self::Parts<'_>) -> fmt::Result {
-        match parts {
-            Some(visibility) => write!(p, " {visibility}"),
-            None => Ok(()),
-        }
+        let Some(attr) = parts else {
+            return Ok(());
+        };
+        p.write_char(' ')?;
+        K::print_text(p, attr)
     }
 
     fn parse(p: &mut OpAsmParser<'_>) -> ParseResult<Vec<ParsedEntity>> {
-        p.peek();
-        let offset = p.offset();
-        let visibility = match p.parse_optional_identifier() {
-            None => None,
-            Some(word) => {
-                let visibility = SymbolVisibility::from_keyword(word).ok_or_else(|| {
-                    p.error_at(
-                        offset,
-                        format!("expected `public` or `private`, found `{word}`"),
-                    )
-                })?;
-                Some(p.ctx_mut().string_attr(visibility.keyword()))
-            }
+        let begins_word = |c: char| c.is_ascii_alphabetic() || c == '_';
+        let attr = if p.peek().starts_with(begins_word) {
+            Some(K::parse_text(p)?)
+        } else {
+            None
         };
-        Ok(vec![ParsedEntity::Attribute(visibility)])
+        Ok(vec![ParsedEntity::Attribute(attr)])
     }
 }
 
