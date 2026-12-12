@@ -1184,6 +1184,11 @@ operation identity나 callable provenance를 대신하지 않는다.
   선언은 쓰이지 않으면 지운다.
 - Module 경계를 넘는 함수는 `public` 정의와 본문 없는 선언뿐이다. 언어의 외부 함수
   ABI 이름이나 symbol 철자는 이 판단에 쓰지 않는다.
+- `wasm` dialect는 visibility를 선언하지 않는다. Wasm module의 경계는 export와
+  import 목록이므로 `wasm.export_func`와 `wasm.import_func`가 그것을 적는다. Export는
+  함수 이름과 다른 이름을 여럿 가질 수 있고 import는 module 이름과 field 이름을
+  함께 가지므로, 함수 하나의 속성으로는 담지 못한다. `wasm.func`은 export되지 않는
+  한 module 안에서만 참조된다.
 - Nested regions use normal SSA visibility rules: values defined inside a
   nested region are not visible outside it unless yielded or otherwise modeled
   by the operation.
