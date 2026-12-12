@@ -8,7 +8,7 @@ core.module @test {
       %2 = clif.call @__tribute_release_moving_0(%0, %1) : (core.ptr, core.ptr) -> core.nil
       clif.return %1
   }
-  clif.func @__tribute_release_moving_0(%0: core.ptr, %1: core.ptr) -> core.nil {
+  clif.func private @__tribute_release_moving_0(%0: core.ptr, %1: core.ptr) -> core.nil {
       %2 = clif.iconst 0 : core.ptr
       %3 = clif.icmp eq, %0, %2 : core.ptr
       clif.brif %3 [^bb12, ^bb1]

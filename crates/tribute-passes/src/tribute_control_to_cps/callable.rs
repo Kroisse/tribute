@@ -181,6 +181,7 @@ impl Converter<'_> {
             let entry = func::Func::operands()
                 .sym_name(self.ctx.intern_symbol_text(&symbol))
                 .r#type(entry_ty)
+                .sym_visibility(trunk_ir::attr_kind::SymbolVisibility::Private)
                 .regions(region)
                 .build(self.ctx, location);
             entry.set_calling_convention(self.ctx, convention);
@@ -431,6 +432,7 @@ impl Converter<'_> {
         let entry = func::Func::operands()
             .sym_name(self.ctx.intern_symbol_text(&symbol))
             .r#type(entry_ty)
+            .sym_visibility(trunk_ir::attr_kind::SymbolVisibility::Private)
             .regions(region)
             .build(self.ctx, location);
         entry.set_calling_convention(self.ctx, convention);
@@ -466,7 +468,8 @@ impl Converter<'_> {
                     "sym_name",
                     Attribute::String(self.ctx.intern_symbol_text(&symbol)),
                 )
-                .attr("type", Attribute::Type(physical_type));
+                .attr("type", Attribute::Type(physical_type))
+                .attr("sym_visibility", self.ctx.string_attr("private"));
             for (key, value) in self.convert_attrs(&self.ctx.op(source).attributes.clone()) {
                 if !matches!(
                     self.ctx.str(key),
@@ -541,6 +544,7 @@ impl Converter<'_> {
         let function = func::Func::operands()
             .sym_name(self.ctx.intern_symbol_text(&symbol))
             .r#type(physical_type)
+            .sym_visibility(trunk_ir::attr_kind::SymbolVisibility::Private)
             .regions(region)
             .build(self.ctx, location);
         self.copy_extra_attrs(

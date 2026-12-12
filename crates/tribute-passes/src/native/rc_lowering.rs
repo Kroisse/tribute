@@ -179,6 +179,7 @@ fn moving_release_function(
     clif::Func::operands()
         .sym_name(name.leaf().expect("generated function name").to_string())
         .r#type(func_ty)
+        .sym_visibility(trunk_ir::attr_kind::SymbolVisibility::Private)
         .regions(body)
         .build(ctx, location)
         .op_ref()

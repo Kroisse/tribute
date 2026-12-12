@@ -298,6 +298,7 @@ fn build_write_helper(ctx: &mut IrContext, loc: Location) -> OpRef {
     func::Func::operands()
         .sym_name(WRITE_HELPER)
         .r#type(fn_ty)
+        .sym_visibility(trunk_ir::attr_kind::SymbolVisibility::Private)
         .regions(body)
         .build(ctx, loc)
         .op_ref()
