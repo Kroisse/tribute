@@ -22,7 +22,7 @@ use trunk_ir::dialect::arith;
 use trunk_ir::dialect::clif;
 use trunk_ir::dialect::core::{self, FloatLike, IntegerLike};
 use trunk_ir::ops::DialectOp;
-use trunk_ir::refs::{OpRef, TypeRef};
+use trunk_ir::refs::{OpRef, TypeRef, ValueRef};
 use trunk_ir::rewrite::{
     ConversionError, ConversionTarget, Module, OpRewritePattern, PatternApplicator,
     PatternRewriter, RewritePattern, TypeConverter,
@@ -30,7 +30,7 @@ use trunk_ir::rewrite::{
 use trunk_ir::transforms::boolean_signed::{
     BooleanDivsiPattern, BooleanRemsiPattern, BooleanShrsiPattern,
 };
-use trunk_ir::types::{Attribute, TypeDataBuilder};
+use trunk_ir::types::{Attribute, Location, TypeDataBuilder};
 
 /// Lower arith dialect to clif dialect.
 pub fn lower(
@@ -51,11 +51,10 @@ pub fn lower(
         .with_auto_type_conversion(true)
         .add_pattern(ArithConstPattern)
         .add_pattern(NilValuePattern)
-        .add_pattern(ArithBinOpPattern)
+        .add_pattern(ArithBinaryPattern::new())
         .add_pattern(ArithCmpPattern)
         .add_pattern(ArithNegPattern)
-        .add_pattern(ArithBitwisePattern)
-        .add_pattern(ArithConversionPattern)
+        .add_pattern(ArithConversionPattern::new())
         .add_pattern(ArithIndexCastPattern)
         .with_target(arith_to_clif_target());
     applicator.apply_partial_conversion(ctx, module, "arith-to-clif")?;
@@ -331,23 +330,71 @@ impl OpRewritePattern for ArithConstPattern {
     }
 }
 
-struct ArithBinOpPattern;
+/// Builds a `clif` operation from its location, operands, and result type.
+type Binary = fn(&mut IrContext, Location, ValueRef, ValueRef, TypeRef) -> OpRef;
+/// Builds a `clif` operation from its location, operand, and result type.
+type Unary = fn(&mut IrContext, Location, ValueRef, TypeRef) -> OpRef;
 
-impl RewritePattern for ArithBinOpPattern {
+macro_rules! binary {
+    ($op:ident) => {
+        |ctx, loc, lhs, rhs, ty| {
+            clif::$op::operands(lhs, rhs)
+                .results(ty)
+                .build(ctx, loc)
+                .op_ref()
+        }
+    };
+}
+
+macro_rules! unary {
+    ($op:ident) => {
+        |ctx, loc, operand, ty| {
+            clif::$op::operands(operand)
+                .results(ty)
+                .build(ctx, loc)
+                .op_ref()
+        }
+    };
+}
+
+/// Each binary `arith` operation, the `clif` operation it lowers to, and
+/// whether that operation carries into the bits above a narrower declared
+/// width, as wrapping arithmetic and a left shift do.
+const BINARY: [(OpName, Binary, bool); 17] = [
+    (arith::Addi::NAME, binary!(Iadd), true),
+    (arith::Subi::NAME, binary!(Isub), true),
+    (arith::Muli::NAME, binary!(Imul), true),
+    (arith::Divsi::NAME, binary!(Sdiv), false),
+    (arith::Divui::NAME, binary!(Udiv), false),
+    (arith::Remsi::NAME, binary!(Srem), false),
+    (arith::Remui::NAME, binary!(Urem), false),
+    (arith::Andi::NAME, binary!(Band), false),
+    (arith::Ori::NAME, binary!(Bor), false),
+    (arith::Xori::NAME, binary!(Bxor), false),
+    (arith::Shli::NAME, binary!(Ishl), true),
+    (arith::Shrsi::NAME, binary!(Sshr), false),
+    (arith::Shrui::NAME, binary!(Ushr), false),
+    (arith::Addf::NAME, binary!(Fadd), false),
+    (arith::Subf::NAME, binary!(Fsub), false),
+    (arith::Mulf::NAME, binary!(Fmul), false),
+    (arith::Divf::NAME, binary!(Fdiv), false),
+];
+
+/// Lowers each operation of [`BINARY`].
+struct ArithBinaryPattern {
+    roots: Vec<OpName>,
+}
+
+impl ArithBinaryPattern {
+    fn new() -> Self {
+        let roots = BINARY.iter().map(|&(name, ..)| name).collect();
+        Self { roots }
+    }
+}
+
+impl RewritePattern for ArithBinaryPattern {
     fn roots(&self) -> Option<&[OpName]> {
-        Some(&[
-            arith::Addi::NAME,
-            arith::Subi::NAME,
-            arith::Muli::NAME,
-            arith::Divsi::NAME,
-            arith::Divui::NAME,
-            arith::Remsi::NAME,
-            arith::Remui::NAME,
-            arith::Addf::NAME,
-            arith::Subf::NAME,
-            arith::Mulf::NAME,
-            arith::Divf::NAME,
-        ])
+        Some(&self.roots)
     }
 
     fn match_and_rewrite(
@@ -356,82 +403,14 @@ impl RewritePattern for ArithBinOpPattern {
         op: OpRef,
         rewriter: &mut PatternRewriter<'_>,
     ) -> Option<()> {
-        let data = ctx.op(op);
-        if data.name.dialect(ctx) != arith::DIALECT_NAME {
-            return None;
-        }
-
+        let name = ctx.op(op).name;
+        let &(_, build, carries) = BINARY.iter().find(|&&(from, ..)| from == name)?;
         let result_ty = rewriter.result_type(ctx, op, 0)?;
-        let operands = ctx.op_operands(op).to_vec();
-        let (Some(&lhs), Some(&rhs)) = (operands.first(), operands.get(1)) else {
-            return None;
-        };
+        let operands = ctx.op_operands(op);
+        let (lhs, rhs) = (operands[0], operands[1]);
         let loc = ctx.op(op).location;
-        let name = data.name;
-
-        let new_op = if name == arith::Addi::NAME {
-            clif::Iadd::operands(lhs, rhs)
-                .results(result_ty)
-                .build(ctx, loc)
-                .op_ref()
-        } else if name == arith::Addf::NAME {
-            clif::Fadd::operands(lhs, rhs)
-                .results(result_ty)
-                .build(ctx, loc)
-                .op_ref()
-        } else if name == arith::Subi::NAME {
-            clif::Isub::operands(lhs, rhs)
-                .results(result_ty)
-                .build(ctx, loc)
-                .op_ref()
-        } else if name == arith::Subf::NAME {
-            clif::Fsub::operands(lhs, rhs)
-                .results(result_ty)
-                .build(ctx, loc)
-                .op_ref()
-        } else if name == arith::Muli::NAME {
-            clif::Imul::operands(lhs, rhs)
-                .results(result_ty)
-                .build(ctx, loc)
-                .op_ref()
-        } else if name == arith::Mulf::NAME {
-            clif::Fmul::operands(lhs, rhs)
-                .results(result_ty)
-                .build(ctx, loc)
-                .op_ref()
-        } else if name == arith::Divsi::NAME {
-            clif::Sdiv::operands(lhs, rhs)
-                .results(result_ty)
-                .build(ctx, loc)
-                .op_ref()
-        } else if name == arith::Divui::NAME {
-            clif::Udiv::operands(lhs, rhs)
-                .results(result_ty)
-                .build(ctx, loc)
-                .op_ref()
-        } else if name == arith::Divf::NAME {
-            clif::Fdiv::operands(lhs, rhs)
-                .results(result_ty)
-                .build(ctx, loc)
-                .op_ref()
-        } else if name == arith::Remsi::NAME {
-            clif::Srem::operands(lhs, rhs)
-                .results(result_ty)
-                .build(ctx, loc)
-                .op_ref()
-        } else if name == arith::Remui::NAME {
-            clif::Urem::operands(lhs, rhs)
-                .results(result_ty)
-                .build(ctx, loc)
-                .op_ref()
-        } else {
-            return None;
-        };
-
-        // Wrapping addition, subtraction, and multiplication carry into the
-        // bits above a narrower declared width.
-        let mask = [arith::Addi::NAME, arith::Subi::NAME, arith::Muli::NAME]
-            .contains(&name)
+        let new_op = build(ctx, loc, lhs, rhs, result_ty);
+        let mask = carries
             .then(|| zero_extension_mask(ctx, ctx.op_result_types(op)[0], result_ty))
             .flatten();
         replace_zero_extended(ctx, rewriter, new_op, mask);
@@ -562,110 +541,35 @@ impl RewritePattern for ArithNegPattern {
     }
 }
 
-struct ArithBitwisePattern;
+/// Each `arith` conversion and the `clif` operation it lowers to. The
+/// operation's declared operand and result types select the instruction.
+const CONVERSIONS: [(OpName, Unary); 9] = [
+    (arith::Extsi::NAME, unary!(Sextend)),
+    (arith::Extui::NAME, unary!(Uextend)),
+    (arith::Trunci::NAME, unary!(Ireduce)),
+    (arith::Sitofp::NAME, unary!(FcvtFromSint)),
+    (arith::Uitofp::NAME, unary!(FcvtFromUint)),
+    (arith::Fptosi::NAME, unary!(FcvtToSint)),
+    (arith::Fptoui::NAME, unary!(FcvtToUint)),
+    (arith::Extf::NAME, unary!(Fpromote)),
+    (arith::Truncf::NAME, unary!(Fdemote)),
+];
 
-impl RewritePattern for ArithBitwisePattern {
-    fn roots(&self) -> Option<&[OpName]> {
-        Some(&[
-            arith::Andi::NAME,
-            arith::Ori::NAME,
-            arith::Xori::NAME,
-            arith::Shli::NAME,
-            arith::Shrsi::NAME,
-            arith::Shrui::NAME,
-        ])
-    }
+/// Lowers each operation of [`CONVERSIONS`].
+struct ArithConversionPattern {
+    roots: Vec<OpName>,
+}
 
-    fn match_and_rewrite(
-        &self,
-        ctx: &mut IrContext,
-        op: OpRef,
-        rewriter: &mut PatternRewriter<'_>,
-    ) -> Option<()> {
-        let data = ctx.op(op);
-        if data.name.dialect(ctx) != arith::DIALECT_NAME {
-            return None;
-        }
-
-        let name = data.name;
-        let is_bitwise = [
-            arith::Andi::NAME,
-            arith::Ori::NAME,
-            arith::Xori::NAME,
-            arith::Shli::NAME,
-            arith::Shrsi::NAME,
-            arith::Shrui::NAME,
-        ]
-        .contains(&name);
-        if !is_bitwise {
-            return None;
-        }
-
-        let result_ty = rewriter.result_type(ctx, op, 0)?;
-        let operands = ctx.op_operands(op).to_vec();
-        let (Some(&lhs), Some(&rhs)) = (operands.first(), operands.get(1)) else {
-            return None;
-        };
-        let loc = ctx.op(op).location;
-
-        let new_op = if name == arith::Andi::NAME {
-            clif::Band::operands(lhs, rhs)
-                .results(result_ty)
-                .build(ctx, loc)
-                .op_ref()
-        } else if name == arith::Ori::NAME {
-            clif::Bor::operands(lhs, rhs)
-                .results(result_ty)
-                .build(ctx, loc)
-                .op_ref()
-        } else if name == arith::Xori::NAME {
-            clif::Bxor::operands(lhs, rhs)
-                .results(result_ty)
-                .build(ctx, loc)
-                .op_ref()
-        } else if name == arith::Shli::NAME {
-            clif::Ishl::operands(lhs, rhs)
-                .results(result_ty)
-                .build(ctx, loc)
-                .op_ref()
-        } else if name == arith::Shrsi::NAME {
-            clif::Sshr::operands(lhs, rhs)
-                .results(result_ty)
-                .build(ctx, loc)
-                .op_ref()
-        } else if name == arith::Shrui::NAME {
-            clif::Ushr::operands(lhs, rhs)
-                .results(result_ty)
-                .build(ctx, loc)
-                .op_ref()
-        } else {
-            return None;
-        };
-
-        // A left shift moves bits past a narrower declared width.
-        let mask = (name == arith::Shli::NAME)
-            .then(|| zero_extension_mask(ctx, ctx.op_result_types(op)[0], result_ty))
-            .flatten();
-        replace_zero_extended(ctx, rewriter, new_op, mask);
-        Some(())
+impl ArithConversionPattern {
+    fn new() -> Self {
+        let roots = CONVERSIONS.iter().map(|&(name, _)| name).collect();
+        Self { roots }
     }
 }
 
-struct ArithConversionPattern;
-
 impl RewritePattern for ArithConversionPattern {
     fn roots(&self) -> Option<&[OpName]> {
-        Some(&[
-            arith::Extsi::NAME,
-            arith::Extui::NAME,
-            arith::Trunci::NAME,
-            arith::Sitofp::NAME,
-            arith::Uitofp::NAME,
-            arith::Fptosi::NAME,
-            arith::Fptoui::NAME,
-            arith::Extf::NAME,
-            arith::Truncf::NAME,
-        ])
+        Some(&self.roots)
     }
 
     fn match_and_rewrite(
@@ -674,7 +578,9 @@ impl RewritePattern for ArithConversionPattern {
         op: OpRef,
         rewriter: &mut PatternRewriter<'_>,
     ) -> Option<()> {
-        let &operand = ctx.op_operands(op).first()?;
+        let name = ctx.op(op).name;
+        let &(_, build) = CONVERSIONS.iter().find(|&&(from, _)| from == name)?;
+        let operand = ctx.op_operands(op)[0];
         let result_ty = rewriter.result_type(ctx, op, 0)?;
         let loc = ctx.op(op).location;
         // Cranelift holds `core.i1` as an `i8` 0 or 1, so only zero extension
@@ -684,61 +590,12 @@ impl RewritePattern for ArithConversionPattern {
         let bool_source = width(ctx, ctx.value_ty(operand)) == Some(1);
         rewriter.ensure(
             !((bool_source
-                && !(arith::Extui::matches(ctx, op)
+                && !(name == arith::Extui::NAME
                     && width(ctx, result_ty).is_some_and(|width| width > 8)))
                 || width(ctx, result_ty) == Some(1)),
             "boolean conversion other than zero extension past 8 bits",
         )?;
-        // Operand and result types are constrained by each operation's
-        // declaration, so the op alone selects the Cranelift instruction.
-        let new_op = if arith::Extsi::matches(ctx, op) {
-            clif::Sextend::operands(operand)
-                .results(result_ty)
-                .build(ctx, loc)
-                .op_ref()
-        } else if arith::Extui::matches(ctx, op) {
-            clif::Uextend::operands(operand)
-                .results(result_ty)
-                .build(ctx, loc)
-                .op_ref()
-        } else if arith::Trunci::matches(ctx, op) {
-            clif::Ireduce::operands(operand)
-                .results(result_ty)
-                .build(ctx, loc)
-                .op_ref()
-        } else if arith::Sitofp::matches(ctx, op) {
-            clif::FcvtFromSint::operands(operand)
-                .results(result_ty)
-                .build(ctx, loc)
-                .op_ref()
-        } else if arith::Uitofp::matches(ctx, op) {
-            clif::FcvtFromUint::operands(operand)
-                .results(result_ty)
-                .build(ctx, loc)
-                .op_ref()
-        } else if arith::Fptosi::matches(ctx, op) {
-            clif::FcvtToSint::operands(operand)
-                .results(result_ty)
-                .build(ctx, loc)
-                .op_ref()
-        } else if arith::Fptoui::matches(ctx, op) {
-            clif::FcvtToUint::operands(operand)
-                .results(result_ty)
-                .build(ctx, loc)
-                .op_ref()
-        } else if arith::Extf::matches(ctx, op) {
-            clif::Fpromote::operands(operand)
-                .results(result_ty)
-                .build(ctx, loc)
-                .op_ref()
-        } else if arith::Truncf::matches(ctx, op) {
-            clif::Fdemote::operands(operand)
-                .results(result_ty)
-                .build(ctx, loc)
-                .op_ref()
-        } else {
-            return None;
-        };
+        let new_op = build(ctx, loc, operand, result_ty);
         rewriter.replace_op(new_op);
         Some(())
     }
@@ -1198,6 +1055,48 @@ mod tests {
         assert!(output.contains("clif.ireduce"), "{output}");
         assert!(!output.contains("arith."), "{output}");
         assert!(!output.contains(": core.index"), "{output}");
+        insta::assert_snapshot!(output);
+    }
+
+    #[test]
+    fn each_operation_lowers_to_its_clif_counterpart() {
+        let output = run_pass(
+            r#"core.module @test {
+  func.func @f(%a: core.i32, %b: core.i32, %w: core.i64, %x: core.f32, %y: core.f64, %z: core.f64) {
+    %addi = arith.addi %a, %b : core.i32
+    %subi = arith.subi %a, %b : core.i32
+    %muli = arith.muli %a, %b : core.i32
+    %divsi = arith.divsi %a, %b : core.i32
+    %divui = arith.divui %a, %b : core.i32
+    %remsi = arith.remsi %a, %b : core.i32
+    %remui = arith.remui %a, %b : core.i32
+    %andi = arith.andi %a, %b : core.i32
+    %ori = arith.ori %a, %b : core.i32
+    %xori = arith.xori %a, %b : core.i32
+    %shli = arith.shli %a, %b : core.i32
+    %shrsi = arith.shrsi %a, %b : core.i32
+    %shrui = arith.shrui %a, %b : core.i32
+    %addf = arith.addf %y, %z : core.f64
+    %subf = arith.subf %y, %z : core.f64
+    %mulf = arith.mulf %y, %z : core.f64
+    %divf = arith.divf %y, %z : core.f64
+    %negi = arith.negi %a : core.i32
+    %negf = arith.negf %y : core.f64
+    %cmpi = arith.cmpi slt, %a, %b : core.i32
+    %cmpf = arith.cmpf olt, %y, %z : core.f64
+    %extsi = arith.extsi %a : core.i32 to core.i64
+    %extui = arith.extui %a : core.i32 to core.i64
+    %trunci = arith.trunci %w : core.i64 to core.i32
+    %sitofp = arith.sitofp %a : core.i32 to core.f64
+    %uitofp = arith.uitofp %a : core.i32 to core.f64
+    %fptosi = arith.fptosi %y : core.f64 to core.i32
+    %fptoui = arith.fptoui %y : core.f64 to core.i32
+    %extf = arith.extf %x : core.f32 to core.f64
+    %truncf = arith.truncf %y : core.f64 to core.f32
+    func.return
+  }
+}"#,
+        );
         insta::assert_snapshot!(output);
     }
 

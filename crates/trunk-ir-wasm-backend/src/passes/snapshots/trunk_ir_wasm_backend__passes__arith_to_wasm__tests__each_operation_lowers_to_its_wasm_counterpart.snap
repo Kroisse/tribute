@@ -1,0 +1,102 @@
+---
+source: crates/trunk-ir-wasm-backend/src/passes/arith_to_wasm.rs
+expression: module.op().display(&ctx).to_string()
+---
+core.module @test {
+  func.func @f(%0: core.i32, %1: core.i32, %2: core.i64, %3: core.i64, %4: core.f32, %5: core.f32, %6: core.f64, %7: core.f64) {
+      %8 = wasm.i32_add %0, %1 : core.i32
+      %9 = wasm.i64_add %2, %3 : core.i64
+      %10 = wasm.i32_sub %0, %1 : core.i32
+      %11 = wasm.i64_sub %2, %3 : core.i64
+      %12 = wasm.i32_mul %0, %1 : core.i32
+      %13 = wasm.i64_mul %2, %3 : core.i64
+      %14 = wasm.i32_div_s %0, %1 : core.i32
+      %15 = wasm.i64_div_s %2, %3 : core.i64
+      %16 = wasm.i32_div_u %0, %1 : core.i32
+      %17 = wasm.i64_div_u %2, %3 : core.i64
+      %18 = wasm.i32_rem_s %0, %1 : core.i32
+      %19 = wasm.i64_rem_s %2, %3 : core.i64
+      %20 = wasm.i32_rem_u %0, %1 : core.i32
+      %21 = wasm.i64_rem_u %2, %3 : core.i64
+      %22 = wasm.i32_and %0, %1 : core.i32
+      %23 = wasm.i64_and %2, %3 : core.i64
+      %24 = wasm.i32_or %0, %1 : core.i32
+      %25 = wasm.i64_or %2, %3 : core.i64
+      %26 = wasm.i32_xor %0, %1 : core.i32
+      %27 = wasm.i64_xor %2, %3 : core.i64
+      %28 = wasm.i32_shl %0, %1 : core.i32
+      %29 = wasm.i64_shl %2, %3 : core.i64
+      %30 = wasm.i32_shr_s %0, %1 : core.i32
+      %31 = wasm.i64_shr_s %2, %3 : core.i64
+      %32 = wasm.i32_shr_u %0, %1 : core.i32
+      %33 = wasm.i64_shr_u %2, %3 : core.i64
+      %34 = wasm.f32_add %4, %5 : core.f32
+      %35 = wasm.f64_add %6, %7 : core.f64
+      %36 = wasm.f32_sub %4, %5 : core.f32
+      %37 = wasm.f64_sub %6, %7 : core.f64
+      %38 = wasm.f32_mul %4, %5 : core.f32
+      %39 = wasm.f64_mul %6, %7 : core.f64
+      %40 = wasm.f32_div %4, %5 : core.f32
+      %41 = wasm.f64_div %6, %7 : core.f64
+      %42 = wasm.i32_const 0 : core.i32
+      %43 = wasm.i32_sub %42, %0 : core.i32
+      %44 = wasm.i64_const 0 : core.i64
+      %45 = wasm.i64_sub %44, %2 : core.i64
+      %46 = wasm.f32_neg %4 : core.f32
+      %47 = wasm.f64_neg %6 : core.f64
+      %48 = wasm.i32_eq %0, %1 : core.i1
+      %49 = wasm.i64_eq %2, %3 : core.i1
+      %50 = wasm.i32_ne %0, %1 : core.i1
+      %51 = wasm.i64_ne %2, %3 : core.i1
+      %52 = wasm.i32_lt_s %0, %1 : core.i1
+      %53 = wasm.i64_lt_s %2, %3 : core.i1
+      %54 = wasm.i32_le_s %0, %1 : core.i1
+      %55 = wasm.i64_le_s %2, %3 : core.i1
+      %56 = wasm.i32_gt_s %0, %1 : core.i1
+      %57 = wasm.i64_gt_s %2, %3 : core.i1
+      %58 = wasm.i32_ge_s %0, %1 : core.i1
+      %59 = wasm.i64_ge_s %2, %3 : core.i1
+      %60 = wasm.i32_lt_u %0, %1 : core.i1
+      %61 = wasm.i64_lt_u %2, %3 : core.i1
+      %62 = wasm.i32_le_u %0, %1 : core.i1
+      %63 = wasm.i64_le_u %2, %3 : core.i1
+      %64 = wasm.i32_gt_u %0, %1 : core.i1
+      %65 = wasm.i64_gt_u %2, %3 : core.i1
+      %66 = wasm.i32_ge_u %0, %1 : core.i1
+      %67 = wasm.i64_ge_u %2, %3 : core.i1
+      %68 = wasm.f32_eq %4, %5 : core.i1
+      %69 = wasm.f64_eq %6, %7 : core.i1
+      %70 = wasm.f32_ne %4, %5 : core.i1
+      %71 = wasm.f64_ne %6, %7 : core.i1
+      %72 = wasm.f32_lt %4, %5 : core.i1
+      %73 = wasm.f64_lt %6, %7 : core.i1
+      %74 = wasm.f32_le %4, %5 : core.i1
+      %75 = wasm.f64_le %6, %7 : core.i1
+      %76 = wasm.f32_gt %4, %5 : core.i1
+      %77 = wasm.f64_gt %6, %7 : core.i1
+      %78 = wasm.f32_ge %4, %5 : core.i1
+      %79 = wasm.f64_ge %6, %7 : core.i1
+      %80 = wasm.i64_extend_i32_s %0 : core.i64
+      %81 = wasm.i64_extend_i32_u %0 : core.i64
+      %82 = wasm.i32_wrap_i64 %2 : core.i32
+      %83 = wasm.f32_convert_i32_s %0 : core.f32
+      %84 = wasm.f64_convert_i32_s %0 : core.f64
+      %85 = wasm.f32_convert_i64_s %2 : core.f32
+      %86 = wasm.f64_convert_i64_s %2 : core.f64
+      %87 = wasm.f32_convert_i32_u %0 : core.f32
+      %88 = wasm.f64_convert_i32_u %0 : core.f64
+      %89 = wasm.f32_convert_i64_u %2 : core.f32
+      %90 = wasm.f64_convert_i64_u %2 : core.f64
+      %91 = wasm.i32_trunc_f32_s %4 : core.i32
+      %92 = wasm.i32_trunc_f64_s %6 : core.i32
+      %93 = wasm.i64_trunc_f32_s %4 : core.i64
+      %94 = wasm.i64_trunc_f64_s %6 : core.i64
+      %95 = wasm.i32_trunc_f32_u %4 : core.i32
+      %96 = wasm.i32_trunc_f64_u %6 : core.i32
+      %97 = wasm.i64_trunc_f32_u %4 : core.i64
+      %98 = wasm.i64_trunc_f64_u %6 : core.i64
+      %99 = wasm.f64_promote_f32 %4 : core.f64
+      %100 = wasm.f32_demote_f64 %6 : core.f32
+      func.return
+  }
+}

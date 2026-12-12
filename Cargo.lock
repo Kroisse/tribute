@@ -2061,6 +2061,7 @@ name = "trunk-ir-wasm-backend"
 version = "0.1.0"
 dependencies = [
  "derive_more",
+ "insta",
  "itertools 0.14.0",
  "proptest",
  "proptest-state-machine",
