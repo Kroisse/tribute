@@ -26,6 +26,8 @@ use trunk_ir::refs::{BlockRef, OpRef, RegionRef, TypeRef, ValueDef, ValueRef};
 use trunk_ir::rewrite::{Module, erase_op};
 use trunk_ir::types::{Attribute, TypeDataBuilder};
 
+use crate::extern_decl::build_extern_func;
+
 // ============================================================================
 // Helper type constructors
 // ============================================================================
@@ -176,17 +178,7 @@ fn ensure_prompt_tag_runtime(ctx: &mut IrContext, module: Module) {
         let i32_ty = i32_type_ref(ctx);
 
         // fn __tribute_next_tag() -> i32
-        let func_ty = func::func_sig(ctx, std::iter::empty(), [i32_ty]).as_type_ref();
-
-        let data = trunk_ir::OperationDataBuilder::new(loc, "func.func")
-            .attr(
-                "sym_name",
-                Attribute::String(ctx.intern_str("__tribute_next_tag")),
-            )
-            .attr("type", Attribute::Type(func_ty))
-            .attr("abi", ctx.string_attr("C"))
-            .build(ctx);
-        let func_op = ctx.create_op(data);
+        let func_op = build_extern_func(ctx, loc, "__tribute_next_tag", &[], i32_ty);
         let first_op = ctx.block(module_block).ops.first().copied();
         if let Some(first) = first_op {
             ctx.insert_op_before(module_block, first, func_op);
