@@ -85,6 +85,14 @@ impl TargetKind {
             TargetKind::Wasm => crate::wasm::runtime_bindings::provides(name),
         }
     }
+
+    /// Whether the target takes an exit code from the result of root `main`.
+    pub fn takes_exit_code(self) -> bool {
+        match self {
+            TargetKind::Native => true,
+            TargetKind::Wasm => false,
+        }
+    }
 }
 
 /// One class of boundary exit violation.
@@ -141,8 +149,8 @@ pub enum ViolationKind {
     /// A referenced C declaration that the target does not bind.
     #[display("unsatisfiable runtime binding {_0}")]
     UnsatisfiableRuntimeBinding(String),
-    /// A root `main` that is not the parameterless `Nil` wrapper with the
-    /// platform convention.
+    /// A root `main` that is not the parameterless wrapper with the platform
+    /// convention and a result the target accepts.
     #[display("malformed root entry")]
     MalformedRootEntry,
 }
@@ -313,7 +321,7 @@ impl<'a> Verifier<'a> {
     /// an exit code from it, `core.i32` (`design/io.md` § "Entrypoint").
     fn check_root_entry(&mut self, module: Module, functions: &SymbolTable, target: TargetKind) {
         let ctx = self.ctx;
-        let takes_exit_code = target == TargetKind::Native;
+        let takes_exit_code = target.takes_exit_code();
         let Some(main) = functions.resolve_in(ctx, module.op(), &SymbolPath::new(["main"])) else {
             return;
         };
@@ -331,18 +339,17 @@ impl<'a> Verifier<'a> {
                     )
             });
         if !well_formed {
-            let results = if takes_exit_code {
-                "Nil or core.i32"
+            let detail = if takes_exit_code {
+                "root main must be a parameterless Nil or core.i32 definition with the platform \
+                 convention"
+                    .to_owned()
             } else {
-                "Nil"
-            };
-            self.report(
-                ViolationKind::MalformedRootEntry,
-                Some(main),
                 format!(
-                    "root main must be a parameterless {results} definition with the platform convention"
-                ),
-            );
+                    "root main must be a parameterless Nil definition with the platform \
+                     convention; {target:?} takes no exit code from it"
+                )
+            };
+            self.report(ViolationKind::MalformedRootEntry, Some(main), detail);
         }
     }
 

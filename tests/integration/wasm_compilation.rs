@@ -118,7 +118,7 @@ fn test_compile_unsupported_wasm_main_exit_code(db: &salsa::DatabaseImpl) {
     assert!(
         messages
             .iter()
-            .any(|message| message.contains("root main must be a parameterless Nil definition")),
+            .any(|message| message.contains("Wasm takes no exit code from it")),
         "an Int `main` must fail at the boundary exit: {messages:?}"
     );
 }

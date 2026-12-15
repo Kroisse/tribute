@@ -3770,13 +3770,17 @@ fn main() ->{Io} Nil {
 // Exit code and command-line arguments
 // =============================================================================
 
-/// `main` returns its `Int` result as the exit code, and `Nil` is 0.
+/// `main` returns its `Int` result as the exit code, of which the system
+/// keeps the low 8 bits, and `Nil` is 0.
+#[cfg(unix)]
 #[test]
 fn test_native_main_result_is_the_exit_code() {
     for (name, result_ty, result, code) in [
         ("nil", "Nil", "Nil", 0),
         ("zero", "Int", "+0", 0),
         ("three", "Int", "+3", 3),
+        ("negative", "Int", "-1", 255),
+        ("wide", "Int", "+258", 2),
     ] {
         let source = format!(
             "fn main() ->{{std::io::Io}} {result_ty} {{\n    std::io::print_line(\"ran\")\n    {result}\n}}\n"
@@ -3856,6 +3860,49 @@ fn test_native_env_args_are_the_command_line() {
 
     let output = binary.run_with_args::<[&str; 0]>([]);
     assert_eq!(output.status.code(), Some(1));
+}
+
+/// `args` reads the command line inside a handled computation too.
+#[test]
+fn test_native_env_args_under_a_handler() {
+    let source = r#"
+ability Show {
+    op show(text: String) -> Nil
+}
+
+fn show_all(items: List(String)) ->{Show} Int {
+    case items {
+        [] -> +0
+        [first, ..rest] -> {
+            Show::show(first)
+            +1 + show_all(rest)
+        }
+    }
+}
+
+fn printed(comp: fn() ->{e, Show} Int) ->{e, std::io::Io} Int {
+    handle comp() {
+        do value { value }
+        op Show::show(text) {
+            std::io::print_line(text)
+            become printed(fn() { resume Nil })
+        }
+    }
+}
+
+fn main() ->{std::io::Io} Int {
+    printed(fn() { show_all(std::env::args()) })
+}
+"#;
+    let binary = common::compile_native_test_binary(
+        "env_args_handled.trb",
+        source,
+        common::NativeTestProfile::Asan,
+    );
+    let output = binary.run_with_args(["one", "two"]);
+    assert_eq!(output.status.code(), Some(3));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.ends_with("\none\ntwo\n"), "{stdout}");
 }
 
 /// An argument that is not UTF-8 arrives with U+FFFD in place of each

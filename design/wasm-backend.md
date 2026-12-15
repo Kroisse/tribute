@@ -279,9 +279,11 @@ signature를 still-unconverted operation과 맞대지 않는다.
 
 ### Entrypoint contract
 
-The frontend accepts `main` only when its declared result is `Nil`. A frontend
-error is terminal, so the Wasm backend never receives a valid program whose
-`main` returns an `Int`, `Nat`, or another user value. Entry bridge composition
+The frontend accepts `main` only when its declared result is `Nil` or `Int`.
+The Wasm target takes no exit code from `main`, so the
+[representation/ABI boundary](abi-boundary.md#representationabi-경계) exit
+rejects an `Int` result, and the Wasm backend receives only a `main` that
+returns `Nil`. Entry bridge composition
 inside the [representation/ABI boundary](abi-boundary.md#representationabi-경계) turns
 every root `main` into a worker and synthesizes a parameterless, unreferenced
 wrapper `main` that supplies the worker's convention-specific inputs, such as
