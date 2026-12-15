@@ -3765,3 +3765,113 @@ fn main() ->{Io} Nil {
         "io\n8",
     );
 }
+
+// =============================================================================
+// Exit code and command-line arguments
+// =============================================================================
+
+/// `main` returns its `Int` result as the exit code, and `Nil` is 0.
+#[test]
+fn test_native_main_result_is_the_exit_code() {
+    for (name, result_ty, result, code) in [
+        ("nil", "Nil", "Nil", 0),
+        ("zero", "Int", "+0", 0),
+        ("three", "Int", "+3", 3),
+    ] {
+        let source = format!(
+            "fn main() ->{{std::io::Io}} {result_ty} {{\n    std::io::print_line(\"ran\")\n    {result}\n}}\n"
+        );
+        let output = compile_and_run_native(&format!("main_exit_{name}.trb"), &source);
+        assert_eq!(output.status.code(), Some(code), "{name}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "ran\n", "{name}");
+    }
+}
+
+/// The exit code of a `main` that handles a general effect comes back
+/// through the root delimiter, and a pure `main` returns it directly.
+#[test]
+fn test_native_main_exit_code_in_each_root_convention() {
+    let effectful = r#"
+ability Ask {
+    op ask() -> Int
+}
+
+fn answer() ->{Ask} Int {
+    Ask::ask() + +1
+}
+
+fn answered(comp: fn() ->{e, Ask} Int, reply: Int) ->{e} Int {
+    handle comp() {
+        do value { value }
+        op Ask::ask() { become answered(fn() { resume reply }, reply) }
+    }
+}
+
+fn main() ->{std::io::Io} Int {
+    std::io::print_line("asking")
+    answered(answer, +6)
+}
+"#;
+    let output = compile_and_run_native_asan("main_exit_handled.trb", effectful);
+    assert_eq!(output.status.code(), Some(7), "handled");
+
+    let output = compile_and_run_native("main_exit_pure.trb", "fn main() -> Int { +5 }\n");
+    assert_eq!(output.status.code(), Some(5), "pure");
+}
+
+const ENV_ARGS_PROGRAM: &str = r#"
+use std::env::args
+use std::io::{Io, print_line}
+
+fn show(items: List(String)) ->{Io} Int {
+    case items {
+        [] -> +0
+        [first, ..rest] -> {
+            print_line("[" <> first <> "]")
+            +1 + show(rest)
+        }
+    }
+}
+
+fn main() ->{Io} Int {
+    show(args())
+}
+"#;
+
+/// `args` returns the program name and then each argument in order,
+/// including empty ones and ones outside ASCII.
+#[test]
+fn test_native_env_args_are_the_command_line() {
+    let binary = common::compile_native_test_binary(
+        "env_args.trb",
+        ENV_ARGS_PROGRAM,
+        common::NativeTestProfile::Asan,
+    );
+    let output = binary.run_with_args(["one", "", "두 번째", "-n"]);
+    assert_eq!(output.status.code(), Some(5));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let (program, rest) = stdout.split_once('\n').expect("the program name");
+    assert!(program.ends_with("tribute_test_bin]"), "{program}");
+    assert_eq!(rest, "[one]\n[]\n[두 번째]\n[-n]\n");
+
+    let output = binary.run_with_args::<[&str; 0]>([]);
+    assert_eq!(output.status.code(), Some(1));
+}
+
+/// An argument that is not UTF-8 arrives with U+FFFD in place of each
+/// invalid sequence.
+#[cfg(unix)]
+#[test]
+fn test_native_env_args_replace_invalid_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let binary = common::compile_native_test_binary(
+        "env_args_invalid.trb",
+        ENV_ARGS_PROGRAM,
+        common::NativeTestProfile::Production,
+    );
+    let output = binary.run_with_args([std::ffi::OsStr::from_bytes(b"a\xffb")]);
+    assert_eq!(output.status.code(), Some(2));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.ends_with("[a\u{FFFD}b]\n"), "{stdout}");
+}

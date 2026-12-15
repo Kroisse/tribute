@@ -182,7 +182,7 @@ fn verify_boundary_exit(
         verifier.check_op(op, &functions);
     }
     verifier.check_runtime_bindings(&ops, &functions, target);
-    verifier.check_root_entry(module, &functions);
+    verifier.check_root_entry(module, &functions, target);
     verifier.violations
 }
 
@@ -308,10 +308,12 @@ impl<'a> Verifier<'a> {
         }
     }
 
-    /// Report a root `main` that is not a parameterless `Nil` definition with
-    /// the platform convention.
-    fn check_root_entry(&mut self, module: Module, functions: &SymbolTable) {
+    /// Report a root `main` that is not a parameterless definition with the
+    /// platform convention whose result is `Nil` or, on a target that takes
+    /// an exit code from it, `core.i32` (`design/io.md` § "Entrypoint").
+    fn check_root_entry(&mut self, module: Module, functions: &SymbolTable, target: TargetKind) {
         let ctx = self.ctx;
+        let takes_exit_code = target == TargetKind::Native;
         let Some(main) = functions.resolve_in(ctx, module.op(), &SymbolPath::new(["main"])) else {
             return;
         };
@@ -322,14 +324,24 @@ impl<'a> Verifier<'a> {
             && func::FuncSig::from_type_ref(ctx, function.r#type(ctx)).is_some_and(|signature| {
                 signature.inputs(ctx).is_empty()
                     && signature.call_conv(ctx) == Some(func::CallConv::Platform)
-                    && matches!(signature.results(ctx), [result] if core::Nil::matches(ctx, *result))
+                    && matches!(
+                        signature.results(ctx),
+                        [result] if core::Nil::matches(ctx, *result)
+                            || (takes_exit_code && core::I32::matches(ctx, *result))
+                    )
             });
         if !well_formed {
+            let results = if takes_exit_code {
+                "Nil or core.i32"
+            } else {
+                "Nil"
+            };
             self.report(
                 ViolationKind::MalformedRootEntry,
                 Some(main),
-                "root main must be a parameterless Nil definition with the platform convention"
-                    .to_owned(),
+                format!(
+                    "root main must be a parameterless {results} definition with the platform convention"
+                ),
             );
         }
     }
@@ -950,7 +962,7 @@ mod tests {
     }
 
     #[test]
-    fn the_root_entry_is_a_parameterless_nil_wrapper() {
+    fn the_root_entry_is_a_parameterless_nil_or_exit_code_wrapper() {
         let entry = |header: &str, attributes: &str, body: &str| {
             format!(
                 r#"core.module @test {{
@@ -961,13 +973,28 @@ mod tests {
             )
         };
         assert_eq!(kinds(&entry("() -> core.nil", "", "func.return")), []);
+        // An `Int` result is the exit code, which only the native target
+        // takes.
+        let exit_code = entry(
+            "() -> core.i32",
+            "",
+            "%zero = arith.constant 0 : core.i32\n    func.return %zero",
+        );
+        assert_eq!(kinds(&exit_code), []);
+        let mut ctx = IrContext::new();
+        let module = parse_test_module(&mut ctx, &exit_code);
+        let on_wasm: Vec<ViolationKind> = verify_boundary_exit(&ctx, module, TargetKind::Wasm)
+            .into_iter()
+            .map(|violation| violation.kind)
+            .collect();
+        assert_eq!(on_wasm, [ViolationKind::MalformedRootEntry]);
         for malformed in [
             entry("()", "", "func.return"),
             entry("(%value: core.i32) -> core.nil", "", "func.return"),
             entry(
-                "() -> core.i32",
+                "() -> core.i64",
                 "",
-                "%zero = arith.constant 0 : core.i32\n    func.return %zero",
+                "%zero = arith.constant 0 : core.i64\n    func.return %zero",
             ),
             entry("() -> (), {call_conv = \"tail\"}", "", "func.return"),
         ] {

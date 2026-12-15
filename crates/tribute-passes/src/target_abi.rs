@@ -326,8 +326,6 @@ fn validate_root_entry(
     if DynConventionBearing::of(ctx, worker_op) != Some(CallingConvention::Cps) {
         return Ok(None);
     }
-    // The root contract fixes the source result of `main`.
-    let source_result = core::Nil::params().intern(ctx).as_type_ref();
     let worker = func::Func::from_op(ctx, worker_op)
         .map_err(|_| TargetAbiError::new("target root bridge: main is not func.func"))?;
     let worker_callable = func::FuncSig::from_type_ref(ctx, worker.r#type(ctx))
@@ -341,6 +339,18 @@ fn validate_root_entry(
         return Err(TargetAbiError::new(
             "target root bridge: Cps root must have exact evidence and ContinuationFrame ABI",
         ));
+    }
+    // The frame carries the source result of `main`: as its answer
+    // provenance before physicalization, and as its Done input after.
+    let source_result = match phase {
+        ContractPhase::Logical => continuation_frame::result_type(ctx, worker_params[1]),
+        ContractPhase::Physical => root_done_input(ctx, worker_params[1]),
+    }
+    .ok_or_else(|| {
+        TargetAbiError::new("target root bridge: worker frame names no source result")
+    })?;
+    if !is_root_result(ctx, source_result) {
+        return Err(TargetAbiError::new(ROOT_RESULT_ERROR));
     }
     let frame = validate_root_continuation_frame(
         ctx,
@@ -375,6 +385,14 @@ fn validate_root_entry(
         evidence_ty,
         frame,
     }))
+}
+
+const ROOT_RESULT_ERROR: &str = "target root bridge: root `main` must return core.nil or core.i32";
+
+/// Whether `ty` is a source result of the root `main`: `Nil`, or an `Int`
+/// exit code (`design/io.md` § "Entrypoint").
+fn is_root_result(ctx: &IrContext, ty: TypeRef) -> bool {
+    core::Nil::matches(ctx, ty) || core::I32::matches(ctx, ty)
 }
 
 /// The definition the root module names as its entry function
@@ -461,9 +479,19 @@ fn compose_root_entry_bridge(ctx: &mut IrContext, module: Module) -> Result<(), 
             ));
         }
     }
-    if cps_root.is_none() && results != [nil_ty] {
+    // The wrapper returns the source result of `main`, `Nil` or an `Int`
+    // exit code (`design/io.md` § "Entrypoint").
+    let source_result = match (&cps_root, results.as_slice()) {
+        (Some(contract), _) => contract.source_result,
+        (None, [result]) => *result,
+        (None, _) => nil_ty,
+    };
+    if !is_root_result(ctx, source_result) {
+        return Err(TargetAbiError::new(ROOT_RESULT_ERROR));
+    }
+    if cps_root.is_none() && results != [source_result] {
         return Err(TargetAbiError::new(
-            "target root bridge: root `main` must return core.nil",
+            "target root bridge: root `main` must return one result",
         ));
     }
 
@@ -486,7 +514,7 @@ fn compose_root_entry_bridge(ctx: &mut IrContext, module: Module) -> Result<(), 
             };
             let call = func::Call::operands(args)
                 .callee(root_main)
-                .results([nil_ty])
+                .results([source_result])
                 .build(ctx, location);
             ctx.push_op(entry, call.op_ref());
             ctx.op_results(call.op_ref())[0]
@@ -495,7 +523,7 @@ fn compose_root_entry_bridge(ctx: &mut IrContext, module: Module) -> Result<(), 
     let ret = func::Return::operands([returned]).build(ctx, location);
     ctx.push_op(entry, ret.op_ref());
     let body = ctx.create_region(location, [entry]);
-    let wrapper_ty = func::func_sig(ctx, [], [nil_ty]).as_type_ref();
+    let wrapper_ty = func::func_sig(ctx, [], [source_result]).as_type_ref();
     let wrapper = func::Func::operands()
         .sym_name(main.to_string())
         .r#type(wrapper_ty)
@@ -1137,6 +1165,17 @@ fn validate_root_continuation_frame(
         done: *done,
         dispatch: *dispatch,
     })
+}
+
+/// The single input of the Done closure of the physical frame `frame`.
+fn root_done_input(ctx: &IrContext, frame: TypeRef) -> Option<TypeRef> {
+    let layout = adt::Struct::from_type_ref(ctx, frame)?;
+    let done = *layout.fields(ctx).first()?;
+    let callable = func::FuncSig::from_type_ref(ctx, cps_closure_function_type(ctx, done)?)?;
+    match callable.inputs(ctx) {
+        [input] => Some(*input),
+        _ => None,
+    }
 }
 
 fn validate_root_done_type(
@@ -2559,19 +2598,53 @@ mod tests {
     }
 
     #[test]
-    fn root_bridge_rejects_non_nil_main() {
+    fn root_bridge_rejects_a_main_that_returns_neither_nil_nor_an_exit_code() {
         let mut ctx = IrContext::new();
         let module = parse_with_evidence_marker(
             &mut ctx,
             r#"core.module @test {tribute.entry = @main} {
-  func.func @main() -> core.i32 attributes {tribute.calling_convention = "direct"} {
-    %zero = arith.constant 0 : core.i32
+  func.func @main() -> core.i64 attributes {tribute.calling_convention = "direct"} {
+    %zero = arith.constant 0 : core.i64
     func.return %zero
   }
 }"#,
         );
         let error = compose_root_entry_bridge(&mut ctx, module).unwrap_err();
-        assert!(error.to_string().contains("must return core.nil"));
+        assert!(
+            error
+                .to_string()
+                .contains("must return core.nil or core.i32"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn root_bridge_returns_the_exit_code_of_an_int_main() {
+        let mut ctx = IrContext::new();
+        let module = parse_with_evidence_marker(
+            &mut ctx,
+            r#"core.module @test {tribute.entry = @main} {
+  func.func @main() -> core.i32 attributes {tribute.calling_convention = "direct"} {
+    %three = arith.constant 3 : core.i32
+    func.return %three
+  }
+}"#,
+        );
+        compose_root_entry_bridge(&mut ctx, module).unwrap();
+        let printed = module.op().display(&ctx).to_string();
+        let wrapper = printed
+            .split_once("func.func @main()")
+            .expect("the wrapper")
+            .1;
+        assert_eq!(
+            wrapper.lines().take(3).map(str::trim).collect::<Vec<_>>(),
+            [
+                "-> core.i32 attributes {tribute.calling_convention = \"direct\"} {",
+                "%0 = func.call @__tribute_main() : () -> core.i32",
+                "func.return %0",
+            ],
+            "{printed}"
+        );
     }
 
     #[test]
@@ -2616,11 +2689,7 @@ mod tests {
     #[test]
     fn malformed_root_frame_contract_fails_before_bridge_mutation() {
         for (frame_result, malformed_layout, expected) in [
-            (
-                false,
-                false,
-                "result provenance differs from root source result",
-            ),
+            (false, false, "must return core.nil or core.i32"),
             (true, false, "must have an exact nominal layout"),
             (true, true, "must contain done then dispatch"),
         ] {
@@ -2638,11 +2707,11 @@ mod tests {
             let never = core::Never::params().intern(&mut ctx).as_type_ref();
             let evidence = crate::test_support::publish_evidence_marker(&mut ctx, module);
             let frame_name = "__tribute_malformed_root_frame";
-            let i32_ty = TypeDataBuilder::new("core.i32").intern(&mut ctx);
+            let i64_ty = TypeDataBuilder::new("core.i64").intern(&mut ctx);
             let frame = tribute_ir::continuation_frame::ref_type(
                 &mut ctx,
                 frame_name,
-                if frame_result { nil } else { i32_ty },
+                if frame_result { nil } else { i64_ty },
             );
             if malformed_layout {
                 let wrong = adt::Struct::literal(&mut ctx, [], AttributeMap::new()).as_type_ref();

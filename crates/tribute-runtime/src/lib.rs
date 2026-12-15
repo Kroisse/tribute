@@ -499,6 +499,68 @@ pub unsafe extern "C" fn __tribute_byte_array_concat(
     result
 }
 
+// =============================================================================
+// Command-line arguments
+// =============================================================================
+
+static ARG_COUNT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static ARG_VALUES: core::sync::atomic::AtomicPtr<*const core::ffi::c_char> =
+    core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+
+/// Record the arguments of the C `main`. The native entrypoint calls this
+/// once, before any other runtime function.
+///
+/// # Safety
+///
+/// `argv` must point to `argc` NUL-terminated strings that stay valid until
+/// the process ends.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __tribute_env_set_args(argc: i32, argv: *const *const core::ffi::c_char) {
+    use core::sync::atomic::Ordering;
+    let count = if argv.is_null() {
+        0
+    } else {
+        u32::try_from(argc).unwrap_or(0)
+    };
+    ARG_VALUES.store(argv.cast_mut(), Ordering::Relaxed);
+    ARG_COUNT.store(count, Ordering::Relaxed);
+}
+
+/// The number of command-line arguments, the program name included.
+#[unsafe(no_mangle)]
+pub extern "C" fn __tribute_env_arg_count() -> u32 {
+    ARG_COUNT.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// The bytes of the command-line argument at `at` as a new byte array of
+/// valid UTF-8, which the caller owns. Each invalid sequence becomes U+FFFD.
+/// Ends the execution when `at` is not less than the argument count.
+#[unsafe(no_mangle)]
+pub extern "C" fn __tribute_env_arg(at: u32) -> *mut ByteArray {
+    use core::sync::atomic::Ordering;
+    if at >= ARG_COUNT.load(Ordering::Relaxed) {
+        bounds_check_abort();
+    }
+    let argument = unsafe { *ARG_VALUES.load(Ordering::Relaxed).add(at as usize) };
+    if argument.is_null() {
+        return byte_array_of(b"");
+    }
+    let bytes = unsafe { core::ffi::CStr::from_ptr(argument) }.to_bytes();
+    byte_array_of(&utf8_lossy(bytes))
+}
+
+/// `bytes` with each invalid UTF-8 sequence replaced by U+FFFD.
+fn utf8_lossy(bytes: &[u8]) -> Vec<u8> {
+    let mut valid = Vec::with_capacity(bytes.len());
+    for chunk in bytes.utf8_chunks() {
+        valid.extend_from_slice(chunk.valid().as_bytes());
+        if !chunk.invalid().is_empty() {
+            valid.extend_from_slice("\u{FFFD}".as_bytes());
+        }
+    }
+    valid
+}
+
 fn bounds_check_abort() -> ! {
     oom_abort();
 }
@@ -651,6 +713,28 @@ mod tests {
             __tribute_dealloc(core::ptr::null_mut(), 64);
             __tribute_dealloc(core::ptr::null_mut(), 0);
         }
+    }
+
+    #[test]
+    fn arguments_are_counted_and_copied_as_valid_utf8() {
+        let values = [c"program", c"", c"\xea\xb0\x80 x", c"a\xffb\xe3\x81"];
+        let argv: Vec<*const core::ffi::c_char> = values.iter().map(|arg| arg.as_ptr()).collect();
+        unsafe { __tribute_env_set_args(argv.len() as i32, argv.as_ptr()) };
+
+        assert_eq!(__tribute_env_arg_count(), 4);
+        for (at, expected) in ["program", "", "가 x", "a\u{FFFD}b\u{FFFD}"]
+            .into_iter()
+            .enumerate()
+        {
+            let array = __tribute_env_arg(at as u32);
+            assert_eq!(unsafe { bytes_contents(array) }, expected.as_bytes());
+            assert_eq!(header(array).refcount.load(Ordering::Relaxed), 1);
+        }
+
+        unsafe { __tribute_env_set_args(-1, argv.as_ptr()) };
+        assert_eq!(__tribute_env_arg_count(), 0);
+        unsafe { __tribute_env_set_args(2, core::ptr::null()) };
+        assert_eq!(__tribute_env_arg_count(), 0);
     }
 
     #[test]

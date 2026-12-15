@@ -384,14 +384,18 @@ impl<'db> TypeChecker<'db> {
         let substituted_ty = type_subst.apply_with_rows(self.db(), inferred_func_ty, row_subst);
 
         let mut reported_error = reported_undeclared;
-        // Validate that root `main` returns Nil.
+        // Validate that root `main` returns Nil or an Int exit code
+        // (`design/io.md` § "Entrypoint").
         if is_root_main
             && let TypeKind::Func { result, .. } = substituted_ty.kind(self.db())
-            && !matches!(result.kind(self.db()), TypeKind::Nil | TypeKind::Error)
+            && !matches!(
+                result.kind(self.db()),
+                TypeKind::Nil | TypeKind::Int | TypeKind::Error
+            )
         {
             NodeDiagnostic::new(
                 format!(
-                    "function 'main' must return Nil, but returns `{}`",
+                    "function 'main' must return Nil or Int, but returns `{}`",
                     result.display(self.db(), self.names())
                 ),
                 func.id,

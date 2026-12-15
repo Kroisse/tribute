@@ -2,25 +2,32 @@
 //!
 //! Root bridge composition inside the representation/ABI boundary leaves a
 //! parameterless wrapper `main` that nothing in the module references. This
-//! pass adapts that wrapper in place into the C ABI `main`: it initializes the
-//! runtime first and returns exit code 0.
+//! pass adapts that wrapper in place into the C ABI `main`: it takes `argc`
+//! and `argv`, hands them to the runtime, initializes the runtime, and
+//! returns the wrapper's `Int` result, or 0 for `Nil`, as the exit code
+//! (`design/io.md` § "Native Runtime ABI").
 
 use trunk_ir::Symbol;
-use trunk_ir::context::IrContext;
+use trunk_ir::context::{BlockArgData, IrContext};
 use trunk_ir::dialect::arith;
 use trunk_ir::dialect::core;
 use trunk_ir::dialect::func;
 use trunk_ir::ops::{DialectOp, DialectType};
 use trunk_ir::refs::{BlockRef, OpRef};
 use trunk_ir::rewrite::Module;
-use trunk_ir::types::{Attribute, Location, TypeDataBuilder};
+use trunk_ir::types::{Attribute, AttributeMap, Location};
+
+const SET_ARGS_FN: &str = "__tribute_env_set_args";
 
 /// Adapt the root wrapper `main` into the native C ABI entrypoint.
 ///
 /// This pass:
-/// 1. Ensures `__tribute_init` (and optionally `__asan_init`) declarations exist
-/// 2. Calls them at the start of `main`
-/// 3. Retypes `main` to `() -> i32` and makes each `func.return` return 0
+/// 1. Ensures the `__tribute_env_set_args` and `__tribute_init` (and
+///    optionally `__asan_init`) declarations exist
+/// 2. Gives `main` the `argc` and `argv` parameters and calls those
+///    functions at its start
+/// 3. Retypes `main` to `(i32, ptr) -> i32`; a `Nil` wrapper returns 0, and
+///    an `Int` wrapper returns its result
 fn generate_native_entrypoint(ctx: &mut IrContext, module: Module, sanitize: bool) {
     let Some(first_block) = module.first_block(ctx) else {
         return;
@@ -29,12 +36,14 @@ fn generate_native_entrypoint(ctx: &mut IrContext, module: Module, sanitize: boo
     let loc = ctx.op(module.op()).location;
     let main_sym = Symbol::new("main");
     let init_sym = Symbol::new("__tribute_init");
+    let set_args_sym = Symbol::new(SET_ARGS_FN);
     let asan_init_sym = Symbol::new("__asan_init");
     let asan_exit_sym = Symbol::new("__asan_exit");
 
     let ops = &ctx.block(first_block).ops;
     let mut main_op = None;
     let mut has_tribute_init = false;
+    let mut has_set_args = false;
     let mut has_asan_init = false;
     let mut has_asan_exit = false;
     for &op in ops {
@@ -45,6 +54,9 @@ fn generate_native_entrypoint(ctx: &mut IrContext, module: Module, sanitize: boo
             }
             if name == init_sym {
                 has_tribute_init = true;
+            }
+            if name == set_args_sym {
+                has_set_args = true;
             }
             if name == asan_init_sym {
                 has_asan_init = true;
@@ -77,8 +89,31 @@ fn generate_native_entrypoint(ctx: &mut IrContext, module: Module, sanitize: boo
         .expect("entrypoint: root `main` must have an entry block");
 
     let nil_ty = core::Nil::params().intern(ctx).as_type_ref();
-    let i32_ty = TypeDataBuilder::new("core.i32").intern(ctx);
+    let i32_ty = core::I32::type_ref(ctx);
+    let ptr_ty = core::Ptr::params().intern(ctx).as_type_ref();
+    // An `Int` wrapper's result is the exit code.
+    let returns_exit_code = signature.results(ctx) == [i32_ty];
 
+    let argc = ctx.add_block_arg(
+        entry,
+        BlockArgData {
+            ty: i32_ty,
+            attrs: AttributeMap::new(),
+        },
+    );
+    let argv = ctx.add_block_arg(
+        entry,
+        BlockArgData {
+            ty: ptr_ty,
+            attrs: AttributeMap::new(),
+        },
+    );
+
+    if !has_set_args {
+        let set_args_op =
+            super::build_extern_func(ctx, loc, SET_ARGS_FN, &[i32_ty, ptr_ty], nil_ty);
+        ctx.insert_op_before(first_block, ctx.block(first_block).ops[0], set_args_op);
+    }
     if !has_tribute_init {
         let init_op = super::build_extern_func(ctx, loc, "__tribute_init", &[], nil_ty);
         ctx.insert_op_before(first_block, ctx.block(first_block).ops[0], init_op);
@@ -92,22 +127,23 @@ fn generate_native_entrypoint(ctx: &mut IrContext, module: Module, sanitize: boo
         ctx.insert_op_before(first_block, ctx.block(first_block).ops[0], asan_op);
     }
 
-    // Initialize ASan before anything else, then the runtime TLS before any
-    // ability use.
+    // Initialize ASan before anything else, hand the arguments to the
+    // runtime before any other runtime call, then initialize the runtime TLS
+    // before any ability use.
     let mut init_calls = Vec::new();
     if sanitize {
-        init_calls.push(asan_init_sym);
+        init_calls.push((asan_init_sym, vec![]));
     }
-    init_calls.push(init_sym);
-    for callee in init_calls.into_iter().rev() {
-        let call = func::Call::operands([])
+    init_calls.push((set_args_sym, vec![argc, argv]));
+    init_calls.push((init_sym, vec![]));
+    for (callee, args) in init_calls.into_iter().rev() {
+        let call = func::Call::operands(args)
             .callee(trunk_ir::SymbolPath::new([callee]))
             .results([nil_ty])
             .build(ctx, loc);
         prepend_op(ctx, entry, call.op_ref());
     }
 
-    // The source-level result is Nil; the process exit code is always 0.
     for block in blocks {
         let returns: Vec<OpRef> = ctx
             .block(block)
@@ -126,11 +162,14 @@ fn generate_native_entrypoint(ctx: &mut IrContext, module: Module, sanitize: boo
                     .build(ctx, location);
                 ctx.insert_op_before(block, ret, exit.op_ref());
             }
-            replace_with_exit_code(ctx, block, ret, i32_ty, location);
+            // A `Nil` result is exit code 0.
+            if !returns_exit_code {
+                replace_with_exit_code(ctx, block, ret, i32_ty, location);
+            }
         }
     }
 
-    let func_ty = func::func_sig(ctx, [], [i32_ty]).as_type_ref();
+    let func_ty = func::func_sig(ctx, [i32_ty, ptr_ty], [i32_ty]).as_type_ref();
     ctx.op_attrs_mut(main.op_ref())
         .insert("type", Attribute::Type(func_ty));
 }
@@ -215,15 +254,52 @@ mod tests {
             printed,
             r#"core.module @test {
   func.func @__tribute_init() -> core.nil attributes {abi = "C"}
+  func.func @__tribute_env_set_args(%arg0: core.i32, %arg1: core.ptr) -> core.nil attributes {abi = "C"}
   func.func @__tribute_main() -> core.nil {
       %0 = core.nil_value : core.nil
       func.return %0
   }
+  func.func @main(%0: core.i32, %1: core.ptr) -> core.i32 {
+      %2 = func.call @__tribute_env_set_args(%0, %1) : (core.i32, core.ptr) -> core.nil
+      %3 = func.call @__tribute_init() : () -> core.nil
+      %4 = func.call @__tribute_main() : () -> core.nil
+      %5 = arith.constant 0 : core.i32
+      func.return %5
+  }
+}
+"#
+        );
+    }
+
+    #[test]
+    fn int_wrapper_main_returns_its_result_as_the_exit_code() {
+        let printed = adapt(
+            r#"core.module @test {
+  func.func @__tribute_main() -> core.i32 {
+    %code = arith.constant 3 : core.i32
+    func.return %code
+  }
   func.func @main() -> core.i32 {
-      %0 = func.call @__tribute_init() : () -> core.nil
-      %1 = func.call @__tribute_main() : () -> core.nil
-      %2 = arith.constant 0 : core.i32
-      func.return %2
+    %result = func.call @__tribute_main() : () -> core.i32
+    func.return %result
+  }
+}"#,
+            true,
+        );
+        let main = printed
+            .split_once("func.func @main")
+            .expect("the entrypoint")
+            .1;
+
+        assert_eq!(
+            main,
+            r#"(%0: core.i32, %1: core.ptr) -> core.i32 {
+      %2 = func.call @__asan_init() : () -> core.nil
+      %3 = func.call @__tribute_env_set_args(%0, %1) : (core.i32, core.ptr) -> core.nil
+      %4 = func.call @__tribute_init() : () -> core.nil
+      %5 = func.call @__tribute_main() : () -> core.i32
+      %6 = func.call @__asan_exit() : () -> core.nil
+      func.return %5
   }
 }
 "#
