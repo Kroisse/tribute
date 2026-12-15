@@ -4,7 +4,7 @@ Four command-line filters, each one source file that uses only public APIs:
 
 | Tool | Usage | Exit code |
 | ---- | ----- | --------- |
-| [`grep.trb`](grep.trb) | `grep [-F] PATTERN` | 0 a line matched, 1 none did, 2 error |
+| [`grep.trb`](grep.trb) | `grep -F PATTERN` | 0 a line matched, 1 none did, 2 error |
 | [`head.trb`](head.trb) | `head [-n COUNT]` | 0, or 1 on an error |
 | [`wc.trb`](wc.trb) | `wc` | 0, or 1 on an error |
 | [`uniq.trb`](uniq.trb) | `uniq -c` | 0, or 1 on an error |
@@ -67,8 +67,11 @@ of GNU grep and GNU coreutils in the C locale, given input that
 - Nothing is written to standard error. A usage or input error only sets the
   exit code.
 - Options beyond the table are usage errors, including ones GNU accepts,
-  such as `head -c` or `uniq` without `-c`. `head` takes a `COUNT` of at
-  most nine digits. Counts are `Nat` values.
+  such as `head -c`, `uniq` without `-c`, or `grep` without `-F`, whose
+  pattern is a regular expression in GNU. `head` takes a `COUNT` of at most
+  nine digits. Counts are `Nat` values.
+- The argument after `grep -F` is always the pattern. GNU reads one that
+  begins with `-` as an option.
 
 `tests/coreutils.rs` states the expected output of each case in GNU's format
 and, where GNU grep and coreutils are installed, runs the same cases through

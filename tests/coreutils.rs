@@ -1,27 +1,27 @@
 //! Product-level coverage for the mini coreutils in `lang-examples/coreutils`.
 //!
 //! Every case states the standard output and exit code expected of the tool,
-//! written in GNU's output format, and `tools_match_the_installed_gnu_tools`
-//! runs the same cases through the GNU tools themselves. Only that test
-//! shows the expectations to be GNU's. It needs GNU grep and coreutils: it
-//! fails without them on Linux, where they are the system tools, and
-//! reports that it compared nothing elsewhere.
+//! written in GNU's output format, and
+//! `tools_match_the_installed_gnu_tools_slow` runs the same cases through
+//! the GNU tools themselves. Only that test shows the expectations to be
+//! GNU's. It needs GNU grep and coreutils: it fails without them on Linux,
+//! where they are the system tools, and reports that it compared nothing
+//! elsewhere.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::LazyLock;
 
 const TOOLS: [&str; 4] = ["grep", "head", "wc", "uniq"];
 
-/// The tools, each compiled once by the `tribute` binary.
-static BINARIES: LazyLock<tempfile::TempDir> = LazyLock::new(|| {
+/// Compile `tools` with the `tribute` binary into a new directory.
+fn compile_tools(tools: &[&str]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("create coreutils test directory");
-    for tool in TOOLS {
+    for tool in tools {
         compile(tool, &dir.path().join(tool), false);
     }
     dir
-});
+}
 
 fn compile(tool: &str, output: &Path, sanitize_address: bool) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_tribute"));
@@ -102,16 +102,6 @@ impl Case {
             self.stdin.len()
         )
     }
-
-    /// The arguments GNU takes for this case: GNU grep needs `-F` to read
-    /// its pattern as a fixed string.
-    fn gnu_args(&self) -> Vec<&'static str> {
-        let mut args = self.args.clone();
-        if self.tool == "grep" && args.first() != Some(&"-F") {
-            args.insert(0, "-F");
-        }
-        args
-    }
 }
 
 const TEXT: &str = "apple pie\nbanana\nbanana\n\n\n  가나다\tx  \nbanana\napple\napple\napple\n";
@@ -136,17 +126,18 @@ fn cases() -> Vec<Case> {
     let run_counts = numbered_lines(1000, |n| format!("{:>7} {}", 1000, n - 1));
 
     vec![
-        Case::new("grep", &["an"], TEXT, "banana\nbanana\nbanana\n", 0),
+        Case::new("grep", &["-F", "an"], TEXT, "banana\nbanana\nbanana\n", 0),
         Case::new("grep", &["-F", "가나"], TEXT, "  가나다\tx  \n", 0),
-        Case::new("grep", &["e p"], TEXT, "apple pie\n", 0),
-        Case::new("grep", &[""], TEXT, TEXT, 0),
-        Case::new("grep", &["a.p"], TEXT, "", 1),
-        Case::new("grep", &["zz"], TEXT, "", 1),
-        Case::new("grep", &["a"], "", "", 1),
+        Case::new("grep", &["-F", "e p"], TEXT, "apple pie\n", 0),
+        Case::new("grep", &["-F", ""], TEXT, TEXT, 0),
+        Case::new("grep", &["-F", "a.p"], TEXT, "", 1),
+        Case::new("grep", &["-F", "zz"], TEXT, "", 1),
+        Case::new("grep", &["-F", "a"], "", "", 1),
         Case::new("grep", &[], TEXT, "", 2),
         Case::new("grep", &["-F"], TEXT, "", 2),
-        Case::new("grep", &["an", "extra"], TEXT, "", 2).tribute_only(),
-        Case::new("grep", &["99"], &million, &million_matches, 0),
+        Case::new("grep", &["an"], TEXT, "", 2).tribute_only(),
+        Case::new("grep", &["-F", "an", "extra"], TEXT, "", 2).tribute_only(),
+        Case::new("grep", &["-F", "99"], &million, &million_matches, 0),
         Case::new(
             "head",
             &[],
@@ -193,17 +184,24 @@ fn cases() -> Vec<Case> {
     ]
 }
 
-fn run_tool(case: &Case) -> Output {
-    let mut command = Command::new(BINARIES.path().join(case.tool));
+fn run_tool(binaries: &Path, case: &Case) -> Output {
+    let mut command = Command::new(binaries.join(case.tool));
     command.args(&case.args);
     execute(command, case.stdin.as_bytes()).0
 }
 
 #[test]
-fn tools_print_the_expected_output() {
+fn tools_print_the_expected_output_slow() {
+    let binaries = compile_tools(&TOOLS);
     for case in cases() {
-        let output = run_tool(&case);
+        let output = run_tool(binaries.path(), &case);
         assert_eq!(output.status.code(), Some(case.code), "{}", case.name());
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            "",
+            "{}",
+            case.name()
+        );
         assert!(
             output.stdout == case.stdout.as_bytes(),
             "{} printed {:?}",
@@ -229,7 +227,7 @@ fn gnu_tool(tool: &str) -> Option<PathBuf> {
 }
 
 #[test]
-fn tools_match_the_installed_gnu_tools() {
+fn tools_match_the_installed_gnu_tools_slow() {
     let missing: Vec<&str> = TOOLS
         .into_iter()
         .filter(|tool| gnu_tool(tool).is_none())
@@ -242,11 +240,12 @@ fn tools_match_the_installed_gnu_tools() {
         return;
     }
 
+    let binaries = compile_tools(&TOOLS);
     for case in cases().into_iter().filter(|case| case.gnu) {
-        let ours = run_tool(&case);
+        let ours = run_tool(binaries.path(), &case);
         let mut command = Command::new(gnu_tool(case.tool).expect("checked above"));
         // The C locale compares and prints bytes.
-        command.env("LC_ALL", "C").args(case.gnu_args());
+        command.env("LC_ALL", "C").args(&case.args);
         let (gnu, _) = execute(command, case.stdin.as_bytes());
         assert_eq!(
             ours.status.code(),
@@ -268,7 +267,8 @@ fn tools_match_the_installed_gnu_tools() {
 #[test]
 fn head_stops_reading_after_its_last_line() {
     let input = numbered_lines(MILLION, |n| n.to_string());
-    let mut command = Command::new(BINARIES.path().join("head"));
+    let binaries = compile_tools(&["head"]);
+    let mut command = Command::new(binaries.path().join("head"));
     command.args(["-n", "2"]);
     let (output, took_all) = execute(command, input.as_bytes());
 
@@ -280,13 +280,14 @@ fn head_stops_reading_after_its_last_line() {
 /// An input `read_line` rejects ends each tool with its error exit code.
 #[test]
 fn invalid_encoding_is_an_input_error() {
+    let binaries = compile_tools(&TOOLS);
     for (tool, args, code) in [
-        ("grep", vec!["a"], 2),
+        ("grep", vec!["-F", "a"], 2),
         ("head", vec![], 1),
         ("wc", vec![], 1),
         ("uniq", vec!["-c"], 1),
     ] {
-        let mut command = Command::new(BINARIES.path().join(tool));
+        let mut command = Command::new(binaries.path().join(tool));
         command.args(args);
         let (output, _) = execute(command, b"a\n\xff\n");
         assert_eq!(output.status.code(), Some(code), "{tool}");

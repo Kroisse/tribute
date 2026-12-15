@@ -1,6 +1,6 @@
 // grep -F: print the lines of standard input that contain a fixed string.
 //
-// Usage: grep [-F] PATTERN
+// Usage: grep -F PATTERN
 //
 // Exits with 0 if a line matched, 1 if none did, and 2 on a usage or input
 // error, as GNU grep does. See README.md for the input this covers.
@@ -100,10 +100,6 @@ fn run(pattern: String) ->{Io} Int {
 
 fn main() ->{Io} Int {
     case args() {
-        [_, pattern] -> case pattern == "-F" {
-            True -> +2
-            False -> run(pattern)
-        }
         [_, flag, pattern] -> case flag == "-F" {
             True -> run(pattern)
             False -> +2
