@@ -58,6 +58,14 @@ diff -u \
   target/native-calculator-asan.stdout
 ```
 
+### Mini coreutils
+
+[`coreutils/`](coreutils/README.md) holds `grep -F`, `head`, `wc`, and
+`uniq -c` as native command-line filters. Each reads standard input as a
+stream of effects, takes its options from `std::env::args`, and returns its
+exit code from `main`. `tests/coreutils.rs` checks their output and exit codes
+against the GNU tools where those are installed.
+
 ### M0 native effects artifact
 
 [`native_effects.trb`](native_effects.trb) handles the public

@@ -65,6 +65,7 @@ fn repeat() -> usize {
 #[derive(Clone, Copy)]
 struct Required {
     ir: bool,
+    wasm_ir: bool,
     native_object: bool,
     wasm_module: bool,
 }
@@ -72,10 +73,20 @@ struct Required {
 impl Required {
     const EVERYTHING: Self = Self {
         ir: true,
+        wasm_ir: true,
         native_object: true,
         wasm_module: true,
     };
 }
+
+/// Examples the Wasm boundary exit rejects, which have no Wasm IR either:
+/// they return an exit code from `main` and read `std::env::args`.
+const NATIVE_ONLY: &[&str] = &[
+    "coreutils/grep.trb",
+    "coreutils/head.trb",
+    "coreutils/uniq.trb",
+    "coreutils/wc.trb",
+];
 
 /// Examples that lower for both targets but build no Wasm module.
 const NO_WASM_MODULE: &[&str] = &[
@@ -89,8 +100,15 @@ fn required(example: &str) -> Required {
     if EXPECTED_FAILURES.iter().any(|(name, _)| *name == example) {
         Required {
             ir: false,
+            wasm_ir: false,
             native_object: false,
             wasm_module: false,
+        }
+    } else if NATIVE_ONLY.contains(&example) {
+        Required {
+            wasm_ir: false,
+            wasm_module: false,
+            ..Required::EVERYTHING
         }
     } else {
         Required {
@@ -106,7 +124,10 @@ fn missing(artifacts: &Artifacts, required: Required) -> Option<String> {
     let has_ir = |ir: &Option<String>| ir.as_deref().is_some_and(|ir| !ir.is_empty());
     let missing = [
         ("native IR", required.ir && !has_ir(&artifacts.native_ir)),
-        ("Wasm IR", required.ir && !has_ir(&artifacts.wasm_ir)),
+        (
+            "Wasm IR",
+            required.ir && required.wasm_ir && !has_ir(&artifacts.wasm_ir),
+        ),
         (
             "native object",
             required.native_object && artifacts.native_object.is_none(),
