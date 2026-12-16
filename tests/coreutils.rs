@@ -66,7 +66,8 @@ struct Case {
     stdout: String,
     code: i32,
     /// Whether GNU accepts this invocation with the same meaning. The tools
-    /// take fewer options than GNU, and GNU wc counts words by the locale.
+    /// take fewer options than GNU, GNU wc counts words by the locale, and
+    /// GNU grep takes input that holds a NUL byte as binary.
     gnu: bool,
 }
 
@@ -148,6 +149,7 @@ fn cases() -> Vec<Case> {
         Case::new("grep", &["-F"], TEXT, "", 2),
         Case::new("grep", &["an"], TEXT, "", 2).tribute_only(),
         Case::new("grep", &["-F", "an", "extra"], TEXT, "", 2).tribute_only(),
+        Case::new("grep", &["-F", "a"], "a\0b\nc\n", "a\0b\n", 0).tribute_only(),
         Case::new("grep", &["-F", "99"], &million, &million_matches, 0),
         Case::new(
             "head",
@@ -183,6 +185,13 @@ fn cases() -> Vec<Case> {
             0,
         ),
         Case::new("uniq", &["-c"], "", "", 0),
+        Case::new(
+            "uniq",
+            &["-c"],
+            "a\0b\na\0b\na\0c\n",
+            "      2 a\0b\n      1 a\0c\n",
+            0,
+        ),
         Case::new("uniq", &[], TEXT, "", 1).tribute_only(),
         Case::new("uniq", &["-c"], &runs, &run_counts, 0),
         Case::new(

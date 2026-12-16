@@ -59,6 +59,9 @@ of GNU grep and GNU coreutils in the C locale, given input that
   ending and rejects other encodings, so a tool cannot tell a final line
   without a newline from one with it. Input in another encoding is an input
   error: `grep` exits with 2 and the others with 1.
+- For `grep`, the input holds no NUL byte either. GNU grep takes such input
+  as binary and reports a match on standard error instead of printing the
+  line; `grep.trb` prints it.
 - `wc` prints the columns GNU prints when its input is a pipe. GNU chooses
   narrower columns for a regular file it can measure. A word is a run of
   bytes other than the ASCII space, tab, vertical tab, form feed, and
