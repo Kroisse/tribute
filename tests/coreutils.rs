@@ -5,8 +5,7 @@
 //! `tools_match_the_installed_gnu_tools_slow` runs the same cases through
 //! the GNU tools themselves. Only that test shows the expectations to be
 //! GNU's. It needs GNU grep and coreutils: it fails without them on Linux,
-//! where they are the system tools, and reports that it compared nothing
-//! elsewhere.
+//! and reports that it compared nothing elsewhere.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -130,6 +129,18 @@ fn cases() -> Vec<Case> {
         Case::new("grep", &["-F", "가나"], TEXT, "  가나다\tx  \n", 0),
         Case::new("grep", &["-F", "e p"], TEXT, "apple pie\n", 0),
         Case::new("grep", &["-F", ""], TEXT, TEXT, 0),
+        // A newline in the pattern separates alternatives, and an empty
+        // alternative matches every line.
+        Case::new(
+            "grep",
+            &["-F", "pie\nzz\n나다"],
+            TEXT,
+            "apple pie\n  가나다\tx  \n",
+            0,
+        ),
+        Case::new("grep", &["-F", "zz\nyy"], TEXT, "", 1),
+        Case::new("grep", &["-F", "zz\n"], TEXT, TEXT, 0),
+        Case::new("grep", &["-F", "\n"], TEXT, TEXT, 0),
         Case::new("grep", &["-F", "a.p"], TEXT, "", 1),
         Case::new("grep", &["-F", "zz"], TEXT, "", 1),
         Case::new("grep", &["-F", "a"], "", "", 1),
@@ -212,10 +223,10 @@ fn tools_print_the_expected_output_slow() {
 }
 
 /// The GNU implementation of `tool` on this machine: the tool itself where
-/// GNU is the system's, or its `g`-prefixed name where it is installed
-/// beside another one.
+/// GNU is the system's, or its prefixed name where it is installed beside
+/// another one, `gnu` on Ubuntu and `g` elsewhere.
 fn gnu_tool(tool: &str) -> Option<PathBuf> {
-    [format!("g{tool}"), tool.to_owned()]
+    [format!("gnu{tool}"), format!("g{tool}"), tool.to_owned()]
         .into_iter()
         .map(PathBuf::from)
         .find(|candidate| {

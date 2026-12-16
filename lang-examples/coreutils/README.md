@@ -71,10 +71,11 @@ of GNU grep and GNU coreutils in the C locale, given input that
   pattern is a regular expression in GNU. `head` takes a `COUNT` of at most
   nine digits. Counts are `Nat` values.
 - The argument after `grep -F` is always the pattern. GNU reads one that
-  begins with `-` as an option.
+  begins with `-` as an option. As in GNU, newlines in the pattern separate
+  alternatives.
 
 `tests/coreutils.rs` states the expected output of each case in GNU's format
 and, where GNU grep and coreutils are installed, runs the same cases through
 them, including inputs of a million lines. That comparison always runs on
-Linux; elsewhere it needs the tools under their `g`-prefixed names, such as
-`ggrep` and `gwc`.
+Linux. Where another implementation holds the plain names, it looks for the
+GNU tools under a `gnu` or `g` prefix, such as `gnuwc` or `gwc`.

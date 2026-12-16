@@ -63,14 +63,41 @@ fn contains(text: Bytes, pattern: Bytes) -> Bool {
     }
 }
 
+// The alternatives of `pattern`, which newlines separate, in reverse order.
+// `start` is where the current one begins, and `at` is the next byte to read.
+fn alternatives(pattern: Bytes, start: Nat, at: Nat, found: List(Bytes)) -> List(Bytes) {
+    case pattern.get(at) {
+        .Some(10) -> {
+            let next = List::prepend(pattern.slice(start, at), found)
+            become alternatives(pattern, at + 1, at + 1, next)
+        }
+        .Some(_) -> become alternatives(pattern, start, at + 1, found)
+        .None -> List::prepend(pattern.slice(start, at), found)
+    }
+}
+
+fn contains_any(text: Bytes, patterns: List(Bytes)) -> Bool {
+    case patterns {
+        [] -> False
+        [pattern, ..rest] -> case contains(text, pattern) {
+            True -> True
+            False -> become contains_any(text, rest)
+        }
+    }
+}
+
 enum Outcome {
     Finished(Bool),
     InputError,
 }
 
-// Print each line of `lines` that contains `pattern`. `found` is whether an
-// earlier line matched.
-fn grep(lines: fn() ->{e, Io, Lines} Bool, pattern: Bytes, found: Bool) ->{e, Io} Outcome {
+// Print each line of `lines` that contains one of `patterns`. `found` is
+// whether an earlier line matched.
+fn grep(
+    lines: fn() ->{e, Io, Lines} Bool,
+    patterns: List(Bytes),
+    found: Bool,
+) ->{e, Io} Outcome {
     handle lines() {
         do complete {
             case complete {
@@ -79,19 +106,19 @@ fn grep(lines: fn() ->{e, Io, Lines} Bool, pattern: Bytes, found: Bool) ->{e, Io
             }
         }
         op Lines::line(text) {
-            case contains(text.to_bytes(), pattern) {
+            case contains_any(text.to_bytes(), patterns) {
                 True -> {
                     print_line(text)
-                    become grep(fn() { resume Nil }, pattern, True)
+                    become grep(fn() { resume Nil }, patterns, True)
                 }
-                False -> become grep(fn() { resume Nil }, pattern, found)
+                False -> become grep(fn() { resume Nil }, patterns, found)
             }
         }
     }
 }
 
 fn run(pattern: String) ->{Io} Int {
-    case grep(read_lines, pattern.to_bytes(), False) {
+    case grep(read_lines, alternatives(pattern.to_bytes(), 0, 0, []), False) {
         .Finished(True) -> +0
         .Finished(False) -> +1
         .InputError -> +2
