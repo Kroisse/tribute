@@ -1,0 +1,41 @@
+---
+source: crates/trunk-ir-cranelift-backend/src/passes/arith_to_clif.rs
+expression: output
+---
+core.module @test {
+  func.func @f(%0: core.i32, %1: core.i32, %2: core.i64, %3: core.f32, %4: core.f64, %5: core.f64) {
+      %6 = clif.iadd %0, %1 : core.i32
+      %7 = clif.isub %0, %1 : core.i32
+      %8 = clif.imul %0, %1 : core.i32
+      %9 = clif.sdiv %0, %1 : core.i32
+      %10 = clif.udiv %0, %1 : core.i32
+      %11 = clif.srem %0, %1 : core.i32
+      %12 = clif.urem %0, %1 : core.i32
+      %13 = clif.band %0, %1 : core.i32
+      %14 = clif.bor %0, %1 : core.i32
+      %15 = clif.bxor %0, %1 : core.i32
+      %16 = clif.ishl %0, %1 : core.i32
+      %17 = clif.sshr %0, %1 : core.i32
+      %18 = clif.ushr %0, %1 : core.i32
+      %19 = clif.fadd %4, %5 : core.f64
+      %20 = clif.fsub %4, %5 : core.f64
+      %21 = clif.fmul %4, %5 : core.f64
+      %22 = clif.fdiv %4, %5 : core.f64
+      %23 = clif.ineg %0 : core.i32
+      %24 = clif.fneg %4 : core.f64
+      %25 = clif.icmp slt, %0, %1 : core.i32
+      %26 = clif.uextend %25 : core.i8 to core.i1
+      %27 = clif.fcmp lt, %4, %5 : core.f64
+      %28 = clif.uextend %27 : core.i8 to core.i1
+      %29 = clif.sextend %0 : core.i32 to core.i64
+      %30 = clif.uextend %0 : core.i32 to core.i64
+      %31 = clif.ireduce %2 : core.i64 to core.i32
+      %32 = clif.fcvt_from_sint %0 : core.i32 to core.f64
+      %33 = clif.fcvt_from_uint %0 : core.i32 to core.f64
+      %34 = clif.fcvt_to_sint %4 : core.f64 to core.i32
+      %35 = clif.fcvt_to_uint %4 : core.f64 to core.i32
+      %36 = clif.fpromote %3 : core.f32 to core.f64
+      %37 = clif.fdemote %4 : core.f64 to core.f32
+      func.return
+  }
+}
