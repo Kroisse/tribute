@@ -40,6 +40,9 @@ pub enum FormatElement {
     /// An attribute: the keyword its kind's codec spells, if the kind has
     /// one, or generic attribute syntax.
     Attribute(usize),
+    /// An optional attribute of a keyword kind, written outside an optional
+    /// group: its keyword when it is present and nothing when it is absent.
+    OptionalKeyword(usize),
     /// A string attribute written as a definition name, `@name`.
     Symbol(usize),
     /// The type of a single operand, which the parser checks against the
@@ -442,11 +445,16 @@ impl Printer<'_, '_> {
                 self.token('%')?;
                 write!(self.p, "{}", state.values(&operands[range]))
             }
-            FormatElement::Attribute(index) => {
+            FormatElement::Attribute(index) | FormatElement::OptionalKeyword(index) => {
                 let attribute = &self.schema.attributes[index];
                 let Some(value) = ctx.op_attrs(op).get(attribute.name) else {
                     return Ok(());
                 };
+                if matches!(element, FormatElement::OptionalKeyword(_))
+                    && attribute.holds_default(ctx, value)
+                {
+                    return Ok(());
+                }
                 self.token('a')?;
                 (attribute.print_text)(self.p, value)
             }
@@ -687,6 +695,7 @@ fn written_attributes(schema: &OpSchema, format: &OpFormat) -> Vec<&'static str>
         for element in elements {
             match *element {
                 FormatElement::Attribute(index)
+                | FormatElement::OptionalKeyword(index)
                 | FormatElement::Symbol(index)
                 | FormatElement::Signature {
                     source: SignatureSource::Attribute(index),
@@ -765,7 +774,7 @@ fn printable(ctx: &IrContext, op: OpRef, schema: &OpSchema, format: &OpFormat) -
     let attrs = ctx.op_attrs(op);
     let mut written_ok = true;
     visit(format.elements, &mut |element| match *element {
-        FormatElement::Attribute(index) => {
+        FormatElement::Attribute(index) | FormatElement::OptionalKeyword(index) => {
             let attribute = &schema.attributes[index];
             written_ok &= match attrs.get(attribute.name) {
                 Some(value) => (attribute.accepts)(ctx, value),
@@ -1038,6 +1047,14 @@ impl<'a> FormatParser<'a> {
             FormatElement::Attribute(index) => {
                 let value = (self.schema.attributes[index].parse_text)(p)?;
                 self.attribute(p, index, value);
+                Ok(())
+            }
+            FormatElement::OptionalKeyword(index) => {
+                let begins_word = |c: char| c.is_ascii_alphabetic() || c == '_';
+                if p.peek().starts_with(begins_word) {
+                    let value = (self.schema.attributes[index].parse_text)(p)?;
+                    self.attribute(p, index, value);
+                }
                 Ok(())
             }
             FormatElement::Symbol(index) => {
@@ -1317,6 +1334,8 @@ mod tests {
     /// A speed stored as a flag, `true` for `fast`, written as its keyword.
     struct Speed;
 
+    impl crate::attr_kind::KeywordKind for Speed {}
+
     impl crate::attr_kind::AttrKind for Speed {
         const KIND: crate::op_schema::AttributeKind = crate::op_schema::AttributeKind::Bool;
         type Out<'ctx> = bool;
@@ -1425,6 +1444,14 @@ mod tests {
 
         #[asm_format("go" "(" speed ")" attr_dict)]
         fn drive(speed: Attr<Speed>) {}
+
+        #[asm_format(speed symbol(sym_name) "(" gear ")" attr_dict)]
+        fn paced(
+            sym_name: Attr<String>,
+            #[default(false)] speed: Attr<Speed>,
+            gear: Option<Attr<Speed>>,
+        ) {
+        }
 
         #[asm_format(lhs "," rhs attr_dict ":" type(result))]
         fn add(lhs: Value<_>, rhs: Value<_>) -> Value<_> {}
@@ -1882,6 +1909,60 @@ mod tests {
   }
 }
 "#,
+        );
+    }
+
+    #[test]
+    fn an_optional_keyword_outside_a_group_is_written_when_present() {
+        assert_round_trip(
+            r#"core.module @m {
+  asm_format_test.paced fast @a(slow)
+  asm_format_test.paced @b()
+  asm_format_test.paced @c(fast)
+}
+"#,
+        );
+    }
+
+    #[test]
+    fn an_optional_keyword_reads_its_default_as_absent() {
+        assert_eq!(
+            print("core.module @m {\n  asm_format_test.paced slow @a()\n}\n"),
+            "core.module @m {\n  asm_format_test.paced @a()\n}\n"
+        );
+        assert_eq!(
+            print(
+                "core.module @m {\n  \"asm_format_test.paced\"() {speed = true, sym_name = \"a\"}\n}\n"
+            ),
+            "core.module @m {\n  asm_format_test.paced fast @a()\n}\n"
+        );
+    }
+
+    #[test]
+    fn an_optional_keyword_does_not_write_a_stored_default() {
+        let mut ctx = IrContext::new();
+        let module = parse_test_module(
+            &mut ctx,
+            "core.module @m {\n  asm_format_test.paced @a()\n}\n",
+        );
+        let op = module.ops(&ctx)[0];
+        ctx.op_attrs_mut(op).insert("speed", Attribute::Bool(false));
+        assert_eq!(
+            module.op().display(&ctx).to_string(),
+            "core.module @m {\n  asm_format_test.paced @a()\n}\n"
+        );
+    }
+
+    #[test]
+    fn an_optional_keyword_rejects_a_word_its_kind_does_not_spell() {
+        let mut ctx = IrContext::new();
+        let text = "core.module @m {\n  asm_format_test.paced quick @a()\n}\n";
+        let error = parse_module(&mut ctx, text).expect_err("`quick` is not a speed");
+        assert!(
+            error
+                .to_string()
+                .contains("expected keyword, found `quick`"),
+            "{error}"
         );
     }
 
