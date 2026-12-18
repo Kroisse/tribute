@@ -1,0 +1,129 @@
+// wc: count the lines, words, and bytes of standard input.
+//
+// Usage: wc
+//
+// Prints the three counts as GNU wc does for input from a pipe. Exits with
+// 0, or with 1 on a usage or input error. See README.md for the input this
+// covers.
+
+use std::abilities::Throw
+use std::env::args
+use std::io::{Error as IoError, Io, print_line, read_line}
+
+// The lines of the input, one operation per line.
+ability Lines {
+    op line(text: String) -> Nil
+}
+
+enum Input {
+    Line(String),
+    End,
+    Failed,
+}
+
+fn next_input() ->{Io} Input {
+    handle read_line() {
+        do text { .Line(text) }
+        op Throw::throw(error) {
+            case error {
+                IoError::EndOfFile -> .End
+                _ -> .Failed
+            }
+        }
+    }
+}
+
+// Perform `Lines::line` for each line of standard input. The result is
+// whether the input ended without an error.
+fn read_lines() ->{Io, Lines} Bool {
+    case next_input() {
+        .Line(text) -> {
+            Lines::line(text)
+            become read_lines()
+        }
+        .End -> True
+        .Failed -> False
+    }
+}
+
+fn is_space(byte: Nat) -> Bool {
+    case byte {
+        9 -> True
+        11 -> True
+        12 -> True
+        13 -> True
+        32 -> True
+        _ -> False
+    }
+}
+
+// The number of words in `text` from `at`, added to `words`. `in_word` is
+// whether the byte before `at` belongs to a word.
+fn count_words(text: Bytes, at: Nat, in_word: Bool, words: Nat) -> Nat {
+    case at == text.len() {
+        True -> words
+        False -> case is_space(text.get_or_panic(at)) {
+            True -> become count_words(text, at + 1, False, words)
+            False -> case in_word {
+                True -> become count_words(text, at + 1, True, words)
+                False -> become count_words(text, at + 1, True, words + 1)
+            }
+        }
+    }
+}
+
+struct Counts { lines: Nat, words: Nat, bytes: Nat }
+
+enum Outcome {
+    Counted(Counts),
+    InputError,
+}
+
+// Count the lines of `lines` on top of `counts`. Each line ends with one
+// newline byte.
+fn count(lines: fn() ->{e, Lines} Bool, counts: Counts) ->{e} Outcome {
+    handle lines() {
+        do complete {
+            case complete {
+                True -> .Counted(counts)
+                False -> .InputError
+            }
+        }
+        op Lines::line(text) {
+            let bytes = text.to_bytes()
+            let next = Counts {
+                lines: counts.lines + 1,
+                words: count_words(bytes, 0, False, counts.words),
+                bytes: counts.bytes + bytes.len() + 1,
+            }
+            become count(fn() { resume Nil }, next)
+        }
+    }
+}
+
+// `text` after enough spaces to make it `width` bytes long.
+fn pad(text: String, width: Nat) -> String {
+    case text.len() < width {
+        True -> become pad(" " <> text, width)
+        False -> text
+    }
+}
+
+fn field(value: Nat) -> String {
+    pad(value.to_string, 7)
+}
+
+fn main() ->{Io} Int {
+    case args() {
+        [_] -> case count(read_lines, Counts { lines: 0, words: 0, bytes: 0 }) {
+            .Counted(counts) -> {
+                print_line(
+                    field(counts.lines) <> " " <> field(counts.words) <> " " <> field(counts.bytes)
+                )
+                +0
+            }
+            .InputError -> +1
+        }
+        _ -> +1
+    }
+}

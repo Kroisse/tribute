@@ -1,0 +1,112 @@
+// head: print the first lines of standard input.
+//
+// Usage: head [-n COUNT]
+//
+// COUNT is a decimal number of at most nine digits and defaults to 10. Exits
+// with 0, or with 1 on a usage or input error, as GNU head does. See
+// README.md for the input this covers.
+
+use std::abilities::Throw
+use std::env::args
+use std::io::{Error as IoError, Io, print_line, read_line}
+
+// The lines of the input, one operation per line.
+ability Lines {
+    op line(text: String) -> Nil
+}
+
+enum Input {
+    Line(String),
+    End,
+    Failed,
+}
+
+fn next_input() ->{Io} Input {
+    handle read_line() {
+        do text { .Line(text) }
+        op Throw::throw(error) {
+            case error {
+                IoError::EndOfFile -> .End
+                _ -> .Failed
+            }
+        }
+    }
+}
+
+// Perform `Lines::line` for each line of standard input. The result is
+// whether the input ended without an error.
+fn read_lines() ->{Io, Lines} Bool {
+    case next_input() {
+        .Line(text) -> {
+            Lines::line(text)
+            become read_lines()
+        }
+        .End -> True
+        .Failed -> False
+    }
+}
+
+// Print the first `remaining` lines of `lines`. Once none remain, the rest
+// of `lines` never runs, so no further input is read.
+fn head(lines: fn() ->{e, Io, Lines} Bool, remaining: Nat) ->{e, Io} Bool {
+    case remaining {
+        0 -> True
+        _ -> handle lines() {
+            do complete { complete }
+            op Lines::line(text) {
+                print_line(text)
+                become head(fn() { resume Nil }, remaining - 1)
+            }
+        }
+    }
+}
+
+// The decimal number that the bytes of `digits` from `at` spell after
+// `value`.
+fn parse_digits(digits: Bytes, at: Nat, value: Nat) -> Option(Nat) {
+    case at == digits.len() {
+        True -> .Some(value)
+        False -> {
+            let byte = digits.get_or_panic(at)
+            case byte < 48 {
+                True -> .None
+                False -> case byte > 57 {
+                    True -> .None
+                    False -> become parse_digits(digits, at + 1, value * 10 + byte - 48)
+                }
+            }
+        }
+    }
+}
+
+fn parse_count(text: String) -> Option(Nat) {
+    let digits = text.to_bytes()
+    case digits.len() == 0 {
+        True -> .None
+        False -> case digits.len() > 9 {
+            True -> .None
+            False -> parse_digits(digits, 0, 0)
+        }
+    }
+}
+
+fn run(count: Nat) ->{Io} Int {
+    case head(read_lines, count) {
+        True -> +0
+        False -> +1
+    }
+}
+
+fn main() ->{Io} Int {
+    case args() {
+        [_] -> run(10)
+        [_, flag, count] -> case flag == "-n" {
+            True -> case parse_count(count) {
+                .Some(count) -> run(count)
+                .None -> +1
+            }
+            False -> +1
+        }
+        _ -> +1
+    }
+}
