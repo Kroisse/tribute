@@ -14,7 +14,7 @@
 //! }
 //!
 //! // After (inside func.func @foo):
-//! func.func @foo::__clam_0(%__env: !k, %param: anyref) -> anyref {
+//! func.func private @foo::__clam_0(%__env: !k, %param: anyref) -> anyref {
 //!   %x, %y = closure.unpack %__env
 //!   %r = arith.add %x, %param
 //!   func.return %r
@@ -203,6 +203,7 @@ fn lower_single_lambda(
         let func_op = func::Func::operands()
             .sym_name(ctx.intern_symbol_text(&lifted_name))
             .r#type(func_ty)
+            .sym_visibility(trunk_ir::attr_kind::SymbolVisibility::Private)
             .regions(func_body_region)
             .build(ctx, location);
         func_op.set_calling_convention(ctx, entry.convention);
