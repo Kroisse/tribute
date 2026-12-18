@@ -333,7 +333,8 @@ impl OpRewritePattern for FuncFuncPattern {
         let sym_name = func_op.sym_name_ref(ctx);
         let func_type =
             convert_to_wasm_func_type(ctx, func_op.r#type(ctx), rewriter.type_converter())?;
-        let attrs_to_preserve = clone_attrs_except(ctx, op, &["sym_name", "type"]);
+        let attrs_to_preserve =
+            clone_attrs_except(ctx, op, &["sym_name", "type", "sym_visibility"]);
 
         // Generated Func::body() asserts for valid bodyless declarations.
         // A func.func conversion accepts exactly zero or one body region.
@@ -657,7 +658,7 @@ mod tests {
         let module = parse_test_module(
             &mut ctx,
             r#"core.module @test {
-  func.func @main() -> core.nil {
+  func.func private @main() -> core.nil {
     func.return
   }
 }"#,
@@ -674,6 +675,8 @@ mod tests {
             ctx.op_attrs(lowered).get("custom"),
             Some(&Attribute::Int(7))
         );
+        // `wasm.func` declares no visibility; exports state the boundary.
+        assert!(!ctx.op_attrs(lowered).contains_key("sym_visibility"));
     }
 
     #[test]

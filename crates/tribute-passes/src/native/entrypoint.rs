@@ -253,8 +253,8 @@ mod tests {
         assert_eq!(
             printed,
             r#"core.module @test {
-  func.func @__tribute_init() -> core.nil attributes {abi = "C"}
-  func.func @__tribute_env_set_args(%arg0: core.i32, %arg1: core.ptr) -> core.nil attributes {abi = "C"}
+  func.func private @__tribute_init() -> core.nil attributes {abi = "C"}
+  func.func private @__tribute_env_set_args(%arg0: core.i32, %arg1: core.ptr) -> core.nil attributes {abi = "C"}
   func.func @__tribute_main() -> core.nil {
       %0 = core.nil_value : core.nil
       func.return %0
@@ -327,8 +327,14 @@ mod tests {
             asan < init && init < worker && worker < exit && exit < ret,
             "{printed}"
         );
-        assert!(printed.contains("func.func @__asan_init()"), "{printed}");
-        assert!(printed.contains("func.func @__asan_exit()"), "{printed}");
+        assert!(
+            printed.contains("func.func private @__asan_init()"),
+            "{printed}"
+        );
+        assert!(
+            printed.contains("func.func private @__asan_exit()"),
+            "{printed}"
+        );
     }
 
     #[test]

@@ -152,6 +152,7 @@ fn direct_function(
     let function = func::Func::operands()
         .sym_name(ctx.intern_symbol_text(symbol))
         .r#type(signature)
+        .sym_visibility(trunk_ir::attr_kind::SymbolVisibility::Private)
         .regions(region)
         .build(ctx, location);
     function.set_calling_convention(ctx, CallingConvention::Direct);

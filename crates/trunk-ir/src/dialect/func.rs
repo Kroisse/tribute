@@ -1,6 +1,5 @@
 //! Arena-based func dialect.
 
-use crate::asm_format::OptionalKeyword;
 use crate::attr_kind::{SymbolRef, SymbolVisibility};
 use crate::op_flag::{IsolatedFromAbove, Pure, Terminator};
 use crate::op_interface::{
@@ -45,7 +44,7 @@ mod func {
     ///   convention. A backend chooses one from the visibility and the body
     ///   (`design/ir.md`, "`clif.func_sig` 네이티브 호출 계약").
     #[verify]
-    #[asm_format(custom(OptionalKeyword<SymbolVisibility>(sym_visibility)) symbol(sym_name) signature(r#type, body) attr_dict region(body))]
+    #[asm_format(sym_visibility symbol(sym_name) signature(r#type, body) attr_dict region(body))]
     #[implements(CallableOwner, op_interface::SymbolDefinition)]
     #[flags(IsolatedFromAbove)]
     fn func<S: FuncSig>(

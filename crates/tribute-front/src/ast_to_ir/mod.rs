@@ -178,10 +178,8 @@ pub struct LoweringInput<'db> {
     /// The instance each reference to a generic function selects.
     pub(crate) function_instances: SortedMap<NodeId, crate::typeck::FunctionInstance<'db>>,
     pub(crate) ability_definitions: HashMap<AbilityId<'db>, crate::typeck::AbilityInfo<'db>>,
-    pub(crate) handler_operations:
-        SortedMap<NodeId, crate::typeck::InstantiatedHandlerOperation<'db>>,
-    pub(crate) perform_operations:
-        SortedMap<NodeId, crate::typeck::InstantiatedPerformOperation<'db>>,
+    pub(crate) handler_operations: SortedMap<NodeId, crate::typeck::InstantiatedOperation<'db>>,
+    pub(crate) perform_operations: SortedMap<NodeId, crate::typeck::InstantiatedOperation<'db>>,
     /// Solved source-callable signatures for lambda expressions.
     pub(crate) lambda_signatures: SortedMap<NodeId, crate::typeck::LambdaSignature<'db>>,
     /// Case expressions whose source coverage is known to be exhaustive.
