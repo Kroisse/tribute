@@ -14,6 +14,7 @@ use cranelift_module::{
 };
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use target_lexicon::{OperatingSystem, Triple};
+use trunk_ir::attr_kind::SymbolVisibility;
 use trunk_ir::callable::{CallableBody, classify_callable_body};
 use trunk_ir::context::IrContext;
 use trunk_ir::dialect::clif;
@@ -97,7 +98,9 @@ fn emit_module_impl(ctx: &IrContext, module: Module) -> CompilationResult<Vec<u8
         })?;
         let linkage = match shape {
             CallableBody::Declaration => Linkage::Import,
-            CallableBody::Definition { .. } if name_sym == [trunk_ir::symbol!("main")] => {
+            CallableBody::Definition { .. }
+                if func_wrapped.sym_visibility(ctx) == SymbolVisibility::Public =>
+            {
                 Linkage::Export
             }
             CallableBody::Definition { .. } => Linkage::Local,
@@ -109,10 +112,10 @@ fn emit_module_impl(ctx: &IrContext, module: Module) -> CompilationResult<Vec<u8
 
         let linker_name = match linkage {
             Linkage::Local => mangle_native_name(&name_sym.to_string()),
-            // Declarations sharing a link name import one external symbol.
-            Linkage::Import => link_name(ctx, func_op)
+            // A public definition and a declaration cross the module under
+            // their link name; declarations sharing one import one symbol.
+            _ => link_name(ctx, func_op)
                 .map_or_else(|| local_name.to_string(), |name| name.to_string()),
-            _ => name_sym.to_string(),
         };
 
         let func_id = obj_module
@@ -464,10 +467,10 @@ mod tests {
       %result = clif.call_indirect %callee(%value, %unit, %last) : (core.i32, core.nil, core.i64) -> core.i32
       clif.return %result
   }
-  clif.func @direct_tail(%value: core.i32, %unit: core.nil, %last: core.i64) -> (), {call_conv = "tail"} {
+  clif.func private @direct_tail(%value: core.i32, %unit: core.nil, %last: core.i64) -> (), {call_conv = "tail"} {
       clif.return_call @direct_tail(%value, %unit, %last) : (core.i32, core.nil, core.i64) -> ()
   }
-  clif.func @indirect_tail(%callee: core.ptr, %value: core.i32, %unit: core.nil, %last: core.i64) -> (), {call_conv = "tail"} {
+  clif.func private @indirect_tail(%callee: core.ptr, %value: core.i32, %unit: core.nil, %last: core.i64) -> (), {call_conv = "tail"} {
       clif.return_call_indirect %callee(%value, %unit, %last) : (core.i32, core.nil, core.i64) -> (), {call_conv = "tail"}
   }
   clif.func @jump(%value: core.i32, %unit: core.nil, %last: core.i64) -> core.nil {
@@ -511,14 +514,14 @@ mod tests {
 
     #[test]
     fn invalid_callable_shapes_and_bindings_return_diagnostics_without_mutation() {
-        for (attributes, body, expected) in [
-            ("", "", "no external binding (`abi`)"),
-            ("", "({})", "no entry block"),
-            (", abi = \"C\"", "({})", "no entry block"),
+        for (attributes, body, subject, expected) in [
+            ("", "", "clif.func: ", "a declaration must be `private`"),
+            ("", "({})", "clif.func @helper", "no entry block"),
             (
-                ", abi = \"C\"",
-                "({ clif.return })",
-                "both a body and an external binding",
+                ", sym_visibility = \"private\"",
+                "({})",
+                "clif.func @helper",
+                "no entry block",
             ),
         ] {
             let mut ctx = IrContext::new();
@@ -530,7 +533,7 @@ mod tests {
             );
             let before = module.op().display(&ctx).to_string();
             let error = emit_module_to_native(&ctx, module).expect_err("invalid callable");
-            assert!(error.to_string().contains("clif.func @helper"), "{error}");
+            assert!(error.to_string().contains(subject), "{error}");
             assert!(error.to_string().contains(expected), "{error}");
             assert_eq!(module.op().display(&ctx).to_string(), before);
         }
@@ -562,9 +565,7 @@ mod tests {
             let mut ctx = IrContext::new();
             let module = parse_test_module(
                 &mut ctx,
-                &format!(
-                    "core.module @test {{ clif.func @helper{signature} attributes {{abi = \"C\"}} }}"
-                ),
+                &format!("core.module @test {{ clif.func private @helper{signature} }}"),
             );
             let before = module.op().display(&ctx).to_string();
             let error = emit_module_to_native(&ctx, module)
@@ -581,6 +582,32 @@ mod tests {
     }
 
     #[test]
+    fn a_public_definition_is_exported_under_its_link_name() {
+        use object::{Object, ObjectSymbol};
+        let mut ctx = IrContext::new();
+        let module = parse_test_module(
+            &mut ctx,
+            r#"core.module @test {
+            clif.func @entry() attributes {link_name = "start"} {
+                clif.return
+            }
+            clif.func private @main() {
+                clif.return
+            }
+        }"#,
+        );
+        let bytes = emit_module_to_native(&ctx, module).expect("native object");
+        let object = object::File::parse(bytes.as_slice()).expect("parse native object");
+        let exported: Vec<_> = object
+            .symbols()
+            .filter(|symbol| symbol.is_global() && !symbol.is_undefined())
+            .filter_map(|symbol| symbol.name().ok())
+            .map(|name| name.trim_start_matches('_').to_owned())
+            .collect();
+        assert_eq!(exported, ["start"]);
+    }
+
+    #[test]
     fn nested_same_named_functions_emit_under_distinct_qualified_names() {
         use object::{Object, ObjectSymbol};
         let mut ctx = IrContext::new();
@@ -588,16 +615,16 @@ mod tests {
             &mut ctx,
             r#"core.module @test {
             core.module @left {
-                clif.func @helper() -> core.i32 {
+                clif.func private @helper() -> core.i32 {
                     %value = clif.iconst 1 : core.i32
                     clif.return %value
                 }
-                clif.func @main() {
+                clif.func private @main() {
                     clif.return
                 }
             }
             core.module @right {
-                clif.func @helper() -> core.i32 {
+                clif.func private @helper() -> core.i32 {
                     %value = clif.iconst 2 : core.i32
                     clif.return %value
                 }
@@ -613,7 +640,7 @@ mod tests {
         validate_clif_ir(&ctx, module).expect("qualified names are distinct symbols");
         let bytes = emit_module_to_native(&ctx, module).expect("native object");
         let object = object::File::parse(bytes.as_slice()).expect("parse native object");
-        // Only the root `main` is exported; a nested `main` is an ordinary function.
+        // Only the public `main` is exported; the private one has local linkage.
         let exported_mains: Vec<_> = object
             .symbols()
             .filter(|symbol| symbol.is_global() && !symbol.is_undefined())
@@ -630,8 +657,8 @@ mod tests {
         let module = parse_test_module(
             &mut ctx,
             r#"core.module @test {
-            clif.func @used() attributes {abi = "C"}
-            clif.func @unused() attributes {abi = "C"}
+            clif.func private @used()
+            clif.func private @unused()
             clif.func @main() {
                 clif.call @used() : () -> ()
                 clif.return

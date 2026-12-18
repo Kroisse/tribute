@@ -15,6 +15,7 @@ use tribute_ir::calling_convention::{
 use tribute_ir::dialect::adt;
 use tribute_ir::dialect::{ability, closure, effect, heap, tribute_rt};
 use trunk_ir::analysis::AnalysisCache;
+use trunk_ir::attr_kind::SymbolVisibility;
 use trunk_ir::context::{BlockArgData, IrContext};
 use trunk_ir::dialect::{arith, core, func, scf};
 use trunk_ir::op_interface::{Callee, DynCallLike, DynIndirectCallLike};
@@ -47,8 +48,8 @@ pub(crate) const CONSUMED: &str = "consumed";
 ///
 /// Every module-internal callable may be the target of a proper tail
 /// transfer, so it consumes every parameter whatever its convention; the
-/// marker is inert on unmanaged ones. Callables with a platform `abi` keep
-/// the platform contract and take no marker.
+/// marker is inert on unmanaged ones. Declarations and `public` definitions
+/// keep the platform contract and take no marker.
 pub(crate) fn physical_parameter_attrs(
     ctx: &mut IrContext,
     _convention: CallingConvention,
@@ -149,7 +150,8 @@ pub(crate) fn lower_cps_signatures_to_physical(
         if let Ok(function) = func::Func::from_op(converter.ctx, op) {
             let signature = function.r#type(converter.ctx);
             let convention = exact_convention(converter.ctx, op)?;
-            let platform = converter.ctx.op_attrs(op).contains_key("abi");
+            let platform = !converter.ctx.op_has_regions(op)
+                || function.sym_visibility(converter.ctx) == SymbolVisibility::Public;
             let converted = match convention {
                 Some(convention) if platform => {
                     converter.convert_platform_callable(signature, convention)?
@@ -1693,7 +1695,7 @@ impl<'a> PhysicalTypeConverter<'a> {
         self.convert_callable_with(ty, convention, false)
     }
 
-    /// Physicalize a callable with a platform `abi`, which keeps the
+    /// Physicalize a declaration or a `public` definition, which keeps the
     /// platform convention and parameter contract.
     fn convert_platform_callable(
         &mut self,
@@ -1702,7 +1704,7 @@ impl<'a> PhysicalTypeConverter<'a> {
     ) -> Result<TypeRef, TargetAbiError> {
         if convention == CallingConvention::Cps {
             return Err(TargetAbiError::new(
-                "target ABI: a callable with a platform abi cannot be Cps",
+                "target ABI: a declaration or a public definition cannot be Cps",
             ));
         }
         self.convert_callable_with(ty, convention, true)
@@ -1970,10 +1972,10 @@ mod tests {
             !Resume = closure.closure<func.func_sig<(!Evidence, !Frame, tribute_rt.anyref) -> core.never>>
             !Dispatch = closure.closure<func.func_sig<(!Evidence, !Resume, core.i32, core.i32, core.i32, tribute_rt.anyref) -> core.never>>
             !{frame_name} = adt.struct<"{frame_name}", (!Done, !Dispatch), {{tribute.cps_continuation_frame_result = !Answer}}>
-            func.func @run(%ev: !Evidence, %dispatch: !Dispatch, %resume: !Resume, %payload: tribute_rt.anyref) -> core.never attributes {{tribute.calling_convention = "cps"}} {{
+            func.func private @run(%ev: !Evidence, %dispatch: !Dispatch, %resume: !Resume, %payload: tribute_rt.anyref) -> core.never attributes {{tribute.calling_convention = "cps"}} {{
                 effect.dispatch_cps @State @get(%payload) [%ev, %dispatch, %resume] -> !Answer
             }}
-            func.func @"std::runtime::evidence::lookup"(%ev: !Evidence, %id: core.i32) -> core.i32 {{
+            func.func private @"std::runtime::evidence::lookup"(%ev: !Evidence, %id: core.i32) -> core.i32 {{
                 func.return %id
             }}
         }}"#
@@ -2115,13 +2117,13 @@ mod tests {
             !Evidence = adt.array<adt.struct<"std::runtime::evidence::Marker">>
             !direct_closure = closure.closure<func.func_sig<() -> ()>>
             !evidence_closure = closure.closure<func.func_sig<(!Evidence) -> ()>>
-            func.func @direct() attributes {tribute.calling_convention = "direct"} { func.return }
-            func.func @evidence(%ev: !Evidence) attributes {tribute.calling_convention = "evidence_direct"} { func.return }
-            func.func @unit() -> core.nil attributes {tribute.calling_convention = "direct"} {
+            func.func private @direct() attributes {tribute.calling_convention = "direct"} { func.return }
+            func.func private @evidence(%ev: !Evidence) attributes {tribute.calling_convention = "evidence_direct"} { func.return }
+            func.func private @unit() -> core.nil attributes {tribute.calling_convention = "direct"} {
                 %nil = core.nil_value : core.nil
                 func.return %nil
             }
-            func.func @caller(%ev: !Evidence) attributes {tribute.calling_convention = "evidence_direct"} {
+            func.func private @caller(%ev: !Evidence) attributes {tribute.calling_convention = "evidence_direct"} {
                 func.call @direct() attributes {tribute.calling_convention = "direct"} : () -> ()
                 func.call @evidence(%ev) attributes {tribute.calling_convention = "evidence_direct"} : (!Evidence) -> ()
                 %direct = func.constant @direct : () -> ()
@@ -2131,7 +2133,7 @@ mod tests {
                 %nil = func.call @unit() attributes {tribute.calling_convention = "direct"} : () -> core.nil
                 func.return
             }
-            func.func @cps() -> core.never attributes {tribute.calling_convention = "cps"} { func.unreachable }
+            func.func private @cps() -> core.never attributes {tribute.calling_convention = "cps"} { func.unreachable }
         }"#,
         );
         let evidence = crate::test_support::publish_evidence_marker(&mut ctx, module);
@@ -2199,10 +2201,10 @@ mod tests {
             &mut ctx,
             r#"core.module @test {
   !cps = closure.closure<func.func_sig<(core.i32, core.i32, core.i32, core.i32) -> core.never>>
-  func.func @direct() -> core.never attributes {tribute.calling_convention = "direct"} { func.unreachable }
-  func.func @evidence() -> core.never attributes {tribute.calling_convention = "evidence_direct"} { func.unreachable }
-  func.func @cps() -> core.never attributes {tribute.calling_convention = "cps"} { func.unreachable }
-  func.func @run(%callee: core.i32, %evidence: core.i32, %env: tribute_rt.anyref, %done: core.i32, %dispatch: core.i32, %value: core.i32) -> core.never attributes {tribute.calling_convention = "cps"} {
+  func.func private @direct() -> core.never attributes {tribute.calling_convention = "direct"} { func.unreachable }
+  func.func private @evidence() -> core.never attributes {tribute.calling_convention = "evidence_direct"} { func.unreachable }
+  func.func private @cps() -> core.never attributes {tribute.calling_convention = "cps"} { func.unreachable }
+  func.func private @run(%callee: core.i32, %evidence: core.i32, %env: tribute_rt.anyref, %done: core.i32, %dispatch: core.i32, %value: core.i32) -> core.never attributes {tribute.calling_convention = "cps"} {
     func.tail_call_indirect %callee(%evidence, %env, %done, %dispatch, %value) attributes {tribute.calling_convention = "cps"} : (core.i32, tribute_rt.anyref, core.i32, core.i32, core.i32) -> core.never
   }
 }"#,
@@ -2249,7 +2251,7 @@ mod tests {
         let module = parse_with_evidence_marker(
             &mut ctx,
             r#"core.module @test {
-  func.func @run(%callee: core.i32, %value: core.i32) -> core.never attributes {tribute.calling_convention = "cps"} {
+  func.func private @run(%callee: core.i32, %value: core.i32) -> core.never attributes {tribute.calling_convention = "cps"} {
     func.tail_call_indirect %callee(%value) attributes {tribute.calling_convention = "cps"} : (core.i32) -> core.never
   }
 }"#,
@@ -2277,7 +2279,7 @@ mod tests {
         let module = parse_with_evidence_marker(
             &mut ctx,
             r#"core.module @test {tribute.entry = @main} {
-  func.func @main(%evidence: core.i32, %frame: core.i32) -> core.never attributes {tribute.calling_convention = "cps"} {
+  func.func private @main(%evidence: core.i32, %frame: core.i32) -> core.never attributes {tribute.calling_convention = "cps"} {
     func.unreachable
   }
 }"#,
@@ -2492,11 +2494,11 @@ mod tests {
 
     const EVIDENCE_DIRECT_MAIN: &str = r#"core.module @test {tribute.entry = @main} {
   !Evidence = adt.array<adt.struct<"std::runtime::evidence::Marker">>
-  func.func @main(%evidence: !Evidence) -> core.nil attributes {tribute.calling_convention = "evidence_direct"} {
+  func.func private @main(%evidence: !Evidence) -> core.nil attributes {tribute.calling_convention = "evidence_direct"} {
     %nil = core.nil_value : core.nil
     func.return %nil
   }
-  func.func @caller(%evidence: !Evidence) -> core.nil attributes {tribute.calling_convention = "evidence_direct"} {
+  func.func private @caller(%evidence: !Evidence) -> core.nil attributes {tribute.calling_convention = "evidence_direct"} {
     %result = func.call @main(%evidence) attributes {tribute.calling_convention = "evidence_direct"} : (!Evidence) -> core.nil
     func.return %result
   }
@@ -2522,11 +2524,11 @@ mod tests {
         let module = parse_with_evidence_marker(
             &mut ctx,
             r#"core.module @test {tribute.entry = @main} {
-  func.func @main() -> core.nil attributes {tribute.calling_convention = "direct"} {
+  func.func private @main() -> core.nil attributes {tribute.calling_convention = "direct"} {
     %nil = core.nil_value : core.nil
     func.return %nil
   }
-  func.func @caller() -> core.nil attributes {tribute.calling_convention = "direct"} {
+  func.func private @caller() -> core.nil attributes {tribute.calling_convention = "direct"} {
     %result = func.call @main() attributes {tribute.calling_convention = "direct"} : () -> core.nil
     func.return %result
   }
@@ -2566,7 +2568,7 @@ mod tests {
         let module = parse_with_evidence_marker(
             &mut ctx,
             r#"core.module @test {tribute.entry = @main} {
-  func.func @main() -> core.i32 attributes {tribute.calling_convention = "direct"} {
+  func.func private @main() -> core.i32 attributes {tribute.calling_convention = "direct"} {
     %zero = arith.constant 0 : core.i32
     func.return %zero
   }
@@ -2630,7 +2632,7 @@ mod tests {
             let module = parse_with_evidence_marker(
                 &mut ctx,
                 r#"core.module @test {tribute.entry = @main} {
-  func.func @main(%evidence: core.i32, %frame: core.i32) -> core.never attributes {tribute.calling_convention = "cps"} {
+  func.func private @main(%evidence: core.i32, %frame: core.i32) -> core.never attributes {tribute.calling_convention = "cps"} {
     func.unreachable
   }
 }"#,
@@ -2673,7 +2675,7 @@ mod tests {
         let module = parse_with_evidence_marker(
             &mut ctx,
             r#"core.module @test {tribute.entry = @main} {
-  func.func @main(%evidence: core.i32, %frame: core.i32) -> core.never attributes {tribute.calling_convention = "cps"} {
+  func.func private @main(%evidence: core.i32, %frame: core.i32) -> core.never attributes {tribute.calling_convention = "cps"} {
     func.unreachable
   }
 }"#,
@@ -2719,7 +2721,7 @@ mod tests {
         for (input, expected) in [
             (
                 r#"core.module @test {
-  func.func @run(%callee: func.func_sig<() -> core.never>) -> core.never attributes {tribute.calling_convention = "cps"} {
+  func.func private @run(%callee: func.func_sig<() -> core.never>) -> core.never attributes {tribute.calling_convention = "cps"} {
     func.tail_call_indirect %callee() : () -> core.never
   }
 }"#,
@@ -2727,8 +2729,8 @@ mod tests {
             ),
             (
                 r#"core.module @test {
-  func.func @callee(%value: core.i32) -> core.never attributes {tribute.calling_convention = "cps"} { func.unreachable }
-  func.func @run(%value: core.i1) -> core.never attributes {tribute.calling_convention = "cps"} {
+  func.func private @callee(%value: core.i32) -> core.never attributes {tribute.calling_convention = "cps"} { func.unreachable }
+  func.func private @run(%value: core.i1) -> core.never attributes {tribute.calling_convention = "cps"} {
     func.tail_call @callee(%value) attributes {tribute.calling_convention = "cps"} : (core.i1) -> ()
   }
 }"#,
@@ -2751,7 +2753,7 @@ mod tests {
             &mut ctx,
             r#"core.module @test {
   !callback = closure.closure<func.func_sig<() -> core.i32>>
-  func.func @run(%callback: !callback) -> core.i32 attributes {tribute.calling_convention = "direct"} {
+  func.func private @run(%callback: !callback) -> core.i32 attributes {tribute.calling_convention = "direct"} {
     %result = func.call_indirect %callback() attributes {tribute.calling_convention = "direct"} : () -> core.i32
     func.return %result
   }
@@ -2782,10 +2784,10 @@ mod tests {
             r#"core.module @test {
   !semantic = closure.closure<func.func_sig<() -> core.i32>>
   !_closure = adt.struct<"_closure", (core.i32, tribute_rt.anyref)>
-  func.func @factory(%callback: !semantic) -> core.i32 attributes {tribute.calling_convention = "direct"} {
+  func.func private @factory(%callback: !semantic) -> core.i32 attributes {tribute.calling_convention = "direct"} {
     func.unreachable
   }
-  func.func @run(%raw: !_closure) -> core.i32 attributes {tribute.calling_convention = "direct"} {
+  func.func private @run(%raw: !_closure) -> core.i32 attributes {tribute.calling_convention = "direct"} {
     %result = func.call @factory(%raw) attributes {tribute.calling_convention = "direct"} : (!_closure) -> core.i32
     func.return %result
   }
@@ -2803,10 +2805,10 @@ mod tests {
             &mut ctx,
             r#"core.module @test {
   !Env = closure.closure<func.func_sig<(core.i32, core.i32) -> core.never>>
-  func.func @defined(%evidence: core.i32, %__env: !Env, %done: core.i32) -> core.never attributes {tribute.calling_convention = "cps"} {
+  func.func private @defined(%evidence: core.i32, %__env: !Env, %done: core.i32) -> core.never attributes {tribute.calling_convention = "cps"} {
     func.unreachable
   }
-  func.func @holder() -> core.i32 {
+  func.func private @holder() -> core.i32 {
     %defined = func.constant @defined : (core.i32, core.i32) -> core.never
     func.unreachable
   }
@@ -2817,7 +2819,7 @@ mod tests {
 
         let printed = module.op().display(&ctx).to_string();
         assert!(
-            printed.contains("func.func @defined(%0: core.i32 {tribute.ownership = \"consumed\"}, %1: !Env {tribute.ownership = \"consumed\"}, %2: core.i32 {tribute.ownership = \"consumed\"}) -> (), {call_conv = \"tail\"}")
+            printed.contains("func.func private @defined(%0: core.i32 {tribute.ownership = \"consumed\"}, %1: !Env {tribute.ownership = \"consumed\"}, %2: core.i32 {tribute.ownership = \"consumed\"}) -> (), {call_conv = \"tail\"}")
                 && printed.contains("func.constant @defined : (core.i32 {tribute.ownership = \"consumed\"}, core.i32 {tribute.ownership = \"consumed\"}) -> (), {call_conv = \"tail\"}"),
             "{printed}"
         );
@@ -2830,10 +2832,10 @@ mod tests {
             &mut ctx,
             r#"core.module @test {
   !One = closure.closure<func.func_sig<(core.i32) -> core.never>>
-  func.func @generated_one(%value: core.i32, %__env: !One) -> core.never attributes {tribute.calling_convention = "cps"} {
+  func.func private @generated_one(%value: core.i32, %__env: !One) -> core.never attributes {tribute.calling_convention = "cps"} {
     func.unreachable
   }
-  func.func @holder() -> core.i32 {
+  func.func private @holder() -> core.i32 {
     %one = func.constant @generated_one : (core.i32) -> core.never
     func.unreachable
   }
@@ -2869,7 +2871,7 @@ mod tests {
   !Evidence = adt.array<adt.struct<"std::runtime::evidence::Marker">>
   !Frame = adt.struct<"frame", {tribute.cps_continuation_frame_result = core.i32}>
   !Body = closure.closure<func.func_sig<(!Evidence, !Frame) -> core.never>>
-  func.func @run(%ev: !Evidence, %body: !Body) -> core.i32 attributes {tribute.calling_convention = "direct"} {
+  func.func private @run(%ev: !Evidence, %body: !Body) -> core.i32 attributes {tribute.calling_convention = "direct"} {
     %answer = effect.delimit %body, %ev : core.i32
     func.return %answer
   }
@@ -2899,7 +2901,7 @@ mod tests {
             &mut ctx,
             r#"core.module @test {
   !One = closure.closure<func.func_sig<(core.i32) -> core.never>>
-  func.func @generated_one(%__env: !One, %value: core.i32) -> core.never attributes {tribute.calling_convention = "cps"} {
+  func.func private @generated_one(%__env: !One, %value: core.i32) -> core.never attributes {tribute.calling_convention = "cps"} {
     func.unreachable
   }
 }"#,
@@ -2918,11 +2920,11 @@ mod tests {
     fn malformed_or_missing_environment_provenance_fails_before_mutation() {
         for (function, expected) in [
             (
-                "func.func @external(%evidence: core.i32, %environment: tribute_rt.anyref, %done: core.i32) -> core.never attributes {tribute.calling_convention = \"cps\"}",
+                "func.func private @external(%evidence: core.i32, %environment: tribute_rt.anyref, %done: core.i32) -> core.never attributes {tribute.calling_convention = \"cps\"} { func.unreachable }",
                 "function reference differs",
             ),
             (
-                "func.func @external(%evidence: core.i32, %__env: core.i32, %done: core.i32) -> core.never attributes {tribute.calling_convention = \"cps\"} { func.unreachable }",
+                "func.func private @external(%evidence: core.i32, %__env: core.i32, %done: core.i32) -> core.never attributes {tribute.calling_convention = \"cps\"} { func.unreachable }",
                 "must be a closure",
             ),
         ] {
@@ -2933,7 +2935,7 @@ mod tests {
                     r#"core.module @test {{
   !Env = closure.closure<func.func_sig<(core.i32, core.i32) -> core.never>>
   {function}
-  func.func @holder() -> core.i32 {{
+  func.func private @holder() -> core.i32 {{
     %function = func.constant @external : (core.i32, core.i32) -> core.never
     func.unreachable
   }}
@@ -2955,10 +2957,10 @@ mod tests {
             r#"core.module @test {
   !Env2 = closure.closure<func.func_sig<() -> core.never>>
   !Env = closure.closure<func.func_sig<(!Env2) -> core.never>>
-  func.func @external(%__env: !Env, %environment: !Env2) -> core.never attributes {tribute.calling_convention = "cps"} {
+  func.func private @external(%__env: !Env, %environment: !Env2) -> core.never attributes {tribute.calling_convention = "cps"} {
     func.unreachable
   }
-  func.func @holder() -> core.i32 {
+  func.func private @holder() -> core.i32 {
     %function = func.constant @external : (!Env2) -> core.never
     func.unreachable
   }
@@ -2998,7 +3000,7 @@ mod tests {
         let module = parse_with_evidence_marker(
             &mut ctx,
             r#"core.module @test {
-  func.func @broken() -> core.never attributes {tribute.calling_convention = "cps"} { func.unreachable }
+  func.func private @broken() -> core.never attributes {tribute.calling_convention = "cps"} { func.unreachable }
 }"#,
         );
         let broken = function(&ctx, module, "broken");
@@ -3021,8 +3023,8 @@ mod tests {
         let raw = parse_with_evidence_marker(
             &mut ctx,
             r#"core.module @test {
-  func.func @external(%value: core.i32) -> core.i32
-  func.func @holder() -> core.i32 {
+  func.func private @external(%value: core.i32) -> core.i32
+  func.func private @holder() -> core.i32 {
     %function = func.constant @external : (core.i32) -> core.i32
     func.unreachable
   }
@@ -3038,8 +3040,8 @@ mod tests {
         let malformed = parse_with_evidence_marker(
             &mut ctx,
             r#"core.module @test {
-  func.func @external(%value: core.i32) -> core.never attributes {tribute.calling_convention = "cps"}
-  func.func @holder() -> core.i32 {
+  func.func private @external(%value: core.i32) -> core.never attributes {tribute.calling_convention = "cps"} { func.unreachable }
+  func.func private @holder() -> core.i32 {
     %function = func.constant @external : (core.i1) -> core.never
     func.unreachable
   }
@@ -3057,7 +3059,7 @@ mod tests {
         let module = parse_with_evidence_marker(
             &mut ctx,
             r#"core.module @test {
-  func.func @broken() -> core.never attributes {tribute.calling_convention = 9} { func.unreachable }
+  func.func private @broken() -> core.never attributes {tribute.calling_convention = 9} { func.unreachable }
 }"#,
         );
         let error = assert_unchanged_on_error(&mut ctx, module, lower_cps_signatures_to_physical);
@@ -3071,7 +3073,7 @@ mod tests {
         let module = parse_with_evidence_marker(
             &mut ctx,
             r#"core.module @test {tribute.entry = @main} {
-  func.func @main() -> core.nil attributes {tribute.calling_convention = "direct"} {
+  func.func private @main() -> core.nil attributes {tribute.calling_convention = "direct"} {
     %c = arith.constant {tribute.calling_convention = "direct"} 0 : core.i32
     %n = core.nil_value : core.nil
     func.return %n
@@ -3088,6 +3090,74 @@ mod tests {
     }
 
     #[test]
+    fn only_a_private_definition_takes_the_internal_contract() {
+        let mut ctx = IrContext::new();
+        let module = parse_with_evidence_marker(
+            &mut ctx,
+            r#"core.module @test {
+  func.func @exported(%value: core.i32) -> core.i32 attributes {tribute.calling_convention = "direct"} {
+    func.return %value
+  }
+  func.func private @internal(%value: core.i32) -> core.i32 attributes {tribute.calling_convention = "direct"} {
+    func.return %value
+  }
+  func.func private @declared(%value: core.i32) -> core.i32 attributes {abi = "C", tribute.calling_convention = "direct"}
+}"#,
+        );
+
+        lower_cps_signatures_to_physical(&mut ctx, module).unwrap();
+
+        let contract = |name: &str| {
+            let signature =
+                func::FuncSig::from_type_ref(&ctx, function(&ctx, module, name).r#type(&ctx))
+                    .unwrap();
+            let consumed = signature.input_attrs(&ctx).all(|attrs| {
+                matches!(
+                    attrs.view(&ctx).get(OWNERSHIP_ATTR),
+                    Some(Attribute::String(mode)) if ctx.str(*mode) == CONSUMED
+                )
+            });
+            (signature.call_conv(&ctx), consumed)
+        };
+        assert_eq!(
+            contract("internal"),
+            (Some(func::CallConv::Tail), true),
+            "a private definition takes the internal contract"
+        );
+        assert_eq!(
+            contract("exported"),
+            (Some(func::CallConv::Platform), false),
+            "a public definition keeps the platform contract"
+        );
+        assert_eq!(
+            contract("declared"),
+            (Some(func::CallConv::Platform), false),
+            "a private declaration keeps the platform contract"
+        );
+    }
+
+    #[test]
+    fn a_public_cps_definition_is_rejected_before_mutation() {
+        let mut ctx = IrContext::new();
+        let module = parse_with_evidence_marker(
+            &mut ctx,
+            r#"core.module @test {
+  func.func @exported(%evidence: core.i32, %done: core.i32) -> core.never attributes {tribute.calling_convention = "cps"} {
+    func.unreachable
+  }
+}"#,
+        );
+        let error = assert_unchanged_on_error(&mut ctx, module, lower_cps_signatures_to_physical);
+
+        assert!(
+            error
+                .to_string()
+                .contains("a declaration or a public definition cannot be Cps"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn a_closure_type_made_through_two_conventions_keeps_its_callable() {
         let mut ctx = IrContext::new();
         let module = parse_with_evidence_marker(
@@ -3095,22 +3165,22 @@ mod tests {
             r#"core.module @test {tribute.entry = @main} {
   !fn = func.func_sig<(core.i32) -> core.i32>
   !closure = closure.closure<!fn>
-  func.func @callee(%env: !closure, %x: core.i32) -> core.i32 attributes {tribute.calling_convention = "direct"} {
+  func.func private @callee(%env: !closure, %x: core.i32) -> core.i32 attributes {tribute.calling_convention = "direct"} {
     func.return %x
   }
-  func.func @callee_with_evidence(%evidence: core.i32, %env: !closure, %x: core.i32) -> core.i32 attributes {tribute.calling_convention = "evidence_direct"} {
+  func.func private @callee_with_evidence(%evidence: core.i32, %env: !closure, %x: core.i32) -> core.i32 attributes {tribute.calling_convention = "evidence_direct"} {
     func.return %x
   }
-  func.func @trap_direct(%env: !closure, %x: core.i32) -> core.i32 attributes {tribute.calling_convention = "direct"} {
+  func.func private @trap_direct(%env: !closure, %x: core.i32) -> core.i32 attributes {tribute.calling_convention = "direct"} {
     func.unreachable
   }
-  func.func @trap_evidence_direct(%evidence: core.i32, %env: !closure, %x: core.i32) -> core.i32 attributes {tribute.calling_convention = "evidence_direct"} {
+  func.func private @trap_evidence_direct(%evidence: core.i32, %env: !closure, %x: core.i32) -> core.i32 attributes {tribute.calling_convention = "evidence_direct"} {
     func.unreachable
   }
-  func.func @trap_cps(%evidence: core.i32, %env: !closure, %x: core.i32) -> core.never attributes {tribute.calling_convention = "cps"} {
+  func.func private @trap_cps(%evidence: core.i32, %env: !closure, %x: core.i32) -> core.never attributes {tribute.calling_convention = "cps"} {
     func.unreachable
   }
-  func.func @main() -> core.nil attributes {tribute.calling_convention = "direct"} {
+  func.func private @main() -> core.nil attributes {tribute.calling_convention = "direct"} {
     %c = closure.new [@callee, @trap_evidence_direct, @trap_cps] : !closure
     %d = closure.new [@trap_direct, @callee_with_evidence, @trap_cps] : !closure
     %n = core.nil_value : core.nil

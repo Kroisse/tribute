@@ -492,6 +492,9 @@ mod tests {
 
             let external = ctx.intern_str("external");
             let func_decl = make_bodyless_function_op(&mut ctx, loc, external, func_ty);
+            let private = ctx.string_attr("private");
+            ctx.op_attrs_mut(func_decl)
+                .insert("sym_visibility", private);
             let func_def = make_func_op(&mut ctx, loc, "defined", func_ty, &[i32_ty]);
             let module = make_module(&mut ctx, loc, vec![func_decl, func_def]);
 
@@ -520,7 +523,9 @@ mod tests {
             } else {
                 " -> core.i64"
             };
-            assert!(text.contains(&format!("func.func @external(%arg0: core.i64){arrow}\n")));
+            assert!(text.contains(&format!(
+                "func.func private @external(%arg0: core.i64){arrow}\n"
+            )));
             assert!(text.contains(&format!("func.func @defined(%0: core.i64){arrow} {{")));
         }
     }

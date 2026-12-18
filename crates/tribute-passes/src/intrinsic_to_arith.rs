@@ -263,7 +263,7 @@ mod tests {
         let output = lower(
             r#"
             core.module @test {
-                func.func @"std::Nat::+"(%0: core.i32, %1: core.i32) -> core.i32
+                func.func private @"std::Nat::+"(%0: core.i32, %1: core.i32) -> core.i32
                     attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::Nat::+"}
                 func.func @caller(%0: core.i32, %1: core.i32) -> core.i32 {
                 ^bb0:
@@ -288,7 +288,7 @@ mod tests {
         let output = lower(
             r#"
             core.module @test {
-                func.func @"std::Nat::+"(%0: core.i32, %1: core.i32) -> core.i32
+                func.func private @"std::Nat::+"(%0: core.i32, %1: core.i32) -> core.i32
                     attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::Nat::+"}
                 func.func @user() -> func.func_sig<(core.i32, core.i32) -> core.i32> {
                 ^bb0:
@@ -300,7 +300,7 @@ mod tests {
         );
         insta::assert_snapshot!(output, @r#"
         core.module @test {
-          func.func @"std::Nat::+"(%arg0: core.i32, %arg1: core.i32) -> core.i32 attributes {abi = "intrinsic"}
+          func.func private @"std::Nat::+"(%arg0: core.i32, %arg1: core.i32) -> core.i32 attributes {abi = "intrinsic"}
           func.func @user() -> func.func_sig<(core.i32, core.i32) -> core.i32> {
               %0 = func.constant @"std::Nat::+" : (core.i32, core.i32) -> core.i32
               func.return %0
@@ -314,7 +314,7 @@ mod tests {
         assert_unchanged(
             r#"
             core.module @test {
-                func.func @"std::Nat::+"(%0: core.f64, %1: core.f64) -> core.f64
+                func.func private @"std::Nat::+"(%0: core.f64, %1: core.f64) -> core.f64
                     attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::Nat::+"}
             }
         "#,
@@ -326,7 +326,7 @@ mod tests {
         assert_unchanged(
             r#"
             core.module @test {
-                func.func @"std::Nat::+"(%0: core.i32, %1: core.i32) -> core.i32
+                func.func private @"std::Nat::+"(%0: core.i32, %1: core.i32) -> core.i32
                     attributes {abi = "intrinsic"} {
                 ^bb0:
                     func.return %0
@@ -346,7 +346,7 @@ mod tests {
         let output = lower(
             r#"
             core.module @test {
-                func.func @"std::Nat::+"(%0: core.i32, %1: core.i32) -> core.i32
+                func.func private @"std::Nat::+"(%0: core.i32, %1: core.i32) -> core.i32
                     attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::Nat::+"}
                 func.func @caller(%0: core.i32, %1: core.i32) -> core.i32 {
                 ^bb0:
@@ -384,7 +384,7 @@ mod tests {
             };
             let output = lower(&format!(
                 r#"core.module @test {{
-  func.func @"{identity}"(%0: {operand}, %1: {operand}) -> {result} attributes {{abi = "intrinsic", tribute.compiler_intrinsic = "{identity}"}}
+  func.func private @"{identity}"(%0: {operand}, %1: {operand}) -> {result} attributes {{abi = "intrinsic", tribute.compiler_intrinsic = "{identity}"}}
   func.func @caller(%0: {operand}, %1: {operand}) -> {result} {{
     %2 = func.call @"{identity}"(%0, %1) : ({operand}, {operand}) -> {result}
     func.return %2

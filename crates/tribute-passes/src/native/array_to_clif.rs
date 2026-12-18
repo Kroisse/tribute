@@ -823,7 +823,7 @@ mod tests {
   !Node = adt.struct<"Node", (core.i32)>
   !NodeRef = adt.struct<"Node">
   !Nodes = adt.array<!NodeRef>
-  func.func @build(%a: !NodeRef, %b: !NodeRef, %at: core.index) -> !Nodes {
+  func.func private @build(%a: !NodeRef, %b: !NodeRef, %at: core.index) -> !Nodes {
     %pair = adt.array_of %a, %b {type = !Nodes} : !Nodes
     %filled = adt.array_new %at, %a {type = !Nodes} : !Nodes
     %again = adt.array_new %at, %b {type = !Nodes} : !Nodes
@@ -848,7 +848,7 @@ mod tests {
         let lowered = lower(
             r#"core.module @test {
   !Ints = adt.array<core.i32>
-  func.func @build(%value: core.i32, %count: core.index) -> !Ints {
+  func.func private @build(%value: core.i32, %count: core.index) -> !Ints {
     %filled = adt.array_new %count, %value {type = !Ints} : !Ints
     %zero = arith.constant 0 : core.index
     %trimmed = adt.array_splice %filled[%zero, %count]() attributes {type = !Ints} : !Ints
@@ -871,7 +871,7 @@ mod tests {
         let lowered = lower(
             r#"core.module @test {
   !Ints = adt.array<core.i32>
-  func.func @access(%ints: !Ints, %at: core.index, %value: core.i32) -> core.i32 {
+  func.func private @access(%ints: !Ints, %at: core.index, %value: core.i32) -> core.i32 {
     %set = adt.array_set %ints[%at] = %value : !Ints
     %read = adt.array_get %set, %at : core.i32
     %len = adt.array_len %set : core.index

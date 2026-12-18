@@ -3,15 +3,15 @@
 //! Removes the [`SymbolDefinition`]s that no live operation uses. The live
 //! operations are:
 //! - every operation that is not a symbol definition of a module's table
-//! - every definition that is not discardable, such as a function with a
-//!   body and an `abi` attribute (externally callable)
+//! - every definition that is not discardable, such as a `public` function
+//!   (referenced from outside the module)
 //! - the configured entry points, by root-qualified path (`main` and
 //!   `_start` by default), and declarations if the configuration keeps them
 //!
 //! A definition's uses are the symbol references in its own attributes and
 //! in its regions. A use that resolves to a definition makes it live, and
-//! liveness follows the uses of live definitions. A bodyless `abi`
-//! declaration is an import: it stays only while something live uses it.
+//! liveness follows the uses of live definitions. A bodyless declaration is
+//! an import: it stays only while something live uses it.
 
 use rustc_hash::FxHashMap as HashMap;
 use rustc_hash::FxHashSet as HashSet;
@@ -286,21 +286,21 @@ mod tests {
             &mut ctx,
             r#"core.module @root {
   "test.table"() {entries = [@exported]}
-  func.func @exported() {
+  func.func private @exported() {
     "test.make_closure"() {func_ref = @captured}
     func.return
   }
-  func.func @captured() {
+  func.func private @captured() {
     func.return
   }
-  func.func @unused() {
+  func.func private @unused() {
     "test.make_closure"() {func_ref = @only_from_unused}
     func.return
   }
-  func.func @only_from_unused() {
+  func.func private @only_from_unused() {
     func.return
   }
-  func.func @named_by_module() {
+  func.func private @named_by_module() {
     func.return
   }
 }"#,
@@ -336,17 +336,17 @@ mod tests {
         let module = crate::parser::parse_test_module(
             &mut ctx,
             r#"core.module @root {
-  func.func @main() {
+  func.func private @main() {
     func.call @a::@same() : () -> ()
     func.return
   }
   core.module @a {
-    func.func @same() {
+    func.func private @same() {
       func.return
     }
   }
   core.module @b {
-    func.func @same() {
+    func.func private @same() {
       func.return
     }
   }
@@ -371,7 +371,7 @@ mod tests {
             &mut ctx,
             r#"core.module @root {
   core.module @m {
-    func.func @init() {
+    func.func private @init() {
       func.return
     }
   }
@@ -394,18 +394,18 @@ mod tests {
         let module = crate::parser::parse_test_module(
             &mut ctx,
             r#"core.module @root {
-  func.func @main() {
+  func.func private @main() {
     func.call @host() : () -> ()
     func.return
   }
-  func.func @host() {
-    func.func @inner() {
+  func.func private @host() {
+    func.func private @inner() {
       func.return
     }
     func.return
   }
-  func.func @dead_host() {
-    func.func @dead_inner() {
+  func.func private @dead_host() {
+    func.func private @dead_inner() {
       func.return
     }
     func.return
@@ -441,31 +441,31 @@ mod tests {
     }
 
     const TABLE_MODULE: &str = r#"core.module @root {
-  func.func @main() {
+  func.func private @main() {
     "test.use"() {table = @REFERENCE}
     func.return
   }
-  func.func @dead() {
+  func.func private @dead() {
     "test.use"() {table = @from_dead}
     func.return
   }
   "test_symbol.table"() {sym_name = "live", targets = [@a, @b]}
   "test_symbol.table"() {sym_name = "from_dead", targets = [@c]}
   "test_symbol.table"() {sym_name = "unreferenced", targets = [@d]}
-  func.func @a() {
+  func.func private @a() {
     func.return
   }
-  func.func @b() {
+  func.func private @b() {
     func.call @shared() : () -> ()
     func.return
   }
-  func.func @c() {
+  func.func private @c() {
     func.return
   }
-  func.func @d() {
+  func.func private @d() {
     func.return
   }
-  func.func @shared() {
+  func.func private @shared() {
     func.return
   }
 }"#;
@@ -501,8 +501,8 @@ mod tests {
         let module = crate::parser::parse_test_module(
             &mut ctx,
             r#"core.module @root {
-  func.func @import() attributes {abi = "C"}
-  func.func @unused() {
+  func.func private @import()
+  func.func private @unused() {
     func.return
   }
 }"#,
@@ -516,5 +516,55 @@ mod tests {
             eliminate_dead_functions_with_config(&mut ctx, module, config, &mut Default::default());
 
         assert_eq!(result.removed_functions, [SymbolPath::new(["unused"])]);
+        assert_eq!(surviving_functions(&ctx, module), paths(["import"]));
+    }
+
+    #[test]
+    fn an_unreferenced_declaration_goes_unless_configured() {
+        let mut ctx = IrContext::new();
+        let module = crate::parser::parse_test_module(
+            &mut ctx,
+            r#"core.module @root {
+  func.func private @import()
+  func.func private @main() {
+    func.return
+  }
+}"#,
+        );
+
+        let result = eliminate_dead_functions(&mut ctx, module, &mut Default::default());
+
+        assert_eq!(result.removed_functions, [SymbolPath::new(["import"])]);
+    }
+
+    #[test]
+    fn an_unreferenced_public_definition_stays_and_a_private_one_goes() {
+        let mut ctx = IrContext::new();
+        let module = crate::parser::parse_test_module(
+            &mut ctx,
+            r#"core.module @root {
+  func.func private @main() {
+    func.return
+  }
+  func.func @exported() {
+    func.call @only_from_exported() : () -> ()
+    func.return
+  }
+  func.func private @only_from_exported() {
+    func.return
+  }
+  func.func private @internal() {
+    func.return
+  }
+}"#,
+        );
+
+        let result = eliminate_dead_functions(&mut ctx, module, &mut Default::default());
+
+        assert_eq!(result.removed_functions, [SymbolPath::new(["internal"])]);
+        assert_eq!(
+            surviving_functions(&ctx, module),
+            paths(["main", "exported", "only_from_exported"])
+        );
     }
 }

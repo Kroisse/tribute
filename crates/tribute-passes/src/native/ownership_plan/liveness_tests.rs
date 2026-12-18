@@ -13,11 +13,11 @@ const CROSS_BLOCK_BORROW: &str = r#"core.module @test {
   !ChildRef = adt.struct<"Child">
   !Box = adt.struct<"Box",(!ChildRef)>
   !BoxRef = adt.struct<"Box">
-  func.func @observe(%child: !ChildRef) -> core.i32 {
+  func.func private @observe(%child: !ChildRef) -> core.i32 {
     %value = adt.struct_get %child {field = 0, type = !Child} : core.i32
     func.return %value
   }
-  func.func @load(%child: !ChildRef) -> core.nil {
+  func.func private @load(%child: !ChildRef) -> core.nil {
     ^entry:
       %owner = adt.struct_new(%child) : (!ChildRef) -> !BoxRef
       %loaded = adt.struct_get %owner {field = 0, type = !Box} : !ChildRef
@@ -31,7 +31,7 @@ const CROSS_BLOCK_BORROW: &str = r#"core.module @test {
 const BRANCH_LOOP: &str = r#"core.module @test {
   !R = adt.struct<"R">
   !Layout = adt.struct<"R",(core.i32)>
-  func.func @flow(%condition: core.i1, %value: !R) -> core.nil {
+  func.func private @flow(%condition: core.i1, %value: !R) -> core.nil {
     ^entry:
       cf.cond_br %condition [^left, ^right]
     ^left:
@@ -53,7 +53,7 @@ const ALIAS_PROJECTION: &str = r#"core.module @test {
   !ChildRef = adt.struct<"Child">
   !Choice = adt.enum<"Choice",[(!ChildRef)]>
   !ChoiceRef = adt.enum<"Choice">
-  func.func @load(%choice: !ChoiceRef) -> !ChildRef {
+  func.func private @load(%choice: !ChoiceRef) -> !ChildRef {
     ^entry:
       %erased = core.unrealized_conversion_cast %choice : !ChoiceRef to tribute_rt.anyref
       %restored = core.unrealized_conversion_cast %erased : tribute_rt.anyref to !ChoiceRef
@@ -70,11 +70,11 @@ const NESTED_PROJECTION: &str = r#"core.module @test {
   !Inner = adt.struct<"Inner",(!ChildRef)>
   !InnerRef = adt.struct<"Inner">
   !Box = adt.struct<"Box",(!InnerRef)>
-  func.func @observe(%child: !ChildRef) -> core.i32 {
+  func.func private @observe(%child: !ChildRef) -> core.i32 {
     %value = adt.struct_get %child {field = 0, type = !Child} : core.i32
     func.return %value
   }
-  func.func @load(%child: !ChildRef) -> core.nil {
+  func.func private @load(%child: !ChildRef) -> core.nil {
     ^entry:
       %inner = adt.struct_new(%child) : (!ChildRef) -> !InnerRef
       %owner = adt.struct_new(%inner) : (!InnerRef) -> !Box
@@ -423,7 +423,7 @@ fn failed_facts_lookup_does_not_publish_liveness() {
         r#"core.module @test {
   !R = adt.struct<"R">
   !Layout = adt.struct<"R",(core.i32)>
-  func.func @bad(%value: !R) -> core.i32 {
+  func.func private @bad(%value: !R) -> core.i32 {
     %field = adt.struct_get %value {field = 1, type = !Layout} : core.i32
     func.return %field
   }

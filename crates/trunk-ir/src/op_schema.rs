@@ -1218,7 +1218,7 @@ mod tests {
     fn optional_entities_accept_absent_and_present_forms() {
         let text = schema_errors(
             r#"core.module @m {
-  func.func @decl(%x: core.i32)
+  func.func private @decl(%x: core.i32)
   func.func @def(%c: core.i1) {
     scf.if %c {
       scf.yield

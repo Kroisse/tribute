@@ -18,6 +18,7 @@ use tribute_ir::dialect::heap;
 use trunk_ir::Symbol;
 use trunk_ir::SymbolPath;
 use trunk_ir::analysis::AnalysisCache;
+use trunk_ir::attr_kind::SymbolVisibility;
 use trunk_ir::context::IrContext;
 use trunk_ir::dialect::{core, func};
 use trunk_ir::op_def::{OpDef, OpViolation};
@@ -145,6 +146,9 @@ pub enum ViolationKind {
     /// platform convention.
     #[display("malformed root entry")]
     MalformedRootEntry,
+    /// A `public` function definition other than the root `main`.
+    #[display("public definition other than the root entry")]
+    PublicDefinition,
 }
 
 /// A single boundary exit violation.
@@ -182,6 +186,7 @@ fn verify_boundary_exit(
         verifier.check_op(op, &functions);
     }
     verifier.check_runtime_bindings(&ops, &functions, target);
+    verifier.check_public_definitions(&ops, module, &functions);
     verifier.check_root_entry(module, &functions);
     verifier.violations
 }
@@ -308,8 +313,30 @@ impl<'a> Verifier<'a> {
         }
     }
 
-    /// Report a root `main` that is not a parameterless `Nil` definition with
-    /// the platform convention.
+    /// Report each `public` function definition other than the root `main`:
+    /// every other callable of the module is internal to it.
+    fn check_public_definitions(&mut self, ops: &[OpRef], module: Module, functions: &SymbolTable) {
+        let ctx = self.ctx;
+        let main = functions.resolve_in(ctx, module.op(), &SymbolPath::new(["main"]));
+        for &op in ops {
+            let Ok(function) = func::Func::from_op(ctx, op) else {
+                continue;
+            };
+            if Some(op) != main
+                && ctx.op_has_regions(op)
+                && function.sym_visibility(ctx) == SymbolVisibility::Public
+            {
+                self.report(
+                    ViolationKind::PublicDefinition,
+                    Some(op),
+                    format!("func.func @{}", function.sym_name(ctx)),
+                );
+            }
+        }
+    }
+
+    /// Report a root `main` that is not a `public` parameterless `Nil`
+    /// definition with the platform convention.
     fn check_root_entry(&mut self, module: Module, functions: &SymbolTable) {
         let ctx = self.ctx;
         let Some(main) = functions.resolve_in(ctx, module.op(), &SymbolPath::new(["main"])) else {
@@ -319,6 +346,7 @@ impl<'a> Verifier<'a> {
             return;
         };
         let well_formed = ctx.op_has_regions(main)
+            && function.sym_visibility(ctx) == SymbolVisibility::Public
             && func::FuncSig::from_type_ref(ctx, function.r#type(ctx)).is_some_and(|signature| {
                 signature.inputs(ctx).is_empty()
                     && signature.call_conv(ctx) == Some(func::CallConv::Platform)
@@ -629,12 +657,12 @@ mod tests {
 
     const RUNTIME_BINDINGS: &str = r#"core.module @test {
   !Bytes = heap.box<adt.array<core.i8>>
-  func.func @__tribute_next_tag() -> core.i32 attributes {abi = "C"}
-  func.func @__tribute_byte_array_range_equal(%left: !Bytes, %ls: core.i32, %right: !Bytes, %rs: core.i32, %len: core.i32) -> core.i32 attributes {abi = "C"}
-  func.func @__tribute_unbound_helper(%bytes: !Bytes) -> core.nil attributes {abi = "C"}
-  func.func @user_bridge(%value: core.i32) -> core.i32 attributes {abi = "C"}
-  func.func @unused_bridge(%value: core.i32) -> core.i32 attributes {abi = "C"}
-  func.func @worker(%ev: core.ptr, %bytes: !Bytes, %n: core.i32) -> core.i32 {
+  func.func private @__tribute_next_tag() -> core.i32 attributes {abi = "C"}
+  func.func private @__tribute_byte_array_range_equal(%left: !Bytes, %ls: core.i32, %right: !Bytes, %rs: core.i32, %len: core.i32) -> core.i32 attributes {abi = "C"}
+  func.func private @__tribute_unbound_helper(%bytes: !Bytes) -> core.nil attributes {abi = "C"}
+  func.func private @user_bridge(%value: core.i32) -> core.i32 attributes {abi = "C"}
+  func.func private @unused_bridge(%value: core.i32) -> core.i32 attributes {abi = "C"}
+  func.func private @worker(%ev: core.ptr, %bytes: !Bytes, %n: core.i32) -> core.i32 {
     %printed = func.call @__tribute_unbound_helper(%bytes) : (!Bytes) -> core.nil
     %same = func.call @__tribute_byte_array_range_equal(%bytes, %n, %bytes, %n, %n) : (!Bytes, core.i32, !Bytes, core.i32, core.i32) -> core.i32
     %id = func.call @user_bridge(%same) : (core.i32) -> core.i32
@@ -672,10 +700,10 @@ mod tests {
     fn physical_module_has_no_violations() {
         let violations = kinds(
             r#"core.module @test {
-  func.func @target(%value: core.i32 {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} attributes {tribute.types = {"std::String" = core.i32}} {
+  func.func private @target(%value: core.i32 {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} attributes {tribute.types = {"std::String" = core.i32}} {
     func.return
   }
-  func.func @caller(%value: core.i32 {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
+  func.func private @caller(%value: core.i32 {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
     %reference = func.constant @target : (core.i32 {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"}
     func.tail_call_indirect %reference(%value) : (core.i32 {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"}
   }
@@ -690,7 +718,7 @@ mod tests {
             let mut ctx = IrContext::new();
             let input = format!(
                 r#"core.module @test {{
-  func.func @caller(%reference: func.func_sig<(core.i32) -> ()>, %value: core.i32) {{
+  func.func private @caller(%reference: func.func_sig<(core.i32) -> ()>, %value: core.i32) {{
     "func.call_indirect"(%reference, %value){attributes}
     func.return
   }}
@@ -712,7 +740,7 @@ mod tests {
     fn prelude_types_cross_the_boundary() {
         let violations = kinds(
             r#"core.module @test {tribute.types = {"std::String" = core.i32, "std::runtime::evidence::Marker" = core.i64}} {
-  func.func @helper() {
+  func.func private @helper() {
     func.return
   }
 }"#,
@@ -725,7 +753,7 @@ mod tests {
         let violations = kinds(
             r#"core.module @test {
   !closure = closure.closure<func.func_sig<(core.i32) -> core.i32>>
-  func.func @run(%callback: !closure) -> !closure {
+  func.func private @run(%callback: !closure) -> !closure {
     func.return %callback
   }
 }"#,
@@ -736,7 +764,7 @@ mod tests {
 
         let violations = kinds(
             r#"core.module @test {
-  func.func @run(%evidence: core.ptr) {
+  func.func private @run(%evidence: core.ptr) {
     %created = closure.new [@run] : core.ptr
     func.return
   }
@@ -753,7 +781,7 @@ mod tests {
         assert_eq!(
             kinds(
                 r#"core.module @test {
-  func.func @run() attributes {tribute.calling_convention = "cps"} {
+  func.func private @run() attributes {tribute.calling_convention = "cps"} {
     func.return
   }
 }"#
@@ -773,7 +801,7 @@ mod tests {
         assert_eq!(
             kinds(
                 r#"core.module @test {
-  func.func @run() attributes {evidence = [func.func_sig<(adt.struct<"Frame", {tribute.cps_continuation_frame_result = core.nil}>) -> ()>]} {
+  func.func private @run() attributes {evidence = [func.func_sig<(adt.struct<"Frame", {tribute.cps_continuation_frame_result = core.nil}>) -> ()>]} {
     func.return
   }
 }"#
@@ -784,7 +812,7 @@ mod tests {
         assert_eq!(
             kinds(
                 r#"core.module @test {
-  func.func @run() attributes {meta = [{tribute.calling_convention = "cps"}]} {
+  func.func private @run() attributes {meta = [{tribute.calling_convention = "cps"}]} {
     func.return
   }
 }"#
@@ -802,7 +830,7 @@ mod tests {
         assert_eq!(
             kinds(
                 r#"core.module @test {
-  func.func @run() attributes {meta = {ty = adt.struct<"Frame", {tribute.cps_continuation_frame_result = core.nil}>}} {
+  func.func private @run() attributes {meta = {ty = adt.struct<"Frame", {tribute.cps_continuation_frame_result = core.nil}>}} {
     func.return
   }
 }"#
@@ -815,7 +843,7 @@ mod tests {
         let module = parse_test_module(
             &mut ctx,
             r#"core.module @test {
-  func.func @run(%value: core.i32) {
+  func.func private @run(%value: core.i32) {
     func.return
   }
 }"#,
@@ -840,7 +868,7 @@ mod tests {
         assert_eq!(
             kinds(
                 r#"core.module @test {
-  func.func @run() attributes {tribute.renamed_convention = 2, tribute.definition = loc("test.trb" 1:2)} {
+  func.func private @run() attributes {tribute.renamed_convention = 2, tribute.definition = loc("test.trb" 1:2)} {
     func.return
   }
 }"#
@@ -855,13 +883,13 @@ mod tests {
     fn never_results_identity_casts_and_reference_mismatches_are_reported() {
         let violations = kinds(
             r#"core.module @test {
-  func.func @never() -> core.never {
+  func.func private @never() -> core.never {
     func.unreachable
   }
-  func.func @target(%env: core.ptr, %value: core.i32) -> (), {call_conv = "tail"} {
+  func.func private @target(%env: core.ptr, %value: core.i32) -> (), {call_conv = "tail"} {
     func.return
   }
-  func.func @caller(%value: core.i32) {
+  func.func private @caller(%value: core.i32) {
     %same = core.unrealized_conversion_cast %value : core.i32 to core.i32
     %reference = func.constant @target : (core.i32) -> (), {call_conv = "tail"}
     func.return
@@ -886,7 +914,7 @@ mod tests {
         ] {
             let module = format!(
                 r#"core.module @test {{
-  func.func @run(%value: {scalar}, %erased: tribute_rt.anyref) {{
+  func.func private @run(%value: {scalar}, %erased: tribute_rt.anyref) {{
     %boxed = core.unrealized_conversion_cast %value : {scalar} to tribute_rt.anyref
     %unboxed = core.unrealized_conversion_cast %erased : tribute_rt.anyref to {scalar}
     func.return
@@ -905,7 +933,7 @@ mod tests {
         assert_eq!(
             kinds(
                 r#"core.module @test {
-  func.func @run(%pointer: core.ptr, %erased: tribute_rt.anyref, %value: core.i32) {
+  func.func private @run(%pointer: core.ptr, %erased: tribute_rt.anyref, %value: core.i32) {
     %retyped = core.unrealized_conversion_cast %pointer : core.ptr to tribute_rt.anyref
     %restored = core.unrealized_conversion_cast %erased : tribute_rt.anyref to core.ptr
     %widened = core.unrealized_conversion_cast %value : core.i32 to core.i64
@@ -940,8 +968,8 @@ mod tests {
   "func.func"() ({{
     ^bb0(%value: core.i32):
       func.return
-  }}) {{sym_name = "target", type = {definition}}}
-  func.func @caller() {{
+  }}) {{sym_name = "target", sym_visibility = "private", type = {definition}}}
+  func.func private @caller() {{
     %reference = "func.constant"() {{value = @target}} : {reference}
     func.return
   }}
@@ -980,7 +1008,7 @@ mod tests {
         assert_eq!(
             kinds(
                 r#"core.module @test {
-  func.func @main() -> core.nil attributes {abi = "C"}
+  func.func private @main() -> core.nil attributes {abi = "C"}
 }"#
             ),
             [ViolationKind::MalformedRootEntry]
@@ -1019,7 +1047,7 @@ mod tests {
             kinds(
                 r#"core.module @test {
   !Point = adt.struct<"Point", (core.i32, core.i32)>
-  func.func @flip(%p: heap.box<!Point>) -> heap.box<!Point> {
+  func.func private @flip(%p: heap.box<!Point>) -> heap.box<!Point> {
     %v = heap.unbox_value %p : !Point
     %x = adt.struct_get %v {type = !Point, field = 0} : core.i32
     %y = adt.struct_get %v {type = !Point, field = 1} : core.i32
@@ -1041,14 +1069,14 @@ mod tests {
             kinds(
                 r#"core.module @test {
   !Point = adt.struct<"Point", (core.i32, core.i32)>
-  func.func @id(%p: !Point) -> !Point {
+  func.func private @id(%p: !Point) -> !Point {
     func.return %p
   }
-  func.func @make(%x: core.i32) -> !Point {
+  func.func private @make(%x: core.i32) -> !Point {
     %p = adt.struct_new(%x, %x) : (core.i32, core.i32) -> !Point
     func.return %p
   }
-  func.func @call(%x: core.i32) -> core.i32 {
+  func.func private @call(%x: core.i32) -> core.i32 {
     %p = func.call @make(%x) : (core.i32) -> !Point
     %y = adt.struct_get %p {type = !Point, field = 0} : core.i32
     func.return %y
@@ -1066,7 +1094,7 @@ mod tests {
                 r#"core.module @test {
   !A = adt.struct<"A", (core.i32)>
   !B = adt.struct<"B", (core.i32)>
-  func.func @f(%a: heap.box<!A>) -> heap.box<!B> {
+  func.func private @f(%a: heap.box<!A>) -> heap.box<!B> {
     %b = core.unrealized_conversion_cast %a : heap.box<!A> to heap.box<!B>
     func.return %b
   }
@@ -1084,7 +1112,7 @@ mod tests {
             r#"core.module @test {
   !frame = adt.struct<"Frame", {tribute.cps_continuation_frame_result = core.nil}>
   !holder = adt.struct<"Holder", (func.func_sig<(core.ptr) -> !frame>)>
-  func.func @run(%value: heap.box<!holder>) {
+  func.func private @run(%value: heap.box<!holder>) {
     func.return
   }
 }"#,
@@ -1111,7 +1139,7 @@ mod tests {
             &mut ctx,
             r#"core.module @test {
   !Holder = adt.struct<"Holder"['a0], (core.ptr)>
-  func.func @run(%value: adt.struct<"Holder"[row()]>, %layout: !Holder) {
+  func.func private @run(%value: adt.struct<"Holder"[row()]>, %layout: !Holder) {
     func.return
   }
 }"#,
@@ -1152,7 +1180,7 @@ mod tests {
         let plain = verify(
             r#"core.module @test {
   !frame = heap.box<adt.struct<"Frame", ()>>
-  func.func @run(%frame: !frame) attributes {tribute.calling_convention = "cps"} {
+  func.func private @run(%frame: !frame) attributes {tribute.calling_convention = "cps"} {
     %same = core.unrealized_conversion_cast %frame : !frame to !frame
     func.return
   }
@@ -1162,7 +1190,7 @@ mod tests {
         let annotated = verify(
             r#"core.module @test {
   !frame = heap.box<adt.struct<"Frame", (), {tribute.definition = loc("test.trb" 10:20)}>>
-  func.func @run(%frame: !frame) attributes {tribute.calling_convention = "cps", tribute.definition = loc("test.trb" 30:40)} {
+  func.func private @run(%frame: !frame) attributes {tribute.calling_convention = "cps", tribute.definition = loc("test.trb" 30:40)} {
     %same = core.unrealized_conversion_cast %frame : !frame to !frame
     func.return
   }
@@ -1184,16 +1212,16 @@ mod tests {
         let violations = kinds(
             r#"core.module @test {
   core.module @left {
-    func.func @same(%value: core.i32) {
+    func.func private @same(%value: core.i32) {
       func.return
     }
-    func.func @take() {
+    func.func private @take() {
       %reference = func.constant @same : (core.i32) -> ()
       func.return
     }
   }
   core.module @right {
-    func.func @same(%value: core.i64) -> core.i64 {
+    func.func private @same(%value: core.i64) -> core.i64 {
       func.return %value
     }
   }
@@ -1204,11 +1232,11 @@ mod tests {
         // A reference is not looked up in an enclosing module.
         let violations = kinds(
             r#"core.module @test {
-  func.func @same(%value: core.i32) {
+  func.func private @same(%value: core.i32) {
     func.return
   }
   core.module @left {
-    func.func @take() {
+    func.func private @take() {
       %reference = func.constant @same : (core.i32) -> ()
       func.return
     }
@@ -1222,10 +1250,10 @@ mod tests {
     fn convention_table_entries_must_name_function_definitions() {
         let violations = kinds(
             r#"core.module @test {
-  func.func @target(%value: core.i32) {
+  func.func private @target(%value: core.i32) {
     func.return
   }
-  func.func @make() {
+  func.func private @make() {
     %table = tribute_rt.convention_table [@target] : tribute_rt.convention_table_ref
     %missing = tribute_rt.convention_table [@target, @missing] : tribute_rt.convention_table_ref
     func.return
@@ -1240,7 +1268,7 @@ mod tests {
         assert_eq!(
             kinds(
                 r#"core.module @test {
-  func.func @run() attributes {tribute.definition.convention = 2} {
+  func.func private @run() attributes {tribute.definition.convention = 2} {
     func.return
   }
 }"#
@@ -1256,7 +1284,7 @@ mod tests {
         assert_eq!(
             kinds(
                 r#"core.module @test {
-  func.func @run(%value: tribute_rt.anyref {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
+  func.func private @run(%value: tribute_rt.anyref {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
     func.unreachable
   }
 }"#
@@ -1271,10 +1299,10 @@ mod tests {
         let module = parse_test_module(
             &mut ctx,
             r#"core.module @test {
-  func.func @first() -> core.never {
+  func.func private @first() -> core.never {
     func.unreachable
   }
-  func.func @second() -> core.never {
+  func.func private @second() -> core.never {
     func.unreachable
   }
 }"#,
@@ -1286,5 +1314,76 @@ mod tests {
             .collect();
         assert_eq!(sites.len(), 2, "{sites:?}");
         assert_ne!(sites[0], sites[1]);
+    }
+
+    #[test]
+    fn the_root_main_is_the_only_public_definition() {
+        assert_eq!(
+            kinds(
+                r#"core.module @test {
+  func.func @main() -> core.nil {
+    func.return
+  }
+  func.func private @helper() {
+    func.return
+  }
+  func.func private @external() -> core.i32 attributes {abi = "C"}
+}"#
+            ),
+            []
+        );
+    }
+
+    #[test]
+    fn a_public_definition_other_than_the_root_main_is_reported() {
+        assert_eq!(
+            kinds(
+                r#"core.module @test {
+  func.func @main() -> core.nil {
+    func.return
+  }
+  func.func @exported() {
+    func.return
+  }
+}"#
+            ),
+            [ViolationKind::PublicDefinition]
+        );
+        // A nested module's `main` is not the root entry.
+        assert_eq!(
+            kinds(
+                r#"core.module @test {
+  func.func @main() -> core.nil {
+    func.return
+  }
+  core.module @inner {
+    func.func @main() -> core.nil {
+      func.return
+    }
+    func.func @exported() {
+      func.return
+    }
+  }
+}"#
+            ),
+            [
+                ViolationKind::PublicDefinition,
+                ViolationKind::PublicDefinition
+            ]
+        );
+    }
+
+    #[test]
+    fn a_private_root_main_is_malformed() {
+        assert_eq!(
+            kinds(
+                r#"core.module @test {
+  func.func private @main() -> core.nil {
+    func.return
+  }
+}"#
+            ),
+            [ViolationKind::MalformedRootEntry]
+        );
     }
 }

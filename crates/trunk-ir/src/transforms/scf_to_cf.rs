@@ -990,6 +990,7 @@ mod tests {
         let fn_ty = fn_type(&mut ctx);
         let func_data = OperationDataBuilder::new(loc, "func.func")
             .attr("sym_name", Attribute::String(ctx.intern_str("external")))
+            .attr("sym_visibility", ctx.string_attr("private"))
             .attr("type", Attribute::Type(fn_ty))
             .build(&mut ctx);
         let func_op = ctx.create_op(func_data);

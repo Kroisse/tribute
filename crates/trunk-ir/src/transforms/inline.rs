@@ -17,6 +17,7 @@
 //! return `InlineError::MultiBlockCallee`.
 
 use crate::analysis::AnalysisCache;
+use crate::attr_kind::SymbolVisibility;
 use crate::context::IrContext;
 use crate::dialect::{core, func};
 use crate::ir_mapping::IrMapping;
@@ -248,12 +249,15 @@ fn should_inline(
     callee_op: OpRef,
 ) -> bool {
     // Must be a function with a body.
-    if !func::Func::matches(ctx, callee_op) || !ctx.op_has_regions(callee_op) {
+    let Ok(callee) = func::Func::from_op(ctx, callee_op) else {
+        return false;
+    };
+    if !ctx.op_has_regions(callee_op) {
         return false;
     }
-    // Skip extern/ABI functions: they are externally callable and the body
-    // may be empty or have calling-convention constraints.
-    if ctx.op_attrs(callee_op).contains_key("abi") {
+    // A public definition stays for callers outside the module, so its
+    // call sites do not count as all of its uses.
+    if callee.sym_visibility(ctx) == SymbolVisibility::Public {
         return false;
     }
     // Skip recursive functions to avoid unbounded instantiation.
@@ -789,6 +793,7 @@ mod pass {
         TypeDataBuilder::new("core.i32").intern(ctx)
     }
 
+    /// Build `func.func private @name(params) -> ret_ty { body_builder }`.
     fn build_func<F>(
         ctx: &mut IrContext,
         loc: Location,
@@ -815,6 +820,7 @@ mod pass {
         let body = ctx.create_region(loc, [entry]);
         func::Func::operands()
             .sym_name(ctx.intern_str(name))
+            .sym_visibility(SymbolVisibility::Private)
             .r#type(fn_ty)
             .regions(body)
             .build(ctx, loc)
@@ -891,20 +897,20 @@ mod pass {
         let module = crate::parser::parse_test_module(
             &mut ctx,
             r#"core.module @root {
-  func.func @main() -> core.i32 {
+  func.func private @main() -> core.i32 {
     %0 = func.call @inner::@helper() : () -> core.i32
     func.return %0
   }
   core.module @inner {
-    func.func @helper() -> core.i32 {
+    func.func private @helper() -> core.i32 {
       %0 = arith.constant 42 : core.i32
       func.return %0
     }
-    func.func @caller() -> core.i32 {
+    func.func private @caller() -> core.i32 {
       %0 = func.call @local() : () -> core.i32
       func.return %0
     }
-    func.func @local() -> core.i32 {
+    func.func private @local() -> core.i32 {
       %0 = arith.constant 7 : core.i32
       func.return %0
     }
@@ -1067,46 +1073,35 @@ mod pass {
     }
 
     #[test]
-    fn skips_abi_function() {
-        // helper has abi attr — externally callable, skip even if small.
-        let (mut ctx, loc) = test_ctx();
-        let i32_ty = i32_type(&mut ctx);
-
-        let entry = ctx.create_block(loc, []);
-        let c = crate::dialect::arith::Constant::operands()
-            .value(Attribute::Int(1))
-            .results(i32_ty)
-            .build(&mut ctx, loc);
-        let c_result = c.result(&ctx);
-        ctx.push_op(entry, c.op_ref());
-        let ret = func::Return::operands([c_result]).build(&mut ctx, loc);
-        ctx.push_op(entry, ret.op_ref());
-        let body = ctx.create_region(loc, [entry]);
-
-        let fn_ty = crate::dialect::func::func_sig(&mut ctx, [], [i32_ty]).as_type_ref();
-        let helper_data = OperationDataBuilder::new(loc, "func.func")
-            .attr("sym_name", Attribute::String(ctx.intern_str("helper")))
-            .attr("type", Attribute::Type(fn_ty))
-            .attr("abi", ctx.string_attr("C"))
-            .region(body)
-            .build(&mut ctx);
-        let helper = ctx.create_op(helper_data);
-
-        let main = build_func(&mut ctx, loc, "main", &[], i32_ty, |ctx, entry, _args| {
-            let call = func::Call::operands(std::iter::empty())
-                .callee(SymbolPath::new(["helper"]))
-                .results([i32_ty])
-                .build(ctx, loc);
-            let r = call.result(ctx);
-            ctx.push_op(entry, call.op_ref());
-            let ret = func::Return::operands([r]).build(ctx, loc);
-            ctx.push_op(entry, ret.op_ref());
-        });
-        let module = build_module(&mut ctx, loc, vec![helper, main]);
+    fn skips_public_definition() {
+        // A public definition stays callable from outside the module, so
+        // its small body is not inlined; its private twin is.
+        let input = r#"core.module @test {
+  func.func @exported() -> core.i32 {
+    %0 = arith.constant 1 : core.i32
+    func.return %0
+  }
+  func.func private @internal() -> core.i32 {
+    %0 = arith.constant 1 : core.i32
+    func.return %0
+  }
+  func.func private @main() -> core.i32 {
+    %0 = func.call @exported() : () -> core.i32
+    %1 = func.call @internal() : () -> core.i32
+    %2 = arith.addi %0, %1 : core.i32
+    func.return %2
+  }
+}"#;
+        let mut ctx = IrContext::new();
+        let module = crate::parser::parse_test_module(&mut ctx, input);
 
         let mut am = crate::analysis::AnalysisCache::new();
         let result = inline_functions(&mut ctx, module, &mut am);
-        assert_eq!(result.inlined_count, 0);
+
+        assert_eq!(result.inlined_count, 1);
+        let main = root_symbol(&ctx, module, "main");
+        assert_eq!(count_calls_to(&ctx, main, SymbolPath::new(["exported"])), 1);
+        assert_eq!(count_calls_to(&ctx, main, SymbolPath::new(["internal"])), 0);
     }
 
     #[test]
@@ -1117,11 +1112,11 @@ mod pass {
         // Small helper + one call site: inliner should fire, and the
         // rewrite drops the cached CallGraph.
         let input = r#"core.module @test {
-  func.func @helper() -> core.i32 {
+  func.func private @helper() -> core.i32 {
     %0 = arith.constant 42 : core.i32
     func.return %0
   }
-  func.func @main() -> core.i32 {
+  func.func private @main() -> core.i32 {
     %0 = func.call @helper() : () -> core.i32
     func.return %0
   }
@@ -1154,7 +1149,7 @@ mod pass {
         // Recursive helper — policy rejects it, so nothing is inlined and
         // the cached graph should still be valid.
         let input = r#"core.module @test {
-  func.func @helper() -> core.i32 {
+  func.func private @helper() -> core.i32 {
     %0 = func.call @helper() : () -> core.i32
     func.return %0
   }
@@ -1191,19 +1186,19 @@ mod pass {
         // `call @large`.
         let mut input = String::from(
             "core.module @test {\n\
-  func.func @a() -> core.i32 {\n\
+  func.func private @a() -> core.i32 {\n\
     %0 = func.call @wrapper() : () -> core.i32\n\
     func.return %0\n\
   }\n\
-  func.func @b() -> core.i32 {\n\
+  func.func private @b() -> core.i32 {\n\
     %0 = func.call @wrapper() : () -> core.i32\n\
     func.return %0\n\
   }\n\
-  func.func @wrapper() -> core.i32 {\n\
+  func.func private @wrapper() -> core.i32 {\n\
     %0 = func.call @large() : () -> core.i32\n\
     func.return %0\n\
   }\n\
-  func.func @large() -> core.i32 {\n",
+  func.func private @large() -> core.i32 {\n",
         );
         // Push `large` above the default size threshold (16) with 18
         // `arith.constant` ops + the `func.return`.
@@ -1256,15 +1251,15 @@ mod pass {
         // invocation of `inline_functions` should sweep to
         // a fixed point that eliminates both `func.call` sites in one run.
         let input = r#"core.module @test {
-  func.func @inner() -> core.i32 {
+  func.func private @inner() -> core.i32 {
     %0 = arith.constant 1 : core.i32
     func.return %0
   }
-  func.func @helper() -> core.i32 {
+  func.func private @helper() -> core.i32 {
     %0 = func.call @inner() : () -> core.i32
     func.return %0
   }
-  func.func @main() -> core.i32 {
+  func.func private @main() -> core.i32 {
     %0 = func.call @helper() : () -> core.i32
     func.return %0
   }

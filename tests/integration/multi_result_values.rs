@@ -14,7 +14,7 @@ use tribute_passes::abi_boundary::TargetKind;
 use trunk_ir::{IrContext, Module};
 
 const PROGRAM: &str = r#"core.module @multi_result {
-  func.func @swap_if(%c: core.i1, %a: core.i32, %b: core.i32) -> (core.i32, core.i32) {
+  func.func private @swap_if(%c: core.i1, %a: core.i32, %b: core.i32) -> (core.i32, core.i32) {
     %x, %y = scf.if %c -> (core.i32, core.i32) {
       scf.yield %b, %a
     } else {
@@ -22,7 +22,7 @@ const PROGRAM: &str = r#"core.module @multi_result {
     }
     func.return %x, %y
   }
-  func.func @pick(%k: core.i32, %a: core.i32, %b: core.i32) -> (core.i32, core.i32) {
+  func.func private @pick(%k: core.i32, %a: core.i32, %b: core.i32) -> (core.i32, core.i32) {
     %x, %y = scf.index_switch %k : (core.i32) -> (core.i32, core.i32)
     case 0 {
       scf.yield %a, %b
@@ -36,7 +36,7 @@ const PROGRAM: &str = r#"core.module @multi_result {
     }
     func.return %x, %y
   }
-  func.func @fib(%n: core.i32) -> (core.i32, core.i32) {
+  func.func private @fib(%n: core.i32) -> (core.i32, core.i32) {
     %zero = arith.constant 0 : core.i32
     %one = arith.constant 1 : core.i32
     %a, %b = scf.loop(%n, %zero, %one) -> (core.i32, core.i32) {
@@ -53,7 +53,7 @@ const PROGRAM: &str = r#"core.module @multi_result {
     }
     func.return %a, %b
   }
-  func.func @rotate(%n: core.i32, %a: core.i32, %b: core.i32) -> (core.i32, core.i32) {
+  func.func private @rotate(%n: core.i32, %a: core.i32, %b: core.i32) -> (core.i32, core.i32) {
     %zero = arith.constant 0 : core.i32
     %one = arith.constant 1 : core.i32
     %x, %y = scf.loop(%n, %a, %b) -> (core.i32, core.i32) {
@@ -69,7 +69,7 @@ const PROGRAM: &str = r#"core.module @multi_result {
     }
     func.return %x, %y
   }
-  func.func @check(%ok: core.i1) {
+  func.func private @check(%ok: core.i1) {
     scf.if %ok {
       scf.yield
     } else {
@@ -77,7 +77,7 @@ const PROGRAM: &str = r#"core.module @multi_result {
     }
     func.return
   }
-  func.func @expect(%x: core.i32, %y: core.i32, %ex: core.i32, %ey: core.i32) {
+  func.func private @expect(%x: core.i32, %y: core.i32, %ex: core.i32, %ey: core.i32) {
     %ox = arith.cmpi eq, %x, %ex : core.i32
     %oy = arith.cmpi eq, %y, %ey : core.i32
     %ok = arith.andi %ox, %oy : core.i1
@@ -121,11 +121,11 @@ const DUPLICATE_MANAGED_RETURN: &str = r#"core.module @duplicate_return {
   !Box = adt.struct<"Box",(core.i32)>
   !BoxRef = adt.struct<"Box">
   adt.struct_decl "Box" !Box ["value"]
-  func.func @twice(%value: core.i32) -> (!BoxRef, !BoxRef) {
+  func.func private @twice(%value: core.i32) -> (!BoxRef, !BoxRef) {
     %box = adt.struct_new(%value) : (core.i32) -> !Box
     func.return %box, %box
   }
-  func.func @check(%ok: core.i1) {
+  func.func private @check(%ok: core.i1) {
     scf.if %ok {
       scf.yield
     } else {

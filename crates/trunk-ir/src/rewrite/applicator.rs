@@ -922,10 +922,13 @@ mod tests {
             .intern(ctx)
             .as_type_ref();
         let func_ty = crate::dialect::func::func_sig(ctx, [], [nil_ty]).as_type_ref();
-        let op_data = OperationDataBuilder::new(loc, func_op)
+        let mut builder = OperationDataBuilder::new(loc, func_op)
             .attr("sym_name", Attribute::String(ctx.intern_str(name)))
-            .attr("type", Attribute::Type(func_ty))
-            .build(ctx);
+            .attr("type", Attribute::Type(func_ty));
+        if std::ptr::eq(func_op, crate::dialect::func::Func::DEF) {
+            builder = builder.attr("sym_visibility", ctx.string_attr("private"));
+        }
+        let op_data = builder.build(ctx);
         ctx.create_op(op_data)
     }
 
