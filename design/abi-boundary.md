@@ -12,7 +12,7 @@ source
   -> AST-to-IR (tribute_control callable/control + ordinary value IR)
   -> shared CPS legalization
   -> shared lowering and optimization
-  -> Wasm or native lowering
+  -> native lowering
   -> backend-ready full conversion target
   -> emit
 ```
@@ -42,7 +42,7 @@ Important stage invariants:
 
 Representation/ABI 경계는 상위 제어 의미를 물리적 호출·저장·runtime 계약으로
 소비하는 target별 단계다. 이 단계는 shared middle-end가 끝난 뒤 시작하고 target
-dialect lowering(`func_to_clif`, `func_to_wasm` 등) 앞에서 끝난다. 경계 이후의 모든
+dialect lowering(`func_to_clif` 등) 앞에서 끝난다. 경계 이후의 모든
 pass — native ownership/RTTI 계획, target dialect lowering, backend 검증기, emitter —
 는 출구가 명시한 물리 계약만 소비한다.
 
@@ -70,7 +70,8 @@ pass — native ownership/RTTI 계획, target dialect lowering, backend 검증�
 [값의 표현은 의미에 드러나지 않으므로](runtime-types.md#표현은-의미에-드러나지-않는다)
 compiler가 값마다 표현을 고른다. 표현 선택은 값 의미론인 [`adt`](tribute-dialects.md#adt)
 값을 target에 공통인 저장 표현으로 바꾸는 단계이며, MLIR이 tensor 값을 buffer로
-바꾸는 bufferization과 같은 자리다. 두 target이 같은 규칙으로 고른다.
+바꾸는 bufferization과 같은 자리다. 표현을 고르는 규칙은 target의 저장 방식에
+의존하지 않는다.
 
 - **표현은 타입마다 고른다.** Struct 타입(compiler가 만든 tuple layout 포함)마다
   unboxed와 boxed 중 하나를 고르며, 한 타입의 값은 아래 강제 위치를 빼면 어디서나
@@ -193,9 +194,8 @@ compiler가 값마다 표현을 고른다. 표현 선택은 값 의미론인 [`a
   FFI 선언이 명시한 링크 이름이다. 선언이 source의 어떤 외부 함수 ABI에서 왔는지,
   source `extern "C"` 선언인지 compiler가 만든 runtime helper 선언인지는 출구에서
   구별하지 않는다. 각 target은 자신이 충족하는 C 바인딩을 명시적으로 선언한다. Native는
-  runtime library와 링커가 C 이름을 해석하므로 모든 C 선언을 충족한다고 본다. Wasm은
-  target이 구현을 제공하는 runtime helper 목록만 충족하며, 그 목록은 구현과 같은
-  곳에서 정의한다. 참조되는 C 선언을 target이 충족하지 못하면 emission이 아니라 경계
+  runtime library와 링커가 C 이름을 해석하므로 모든 C 선언을 충족한다고 본다.
+  참조되는 C 선언을 target이 충족하지 못하면 emission이 아니라 경계
   출구 검증이 거부한다. 최종 import 등록과 미참조 선언의 처분은 target emission이
   정한다.
 

@@ -1,11 +1,10 @@
 # Cranelift Backend Architecture
 
 > 이 문서는 Tribute → Native 컴파일 백엔드의 아키텍처를 정의한다.
-> WASM 백엔드 문서는 [wasm-backend.md](wasm-backend.md)를 참조.
 
 ## Overview
 
-Cranelift 백엔드는 WASM 백엔드와 동일한 **lowering/emission 분리**을 따른다:
+Cranelift 백엔드는 **lowering/emission 분리**를 따른다:
 
 1. **타겟 독립적 IR 유지**: trunk-ir는 특정 타겟에 종속되지 않음
 2. **Backend-specific lowering**: `clif.*` dialect은 Cranelift IR의 명령과
@@ -96,9 +95,9 @@ flowchart TB
         effect["effect ABI lowering\nevidence runtime 항목 호출 + proper-tail calls"]
         storage["finalize_closure_storage_layout"]
         list_lower["opaque List lowering\nnative::list::lower\nlist.* → private RC nodes"]
-        cfg["structured control normalization\nscf_to_cf"]
-        rc_plan["typed ownership/RTTI plan\nsemantic type + CFG"]
+        rc_plan["typed ownership/RTTI plan\nsemantic type + structured control"]
         rc_pass["explicit RC materialization\nretain/release 삽입"]
+        cfg["structured control normalization\nscf_to_cf"]
         structural["struct_to_mem\nfield 접근의 adt.struct → mem.struct"]
         adt["adt_to_clif\nadt.* → clif.load/store + malloc"]
     end
@@ -118,21 +117,10 @@ flowchart TB
 
     output[".o (object file)\n→ cc 링크 → 실행 파일"]
 
-    input --> abi --> effect --> storage --> list_lower --> cfg --> rc_plan --> rc_pass
-    rc_pass --> structural --> func --> cf --> adt --> arith --> intrinsic
+    input --> abi --> effect --> storage --> list_lower --> rc_plan --> rc_pass --> cfg
+    cfg --> structural --> func --> cf --> adt --> arith --> intrinsic
     intrinsic --> validate --> codegen --> obj --> output
 ```
-
-### WASM 타겟과 비교
-
-| 측면 | WASM | Native |
-| ---- | ---- | ------ |
-| Effect | CPS tail-call handling | CPS tail-call handling |
-| 메모리 | WasmGC (런타임 GC) | Reference Counting |
-| ADT | GC struct/array | 포인터 + load/store |
-| 제어 흐름 | Structured (block/loop/if) | CFG (brif/jump/br_table) |
-| 함수 참조 | funcref + table | 함수 포인터 |
-| 출력 | `.wasm` binary | `.o` object file |
 
 ---
 
@@ -151,12 +139,12 @@ operation은 이 dialect에 두지 않는다. 전체 연산 목록은
 낮춘다. Emitter는 모든 `code`를 같은 Cranelift trap으로 내보내므로 object code는
 원인을 구별하지 않는다.
 
-핵심 차이점 (`wasm.*` 대비):
+Dialect의 성격:
 
-- **GC 타입 없음**: struct/array 대신 포인터 + load/store
+- **Aggregate 타입 없음**: struct와 배열은 포인터 + load/store
 - **CFG 기반**: structured control flow 대신 brif/jump/br_table
 - **스택 할당**: stack_slot으로 로컬 메모리 할당 가능
-- **함수 포인터**: funcref 대신 symbol_addr로 함수 주소 획득
+- **함수 포인터**: symbol_addr로 함수 주소 획득
 
 ### Cranelift 정수보다 좁은 정수
 
@@ -365,9 +353,10 @@ Private native runtime helper는 target stage에서 exact physical callable ABI�
 `heap.box`와 nominal 값 타입을 사용할 수 없다. Source-logical managed reference와 private runtime
 pointer 사이의 경계는 이름이나 symbol 위치로 추론하지 않는다.
 
-Native ownership/RTTI plan은 `scf_to_cf` 뒤와 `func_to_clif` 앞에서 한 번 만들며
-IR을 변경하지 않는다. Nominal 값 타입과 compiler-generated managed layout의 semantic
-type, exact callable contract와 CFG liveness만 사용한다. RTTI deep-release field와
+Native ownership/RTTI plan은 [계획 지점](rc.md#계획-지점)에서 `scf_to_cf`와
+`func_to_clif` 앞에 한 번 만들며 IR을 변경하지 않는다. Nominal 값 타입과
+compiler-generated managed layout의 semantic type, exact callable contract와
+structured control을 포함한 liveness만 사용한다. RTTI deep-release field와
 entry/call/store/load/final-use/tail action은 이 plan에 함께 들어간다. 이후
 `core.ptr`는 이미 선택된 explicit RC operation의 physical operand일 뿐이다.
 
@@ -559,4 +548,4 @@ stdin의 raw bytes로 빈 줄, partial EOF, EOF, invalid UTF-8을 확인한다.
 ## References
 
 - [Cranelift](https://cranelift.dev/) — Rust로 작성된 코드 생성기
-- [wasm-backend.md](wasm-backend.md) — WASM 백엔드 아키텍처 (대칭 구조)
+- [wasm-backend.md](wasm-backend.md) — TrunkIR의 Wasm dialect와 emitter

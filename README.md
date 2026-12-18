@@ -14,7 +14,7 @@ familiar syntax.
   continuations
 - **Familiar Syntax**: ML semantics with C/Rust-style syntax
   (`fn`, `{}`, `;`, `struct`/`enum`)
-- **Multiple Targets**: Cranelift (native) and WasmGC
+- **Native Compilation**: native executables through Cranelift
 
 Current implementation support is narrower than the language design. See the
 [compiler capabilities document](docs/capabilities.md) for audited frontend,

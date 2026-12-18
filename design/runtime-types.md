@@ -84,13 +84,10 @@ descriptor를 가리키며, 강제 위치에서 object에 담길 때도 같은 d
   closure는 base layout의 descriptor를 쓴다. Convention table 필드의 종류는 unmanaged
   포인터이고, capture 필드의 종류는 다른 할당 필드처럼 의미 타입에서 정한다. 필드
   이름은 없다.
-  Wasm closure의 descriptor는 [Wasm 배치](#wasm-배치)가 정한다.
 - Native 배열은 `adt.array` 타입마다, 곧 원소 타입마다 하나다. 필드 목록 대신
   원소의 필드 종류 하나를 가지며, 원소 수는 값마다 다르므로 값이 스스로 가진다.
   원소가 `core.i8`인 byte 배열은 runtime도 할당하므로 그 descriptor는 예약
   번호를 쓴다([RTTI table](rc.md#rtti-table)).
-  Wasm 배열의 descriptor는
-  [Wasm 배치](#wasm-배치)가 정한다.
 
 이름만 다르고 모양이 같은 두 struct는 같은 layout을 쓰고 서로 다른 descriptor를
 가진다. 같은 소스 타입을 서로 다른 layout으로 표현하는 일은 없다.
@@ -139,14 +136,12 @@ Nominal IR에는 descriptor 선언이 없다. Descriptor의 identity는 할당 o
   `adt.variant_new`, native에서 배열을 만드는 [`adt` 배열 operation](tribute-dialects.md#adt-배열),
   강제 위치에서 unboxed 값을 담는 `heap.box_value`)을
   내리는 pass는 번호를 스스로 정하지 않고 이 선언에서 읽어 할당에 새긴 뒤 선언을
-  지운다. Native는 RC header의 RTTI index, Wasm은 사용자 struct와 variant 객체의
-  첫 필드에 새긴다.
+  지운다. Native는 RC header의 RTTI index에 새긴다.
 - 번호와 레코드는 nominal 이름이 지워지기 전에 확정된다. 그 아래의 이름 없는
   [structural struct](tribute-dialects.md#nominal-수준과-structural-수준)는
   번호만 다루고 descriptor를 layout 타입에서 다시 찾지 않는다.
 - 필드 종류는 target이 의미 타입으로 정한다. Native 해제 정보는 ownership 계획이
-  정한 managed 판정을 그대로 쓴다. Wasm은 ownership 계획이 없으므로 필드 타입에서
-  managed 참조와 동적 값을 가린다. 저수준에서 필드의 물리 타입만 보고 다시
+  정한 managed 판정을 그대로 쓴다. 저수준에서 필드의 물리 타입만 보고 다시
   판정하지 않는다.
 
 ## Native 배치
@@ -166,52 +161,18 @@ Native RC 객체의 header가 descriptor를 가리킨다.
   구분한다. Managed 참조는 `tribute_rt.anyref`, unmanaged 포인터는 `core.ptr`로
   둔다. 둘의 크기와 정렬은 같지만 해제 동작이 다르기 때문이다.
 
-## Wasm 배치
-
-WasmGC 객체에는 header가 없으므로 객체가 descriptor를 필드로 가진다.
-
-- 사용자 struct와 variant의 GC 타입은 첫 필드에 descriptor를 둔다. 표현은 `i32`
-  descriptor index다. Descriptor 레코드는 module이 소유한 table(data segment나
-  global 배열)에 둔다.
-- Descriptor를 GC struct 참조로 두는 방법도 가능하다. 참조는 table 접근 없이
-  레코드를 읽을 수 있지만 필드마다 참조 크기를 쓰고, `i32` index는 native 번호
-  체계와 같은 table 모양을 쓴다. 기본은 `i32` index다.
-- GC 타입은 structural로 합친다. 필드 표현이 같은 struct와 variant는 같은 GC
-  타입이며, runtime identity는 descriptor 필드가 맡는다. 그래서 variant마다 별개의
-  GC 타입 index를 둘 필요가 없다.
-- Builtin layout(closure, boxing된 scalar)은 지금처럼
-  예약 GC 타입을 쓰며, descriptor 필드를 두지 않는다. 이 값들의 descriptor 번호는
-  자기 예약 GC 타입 index다. 사용자 struct와 variant의 번호는 예약 GC 타입 index
-  범위 다음부터 할당 순서대로 정한다. 단, enum은 처음 할당되는 variant의 순서에서
-  선언된 variant 수만큼 연속된 번호를 선언 순서대로 받는다. 따라서 variant의
-  선언 위치는 그 번호에서 enum의 첫 번호를 뺀 값이다. 할당되지 않는 variant의
-  번호는 비워 둔다. Object로 할당되지 않고 inline 값 필드로만 쓰이는 struct도
-  바깥 descriptor가 가리켜야 하므로 번호를 받는다. Descriptor를 모을 때 inline 값
-  필드의 layout도 함께 모으며, 그 번호도 할당 descriptor와 같이 처음 나타나는
-  순서대로 정한다. Closure를 제외한 builtin layout은 layout마다 필드와
-  해제 동작이 하나로 고정되어 있으므로 descriptor도 layout마다 하나다.
-- Closure는 capture layout마다 GC 타입이 다르다. Wasm은 해제 정보가 필요 없고
-  capture는 runtime 검사 대상이 아니므로, capture layout마다 descriptor를 두지 않고
-  모든 closure layout이 closure base의 예약 index를 descriptor 번호로 공유한다.
-  Closure 객체에는 descriptor 필드가 없다.
-- 배열은 GC array 타입이며 descriptor 필드도 descriptor 번호도 갖지 않는다. Byte
-  배열도 그렇다. 소스 언어에 배열 타입이 없으므로 배열은 소스 값으로 출력되거나
-  variant 판별을 받지 않고, Wasm은 해제 정보도 필요 없다.
-
 ## Variant 판별
 
 어느 variant인지는 값의 descriptor로 판별한다.
 
-- Wasm은 descriptor 필드를 읽어 비교한다. 서로 다른 GC 타입 index에 대한
-  `ref.test`로 variant를 판별하지 않는다.
 - Native는 RC header의 descriptor index를 읽어 그 variant의 descriptor 번호와
   비교한다. Payload에는 tag 필드를 두지 않고, variant 객체는 자기 필드만 가진다.
 - 프로그램이 할당하지 않는 variant는 descriptor 번호가 없으며, 그 variant에 대한
-  판별은 두 target 모두에서 항상 거짓이다.
+  판별은 항상 거짓이다.
 - 값의 variant가 enum 선언에서 몇 번째인지(`adt.variant_tag`)도 descriptor로
-  구한다. Wasm은 descriptor 필드에서 enum의 첫 번호를 뺀다. Native는
+  구한다. Native는
   [RTTI table](rc.md#rtti-table)에서 그 descriptor 레코드의 `tag_index`를 읽는다.
-  두 target 모두 할당 여부와 관계없이 선언 위치를 낸다.
+  할당 여부와 관계없이 선언 위치를 낸다.
 - Variant 판별의 대상은 enum 값이며 null이 아니다. Null 참조에 대한 판별의 동작은
   정의하지 않는다. Target은 참조를 읽다가 fault할 수도, 읽지 않고 거짓을 낼 수도
   있다.
@@ -219,8 +180,7 @@ WasmGC 객체에는 header가 없으므로 객체가 descriptor를 필드로 가
 ## 불변 조건
 
 - Runtime에 할당되는 모든 값은 descriptor를 가진다. Native에서는 RC header를 가진
-  모든 객체, Wasm에서는 모든 사용자 struct와 variant 객체와 builtin layout 값이다.
-  예외는 [Wasm 배치](#wasm-배치)가 정한 Wasm 배열 하나다. Inline으로 놓인 값은 자기
+  모든 객체다. Inline으로 놓인 값은 자기
   header나 descriptor 필드를 갖지 않고, 바깥 descriptor의 inline 값 필드가 그 모양을
   알린다.
 - Descriptor의 필드 종류와 layout 필드의 물리 표현은 일치한다. Managed 참조

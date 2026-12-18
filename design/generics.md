@@ -235,25 +235,6 @@ checked function instance로 검사한다. 판정은 재귀 그룹 안의 각 �
 
 ---
 
-## WasmGC Integration
-
-### Monomorphized Types
-
-```wasm
-;; Box$Int
-(type $Box$Int (struct (field $value i64)))
-
-;; Box$String
-(type $Box$String (struct (field $value (ref $string))))
-
-;; Pair$Int$String
-(type $Pair$Int$String (struct
-  (field $first i64)
-  (field $second (ref $string))))
-```
-
----
-
 ## Implementation
 
 Monomorphization은 `tribute-front`의 typed AST와 명시적인 함수 인스턴스 기록을
@@ -482,7 +463,6 @@ Import alias와 prelude의 짧은 조회 이름은 선언의 canonical path를 �
 - [MLton Monomorphise](http://mlton.org/Monomorphise)
 - [GHC Representation Polymorphism](https://ghc.gitlab.haskell.org/ghc/doc/users_guide/exts/representation_polymorphism.html)
 - [OCaml Polymorphism](https://ocaml.org/manual/5.1/polymorphism.html)
-- [WasmGC Proposal](https://github.com/WebAssembly/gc/blob/main/proposals/gc/MVP.md)
 
 ## Explicit checked function instances
 
