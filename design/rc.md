@@ -1003,7 +1003,7 @@ managed 참조는 항상 그 저장보다 먼저 만들어진 object를 가리�
     delimiter의 frame으로 돌아가지 않는다. 이 규칙은 token의 저장 제한이 풀려도
     유지되어야 한다.
 
-  Root `main`의 delimiter는 `Nil`을 답으로 받으므로 managed 참조를 쓰지 않는다.
+  Root `main`의 delimiter는 `Nil`이나 `Int`를 답으로 받으므로 managed 참조를 쓰지 않는다.
   One-shot resumption이 소비 여부를 표시하는 cell은 managed가 아닌 flag를 담는다.
   [Cell에서 읽은 값](#3-rc-optimization-pass)은 borrow하지 않는다.
 - **배열도 만든 뒤 다른 참조가 보는 원소가 바뀌지 않는다.** `adt.array_new`,

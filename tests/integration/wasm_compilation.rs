@@ -105,6 +105,56 @@ fn main() ->{Io} Nil {
     );
 }
 
+#[salsa_test]
+fn test_compile_unsupported_wasm_main_exit_code(db: &salsa::DatabaseImpl) {
+    let source = SourceCst::from_source_str(db, "wasm_exit_code.trb", "fn main() -> Int { +3 }\n");
+    let Err(diagnostics) = compile_to_wasm_binary(db, source) else {
+        panic!("a Wasm `main` that returns an exit code must remain explicitly unsupported");
+    };
+    let messages: Vec<String> = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.message.to_owned())
+        .collect();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("Wasm takes no exit code from it")),
+        "an Int `main` must fail at the boundary exit: {messages:?}"
+    );
+}
+
+#[salsa_test]
+fn test_compile_unsupported_wasm_env_args(db: &salsa::DatabaseImpl) {
+    let source = SourceCst::from_source_str(
+        db,
+        "wasm_env_args.trb",
+        r#"use std::env::args
+use std::io::{Io, print_line}
+
+fn main() ->{Io} Nil {
+    case args() {
+        [name, .._] -> print_line(name)
+        _ -> Nil
+    }
+}
+"#,
+    );
+    let Err(diagnostics) = compile_to_wasm_binary(db, source) else {
+        panic!("Wasm args must remain explicitly unsupported");
+    };
+    let messages: Vec<String> = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.message.to_owned())
+        .collect();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("__tribute_env_arg")
+                && message.contains("does not bind it")),
+        "args must fail as an unbound runtime declaration: {messages:?}"
+    );
+}
+
 // =============================================================================
 // Passing end-to-end tests
 // =============================================================================

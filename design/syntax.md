@@ -760,8 +760,9 @@ Param ::= Identifier (':' Type)?
 // ReturnType은 Type Syntax 섹션에 정의됨
 ```
 
-함수 선언은 파라미터 타입과 반환 타입을 모두 적는다. `main`도 `fn main() -> Nil`로
-쓴다. Ability row는 생략할 수 있으며, 생략하면 fresh row 변수이다. 람다의
+함수 선언은 파라미터 타입과 반환 타입을 모두 적는다. `main`도 `fn main() -> Nil`처럼
+쓰며, 그 결과 타입은 [entrypoint 규칙](io.md#entrypoint)이 정한다. Ability row는
+생략할 수 있으며, 생략하면 fresh row 변수이다. 람다의
 파라미터 타입은 생략할 수 있다([Lambda Expression](#lambda-expression)).
 
 **예시:**
