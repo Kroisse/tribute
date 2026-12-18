@@ -16,7 +16,7 @@ not a support claim.
 - **기존 언어와 친숙한 외관**: 정적 타입 함수형 언어지만, C/Rust/TypeScript 개발자에게 낯설지 않은 문법
 - **정적 타입 시스템**: 타입 추론 + ability 추론
 - **Algebraic Effects (Abilities)**: Unison 스타일의 ability 시스템
-- **다중 컴파일 타겟**: Wasm을 주된 산출물로 두고, Cranelift 네이티브 타겟을 함께 둔다
+- **네이티브 컴파일**: Cranelift로 네이티브 실행 파일을 만든다
   ([Target 전략](#target-전략))
 
 ### 지향점
@@ -30,8 +30,8 @@ Tribute는 도구와 AI가 코드를 쓰고 사람이 그 코드를 검토하는
   [host interface](host-interface.md)다. 함수 시그니처의 ability row가 그 함수가
   닿을 수 있는 host 기능을 보여 준다. 소스 언어에는 별도의 FFI가 없다. Compiler 내부의
   extern과 intrinsic 선언은 이 경계를 구현하는 수단이다.
-- **같은 경계로 여러 host에 들어간다.** 브라우저, plugin host, 단독 실행 launcher는
-  모두 Tribute module의 host interface를 구현하는 host다. Embedding과 단독 실행은 같은
+- **같은 경계로 여러 host에 들어간다.** Plugin host, embedding application, 단독 실행
+  launcher는 모두 Tribute module의 host interface를 구현하는 host다. Embedding과 단독 실행은 같은
   모델의 두 경우다.
 - **적당히 쓰면 적당히 빠르다.** 최대 성능보다 예측 가능한 성능을 목표로 한다.
   Effect가 없는 코드는 CPS를 거치지 않고, tail-resumptive operation은 continuation을
@@ -132,8 +132,8 @@ let mapped = option.map(fn(x) x + 1)  // Option::map(option, ...) 로 해석
 persistent RRB tree다. List literal과 canonical persistent operation은 원소 표현식을
 왼쪽에서 오른쪽으로 정확히 한 번 평가한다. `Empty`/`Cons` 같은 representation
 constructor나 RRB node shape은 source API가 아니다. List의 shared IR operation과
-source-visible observation은 sequence 의미만 표현하고, native와 Wasm backend는 같은
-RRB invariant를 만족하는 target-private physical layout을 사용한다.
+source-visible observation은 sequence 의미만 표현하고, target은 RRB invariant를
+만족하는 target-private physical layout을 사용한다.
 
 ---
 
@@ -255,7 +255,11 @@ MLIR의 dialect 개념을 차용하여 여러 수준의 연산이 한 모듈 내
 | Source-logical control | `tribute_control` | source callable, handle, perform, resume |
 | CPS 전략의 source-logical callable | `tribute_cps` | class 특수화가 convention을 정한 callable 정의, 람다, 함수 참조, 간접 이전 |
 | Shared value/control | `func`, `closure`, `ability`, `effect`, `scf`, `cf`, `arith`, `adt`, `list`, `tribute_rt`, `tribute_io` | CPS callable, 명시적 evidence와 dispatch, 일반 값 연산 |
-| Target | `wasm`, `wasm_gc`, `clif` | target ABI, 저장소와 명령어 |
+| Target | `clif` | target ABI, 저장소와 명령어 |
+
+TrunkIR에는 `wasm`, `wasm_gc` dialect와 그 emitter도 있다. 이들은 언어와 독립된
+TrunkIR 구성요소이며 Tribute의 pipeline에 속하지 않는다
+([Target 전략](#target-전략)).
 
 ### Compilation Pipeline
 
@@ -269,8 +273,7 @@ Source → CST → AST
     → ability dispatch·evidence resolution·handle delimiter 제거
     → target ABI 검증·물리 CPS signature·root/entry bridge
     → target evidence lowering·closure storage·경계 출구 검증
-    ├→ WasmGC lowering → Wasm binary
-    └→ typed ownership/RTTI 계획 → native lowering → native binary
+    → typed ownership/RTTI 계획 → native lowering → native binary
 ```
 
 Frontend는 source의 결과 타입과 operation kind를 보존한다. Continuation과 hidden
@@ -283,50 +286,25 @@ closure 저장소를 물리화한다. 구체적인 pass 순서는
 
 ## Target 전략
 
-[지향점](#지향점)에 따라 **Wasm module이 Tribute의 주된 산출물**이다. Wasm은 sandbox가
-기본이고 host가 import를 정의하므로, host interface 모델이 그대로 들어맞는다.
+Tribute의 target은 native다. Compiler는 Cranelift로 object를 만들고 runtime과
+링크해 실행 파일을 낸다.
 
-- **Wasm 메모리 모델의 방향.** Wasm 타겟은 WasmGC에서 linear memory로 옮겨, native와
-  같은 reference counting을 쓰는 방향을 택한다. 그러면 ownership 계획을 structured IR
-  위에서 한 번만 세워 두 타겟이 공유하고, 두 타겟은 마지막 코드 생성에서만 갈라진다.
-  Linear memory module은 WasmGC 지원에 기대지 않으므로, module이 요구하는 Wasm 기능과
-  host import를 갖춘 runtime이면 GC 지원 수준과 상관없이 같게 동작한다.
-- **Effect 전략은 두 타겟이 같다.** Stack switching이 없는 Wasm에서도 동작하도록
-  shared middle-end의 tail-call CPS를 쓴다. CPS 비용은 continuation을 실제로 잡는
-  `op` operation에만 든다.
-- **단독 실행 파일은 세 경로로 만들 수 있다.** Native 타겟으로 직접 컴파일하거나,
-  Wasm module을 runtime과 함께 미리 컴파일해 묶거나 C로 번역해 빌드한다. 어느 쪽이든
-  실행 파일은 host interface를 구현한 launcher와 Tribute module의 조합이다.
-- **Native 타겟의 역할.** Native 타겟은 개발, 테스트, 성능 측정의 기준이자 단독 실행
-  경로의 하나다. Native 타겟을 유지할지는 linear memory Wasm을 기준으로 세 경로(native
-  타겟, 미리 컴파일한 Wasm, C로 번역한 Wasm)의 실행 성능과 산출물 크기를 비교해
-  정한다. Wasm 경로가 충분히 가까우면 native 타겟 없이도 단독 실행은 유지된다.
-
-## Target: Wasm
-
-### 장점
-
-- **WasmGC 표현**: 현재 표현은 WasmGC layout을 쓰므로 자체 GC가 필요 없다. 메모리 모델의
-  방향은 [Target 전략](#target-전략)이 정한다.
-- **Tail calls**: WASM 3.0에서 표준화
-- **크로스 플랫폼**: 브라우저 + WASI 런타임
-
-### Effect 구현 전략
-
-WasmGC는 shared middle-end가 만든 tail-call CPS, 명시적 evidence와 closure IR을
-소비한다. Target lowering은 GC layout과 exact callable signature를 정하고,
-직접/간접 proper-tail transfer를 Wasm 명령어로 내린다. 실행 지원 범위는
-[capabilities.md](../docs/capabilities.md), target 계약은 [wasm-backend.md](wasm-backend.md)를
-따른다.
-
-### 코드 생성
-
-```text
-Shared IR
-    → WasmGC 및 Wasm dialect lowering
-    → wasm-encoder emission
-    → .wasm
-```
+- **실행 파일은 host와 module의 조합이다.** 실행 파일은
+  [host interface](host-interface.md)를 구현한 launcher와 Tribute module을 링크한
+  것이다. Embedding은 launcher 자리에 다른 host가 들어가는 같은 모델이다
+  ([지향점](#지향점)).
+- **Effect 전략은 tail-call CPS다.** Shared middle-end가 continuation을 명시적인
+  closure로 만들므로 target은 proper tail call만 제공하면 된다. CPS 비용은
+  continuation을 실제로 잡는 `op` operation에만 든다.
+- **메모리는 reference counting으로 관리한다.** Ownership 계획은 타입을 지우기 전에
+  한 번 세운다([rc.md](rc.md)).
+- **Wasm은 Tribute의 target이 아니다.** TrunkIR의 `wasm`, `wasm_gc` dialect와
+  `trunk-ir-wasm-backend`는 언어와 독립된 구성요소로, Wasm 명령어와 WasmGC 타입을
+  IR로 표현하고 binary로 내보낸다([wasm-backend.md](wasm-backend.md)). Tribute
+  dialect를 이 dialect로 낮추는 lowering, Wasm에서의 runtime 표현, Wasm host와의
+  경계는 Tribute의 설계에 없다. Shared middle-end는 target과 독립이므로, 다른 target을
+  두려면 [representation/ABI 경계](abi-boundary.md#representationabi-경계)부터 그
+  target의 계약을 정해야 한다.
 
 ---
 
@@ -340,7 +318,7 @@ Shared IR
 
 ### 아키텍처: 2-Layer 패턴
 
-WASM 백엔드와 동일한 구조를 유지한다:
+Tribute 전용 lowering과 언어 독립적인 code generation을 나눈다:
 
 ```text
 tribute-passes/src/native/       Tribute 전용 native lowering
@@ -352,7 +330,6 @@ trunk-ir-cranelift-backend/      언어 독립적 Cranelift codegen
 ```
 
 - `clif.*` dialect은 Cranelift IR의 명령과 `cranelift-frontend`의 구성에 1:1 대응
-  (`wasm.*`과 대칭)
 - `trunk-ir-cranelift-backend`은 `trunk-ir`만 의존 (Tribute 독립적)
 
 ### Effect 구현 전략: Tail-Call CPS
@@ -360,8 +337,7 @@ trunk-ir-cranelift-backend/      언어 독립적 Cranelift codegen
 Effect의 실행 전략은 구현 세부다. 표면 언어, AST, 타입 검사와 source-logical IR
 생성은 실행 전략에 의존하지 않으며, 어떤 프로그램을 받아들이는지는 row와 ability
 선언만으로 정한다. 경계는 source-logical IR이고, 실행 전략은 그 뒤의 target
-pipeline이 고른다. 지금 두 target은 모두 shared middle-end의 tail-call CPS를
-고른다.
+pipeline이 고른다. Native pipeline은 shared middle-end의 tail-call CPS를 고른다.
 
 Shared CPS legalization이 continuation을 typed closure로 명시화한다. Native backend는
 검증된 callable ABI를 받아 evidence lookup과 dispatch를 lowering한다.

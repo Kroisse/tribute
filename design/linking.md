@@ -31,16 +31,6 @@ dependency graph를 만드는 것으로 가정하지 않는다. 패키지마다 
 object를 만들어 링크하는 backend separate compilation은 제공하지 않는다
 ([Separate Compilation의 요구 조건](#separate-compilation의-요구-조건)).
 
-## WasmGC
-
-Wasm backend는 완성된 shared module을 하나의 `.wasm`으로 emit한다. Module 내부의
-GC type index, recursive type group, function/table index는 emitter가 함께 정한다.
-WASI import는 [wasm-backend.md](wasm-backend.md)의 target ABI 계약을 따른다.
-
-별도 compilation unit 사이에서 GC object나 closure를 주고받는 별도 linker ABI는
-정의하지 않는다. Source nominal identity를 backend type index와 동일시하거나,
-서로 다른 module의 같은 정수 index가 같은 타입이라고 가정해서는 안 된다.
-
 ## Native
 
 Native backend는 Cranelift object를 만들고 host linker로 executable을 생성한다.
@@ -76,22 +66,20 @@ build script가 만들지 않는다. 개발 checkout에서는 `cargo xtask runti
 
 ## Separate Compilation의 요구 조건
 
-Backend separate compilation은 패키지마다 별도 `core.module`, object 또는 Wasm
-module을 만들어 링크하는 것을 뜻한다. 이 단계는 제공하지 않으며, 도입하려면 다음
-계약을 함께 정의해야 한다.
+Backend separate compilation은 패키지마다 별도 `core.module`과 object를 만들어
+링크하는 것을 뜻한다. 이 단계는 제공하지 않으며, 도입하려면 다음 계약을 함께
+정의해야 한다.
 
 1. Source graph, module visibility와 canonical declaration identity
 2. Generic specialization의 소유권과 중복 제거
 3. Exact callable convention, parameter/result ABI와 closure storage
-4. WasmGC recursive type group과 nominal layout의 module 간 대응
-5. Native ownership, RTTI 및 runtime helper identity의 link 경계
-6. Effect operation identity와 evidence/handler dispatch 계약
+4. Native ownership, RTTI 및 runtime helper identity의 link 경계
+5. Effect operation identity와 evidence/handler dispatch 계약
 
 1번은 [Compilation Unit](#compilation-unit)의 패키지 모델과
-[modules.md](modules.md)의 가시성·선언 식별자 규칙이 정한다. 2–6번은 backend
+[modules.md](modules.md)의 가시성·선언 식별자 규칙이 정한다. 2–5번은 backend
 separate compilation에만 필요한 조건으로 남는다. 인스턴스 이름 규칙은 여러 unit이
 만든 같은 인스턴스를 같은 이름으로 식별하게 하지만, 어느 unit이 인스턴스를
 소유하는지와 중복을 제거하는 link 규칙은 정하지 않는다.
 
-Wasm import/export나 component boundary는 이 source/ABI 계약을 대신하지 않는다.
 지원되지 않는 조합은 명시적으로 진단하고 다른 compilation 경로로 조용히 바꾸지 않는다.

@@ -1,9 +1,7 @@
 # Reference Counting (Native Backend)
 
 > This document defines the RC memory management strategy for the Cranelift
-> native backend. The Wasm backend currently represents objects with WasmGC and
-> does not run this RC. The direction to move Wasm to linear memory with the
-> same RC is set in [design.md](design.md#target-전략).
+> native backend, Tribute's target ([design.md](design.md#target-전략)).
 >
 > See also: [cranelift-backend.md](cranelift-backend.md)
 
@@ -340,16 +338,6 @@ clif.store(%value, %ptr, offset=8)
 // Unboxing (e.g., ptr → i32):
 %value = clif.load(%ptr, offset=0)
 ```
-
-### Comparison with WASM Backend
-
-| Aspect | WASM | Native |
-| ------ | ---- | ------ |
-| Int/Nat/Bool boxing | `wasm.ref_i31` (i31ref) | heap alloc + store |
-| Float boxing | `wasm.struct_new` (BoxedF64) | heap alloc + store |
-| Int/Nat unboxing | `wasm.i31_get_s/u` | `clif.load` |
-| Float unboxing | `wasm.struct_get` | `clif.load` |
-| Representation | GC-managed refs | raw pointers |
 
 ---
 

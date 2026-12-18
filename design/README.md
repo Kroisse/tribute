@@ -41,9 +41,16 @@ Operation 하나의 계약은 그 `#[dialect]` 선언의 doc comment가 정하�
 | ---- | ---- |
 | [cranelift-backend.md](cranelift-backend.md) | Native backend |
 | [rc.md](rc.md) | Native backend의 reference counting |
-| [wasm-backend.md](wasm-backend.md) | WasmGC backend |
 | [runtime-types.md](runtime-types.md) | Runtime 타입 descriptor와 layout |
 | [linking.md](linking.md) | 컴파일 단위와 linking |
+
+Tribute의 target은 native 하나다([design.md](design.md#target-전략)).
+
+## TrunkIR의 언어 독립 backend
+
+| 문서 | 범위 |
+| ---- | ---- |
+| [wasm-backend.md](wasm-backend.md) | `wasm`, `wasm_gc` dialect와 Wasm emitter. Tribute의 pipeline에 속하지 않는다 |
 
 ## 도구
 
