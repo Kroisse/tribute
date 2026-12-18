@@ -31,23 +31,12 @@ Int = fixnum | bignum
 
 - **오버플로우 없음**: 수학적으로 순수한 정수 의미론
 - **작은 수 최적화**: 대부분의 정수는 fixnum 범위 내에서 처리
-- **Uniform representation 호환**: fixnum과 BigInt 모두 managed 참조 자리에 놓인다
+- **Uniform representation 호환**: fixnum과 BigInt 모두 uniform 참조 자리에 놓인다
 
 ### 표현
 
-Fixnum은 힙 할당 없이 값 자리에 직접 놓인다. Bignum은 부호를 포함한 크기와
-little-endian limb 배열을 가진 heap object다. 두 표현을 구별하는 방법과 fixnum의
-범위는 [Cranelift Backend](#cranelift-backend)가 정한다.
-
-```text
-BigInt {
-    size: i32,      // 부호 포함 크기 (음수면 음의 정수)
-    digits: [u32],  // limbs (little-endian)
-}
-
-// 예: -12345678901234567890
-BigInt { size: -2, digits: [0xEB1F0AD2, 0xAB54A98C] }
-```
+Fixnum은 힙 할당 없이 값 자리에 직접 놓이고, bignum은 heap object다. 두 표현을
+구별하는 방법은 [Cranelift Backend](#cranelift-backend)가 적는다.
 
 ### 산술 연산
 
@@ -171,7 +160,7 @@ any (anyref)
 
 ### Int는 추가 Boxing 불필요
 
-Fixnum과 BigInt는 모두 managed 참조 자리에 그대로 놓이므로, 다형적 함수에서 추가
+Fixnum과 BigInt는 모두 uniform 참조 자리에 그대로 놓이므로, 다형적 함수에서 추가
 boxing이 필요 없다:
 
 ```rust

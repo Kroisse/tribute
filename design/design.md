@@ -302,9 +302,7 @@ Tribute의 target은 native다. Compiler는 Cranelift로 object를 만들고 run
   `trunk-ir-wasm-backend`는 언어와 독립된 구성요소로, Wasm 명령어와 WasmGC 타입을
   IR로 표현하고 binary로 내보낸다([wasm-backend.md](wasm-backend.md)). Tribute
   dialect를 이 dialect로 낮추는 lowering, Wasm에서의 runtime 표현, Wasm host와의
-  경계는 Tribute의 설계에 없다. Shared middle-end는 target과 독립이므로, 다른 target을
-  두려면 [representation/ABI 경계](abi-boundary.md#representationabi-경계)부터 그
-  target의 계약을 정해야 한다.
+  경계는 Tribute의 설계에 없다.
 
 ---
 

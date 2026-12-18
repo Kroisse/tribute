@@ -88,8 +88,7 @@ Host operation의 parameter와 result는 경계에서 값으로 펼쳐 복사할
   경계에서 인스턴스마다 구체 타입이 된다.
 - 실패는 operation의 결과 타입으로 돌려준다. 경계를 넘는 예외는 없다.
 
-함수와 closure는 경계를 넘지 못한다. Closure는 managed object이고, host 경계는
-continuation을 넘기지 않는다. 재귀 타입의 값을 넘기는 방법은
+함수와 closure는 경계를 넘지 못한다. 재귀 타입의 값을 넘기는 방법은
 [미정 사항](#미정-사항)에 둔다.
 
 Managed 참조의 소유권은 경계를 넘지 않는다. 그래서 host는 Tribute의 reference

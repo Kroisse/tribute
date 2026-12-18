@@ -43,8 +43,8 @@ Ownership 계획은 [representation/ABI 경계](abi-boundary.md#representationab
 - **계획 뒤의 lowering은 계획된 RC operation만 전개한다.** RC operation을 새로
   만들거나 지우지 않으며, materialize된 `tribute_rt.retain`, `tribute_rt.release`,
   `tribute_rt.release_moving`과 검증된 `tribute_rt.into_raw`, `tribute_rt.from_raw`를
-  target 명령어로 내린다. Managed 값을 만들거나 소비하는 target 전용 lowering(`List`와
-  I/O lowering)은 계획 앞에서 실행하며 structured control을 바꾸지 않는다.
+  target 명령어로 내린다. Managed 값을 만들거나 소비하는 target 전용 lowering(예:
+  `List`와 I/O lowering)은 계획 앞에서 실행하며 structured control을 바꾸지 않는다.
 
 Block 안과 block 사이의 ownership 규칙은 structured IR에서도 그대로다. Structured
 operation의 region에 들어가고 나오는 값의 규칙은
@@ -760,8 +760,8 @@ into control flow and atomic operations by RC lowering.
 
   - Nested projection의 owner가 다시 파생 borrow이면 owner 관계를 따라 올라가 만나는
     첫 owned 값이 root이다. Liveness는 파생 값의 모든 사용을 root의 사용으로도 세므로
-    root의 final release는 마지막 파생 사용 뒤에 온다. 이 규칙은 block 경계와 loop를
-    포함한 CFG 전체의 liveness fixed point에 그대로 적용된다.
+    root의 final release는 마지막 파생 사용 뒤에 온다. 이 규칙은 block 경계,
+    region 경계와 loop를 포함한 함수 전체의 liveness fixed point에 그대로 적용된다.
   - 파생 값이 현재 함수의 동적 범위를 벗어나거나 독립된 unit이 필요한 사용에서는 그
     사용 직전에 unit을 획득한다. `func.return`, block argument로의 전달, proper-tail
     transfer, aggregate field로의 저장, consumed 매개변수로의 ordinary call이 여기에
