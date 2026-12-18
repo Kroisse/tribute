@@ -8,15 +8,15 @@ use crate::SortedMap;
 use crate::ast::visit::Visit;
 use crate::ast::{FuncDecl, NodeId, RowVar, Type, TypeScheme, TypedRef, collect_row_vars};
 use crate::monomorphize::collect_ability_argument_tails;
-use crate::typeck::{InstantiatedHandlerOperation, InstantiatedPerformOperation};
+use crate::typeck::InstantiatedOperation;
 
 pub(crate) type RowBinders = Vec<(RowVar, RowBinder)>;
 
 /// What a definition's body tells about its row variables.
 pub(super) struct BodyTypes<'a, 'db> {
     pub node_types: &'a SortedMap<NodeId, Type<'db>>,
-    pub handler_operations: &'a SortedMap<NodeId, InstantiatedHandlerOperation<'db>>,
-    pub perform_operations: &'a SortedMap<NodeId, InstantiatedPerformOperation<'db>>,
+    pub handler_operations: &'a SortedMap<NodeId, InstantiatedOperation<'db>>,
+    pub perform_operations: &'a SortedMap<NodeId, InstantiatedOperation<'db>>,
 }
 
 /// The binders of a declaration without a body: those its scheme quantifies.

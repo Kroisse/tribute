@@ -51,25 +51,14 @@ use crate::ast::{
     TypeScheme, TypedRef,
 };
 
-/// Exact, monomorphic semantic signature selected for a handler arm.
+/// Exact, monomorphic semantic signature selected for a handler arm or an
+/// ability-operation call.
 ///
 /// This is deliberately separate from expression node types: a handler arm is
-/// not an expression, and lowering must not recover its operation instance from
-/// parameter/body shapes.
+/// not an expression, and lowering must not recover an operation instance from
+/// parameter/body shapes or reconstruct a declaration from an erased value.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, salsa::SalsaValue)]
-pub struct InstantiatedHandlerOperation<'db> {
-    pub ability: AbilityId<'db>,
-    pub ability_args: Vec<Type<'db>>,
-    pub kind: crate::ast::OpDeclKind,
-    pub params: Vec<Type<'db>>,
-    pub result: Type<'db>,
-}
-
-/// Exact, monomorphic semantic signature selected for an ability-operation
-/// call. This records the operation instance independently of expression node
-/// types so lowering never reconstructs a declaration from an erased value.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, salsa::SalsaValue)]
-pub struct InstantiatedPerformOperation<'db> {
+pub struct InstantiatedOperation<'db> {
     pub ability: AbilityId<'db>,
     pub ability_args: Vec<Type<'db>>,
     pub kind: crate::ast::OpDeclKind,
@@ -288,9 +277,9 @@ pub struct ExpressionTypeMetadata<'db> {
     /// installations, keyed by their expressions.
     pub evidence_plans: SortedMap<NodeId, Vec<EvidenceStep<'db>>>,
     /// Exact semantic operation instances for handler arms.
-    pub handler_operations: SortedMap<NodeId, InstantiatedHandlerOperation<'db>>,
+    pub handler_operations: SortedMap<NodeId, InstantiatedOperation<'db>>,
     /// Exact semantic operation instances for ability-operation calls.
-    pub perform_operations: SortedMap<NodeId, InstantiatedPerformOperation<'db>>,
+    pub perform_operations: SortedMap<NodeId, InstantiatedOperation<'db>>,
     /// Fully solved callable signatures for lambda expressions.
     pub lambda_signatures: SortedMap<NodeId, LambdaSignature<'db>>,
     /// Case expressions which type checking proved exhaustive.

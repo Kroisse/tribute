@@ -19,14 +19,14 @@ use trunk_ir::dialect::arith;
 use trunk_ir::dialect::core::{self, FloatLike, IntegerLike};
 use trunk_ir::dialect::wasm as wasm_dialect;
 use trunk_ir::ops::DialectOp;
-use trunk_ir::refs::{OpRef, TypeRef};
+use trunk_ir::refs::{OpRef, TypeRef, ValueRef};
 use trunk_ir::rewrite::{
     Module, OpRewritePattern, PatternApplicator, PatternRewriter, RewritePattern, TypeConverter,
 };
 use trunk_ir::transforms::boolean_signed::{
     BooleanDivsiPattern, BooleanRemsiPattern, BooleanShrsiPattern,
 };
-use trunk_ir::types::Attribute;
+use trunk_ir::types::{Attribute, Location};
 
 /// Lower arith dialect to wasm dialect using arena IR.
 ///
@@ -44,11 +44,10 @@ pub fn lower(ctx: &mut IrContext, module: Module, type_converter: TypeConverter)
         .add_pattern(ArithIndexPattern)
         .add_pattern(ArithConstPattern)
         .add_pattern(NilValuePattern)
-        .add_pattern(ArithBinOpPattern)
+        .add_pattern(ArithBinaryPattern::new())
         .add_pattern(ArithCmpPattern)
         .add_pattern(ArithNegPattern)
-        .add_pattern(ArithBitwisePattern)
-        .add_pattern(ArithConversionPattern);
+        .add_pattern(ArithConversionPattern::new());
     applicator.apply_partial(ctx, module);
 }
 
@@ -218,13 +217,11 @@ impl OpRewritePattern for ArithConstPattern {
         let result_types = ctx.op_result_types(op);
         let &result_ty = result_types.first()?;
 
-        let type_name = type_suffix(ctx, result_ty)?;
-
         let loc = ctx.op(op).location;
         let value = const_op.value(ctx);
 
-        let new_op_ref = match type_name {
-            "i32" => match value {
+        let new_op_ref = match num_type(ctx, result_ty)? {
+            NumType::I32 => match value {
                 Attribute::Int(v) => {
                     let v = rewriter.require(
                         i32::try_from(v)
@@ -249,7 +246,7 @@ impl OpRewritePattern for ArithConstPattern {
                         .no_match(format!("expected Int or Bool for i32, got {value:?}"));
                 }
             },
-            "i64" => {
+            NumType::I64 => {
                 let Attribute::Int(v) = value else {
                     return rewriter.no_match(format!("expected Int for i64, got {value:?}"));
                 };
@@ -265,7 +262,7 @@ impl OpRewritePattern for ArithConstPattern {
                     .build(ctx, loc)
                     .op_ref()
             }
-            "f32" => {
+            NumType::F32 => {
                 let Attribute::FloatBits(v) = value else {
                     return rewriter.no_match(format!("expected FloatBits for f32, got {value:?}"));
                 };
@@ -275,7 +272,7 @@ impl OpRewritePattern for ArithConstPattern {
                     .build(ctx, loc)
                     .op_ref()
             }
-            "f64" => {
+            NumType::F64 => {
                 let Attribute::FloatBits(v) = value else {
                     return rewriter.no_match(format!("expected FloatBits for f64, got {value:?}"));
                 };
@@ -285,7 +282,6 @@ impl OpRewritePattern for ArithConstPattern {
                     .build(ctx, loc)
                     .op_ref()
             }
-            _ => return rewriter.no_match(format!("unsupported type suffix '{type_name}'")),
         };
 
         rewriter.replace_op(new_op_ref);
@@ -293,24 +289,115 @@ impl OpRewritePattern for ArithConstPattern {
     }
 }
 
-/// Pattern for `arith.{addi,addf,subi,...}` -> `wasm.{type}_{op}`
-struct ArithBinOpPattern;
+/// Builds a `wasm` operation from its location, operands, and result type.
+type Binary = fn(&mut IrContext, Location, ValueRef, ValueRef, TypeRef) -> OpRef;
+/// Builds a `wasm` operation from its location, operand, and result type.
+type Unary = fn(&mut IrContext, Location, ValueRef, TypeRef) -> OpRef;
 
-impl RewritePattern for ArithBinOpPattern {
+macro_rules! binary {
+    ($op:ident) => {
+        |ctx, loc, lhs, rhs, ty| {
+            wasm_dialect::$op::operands(lhs, rhs)
+                .results(ty)
+                .build(ctx, loc)
+                .op_ref()
+        }
+    };
+}
+
+macro_rules! unary {
+    ($op:ident) => {
+        |ctx, loc, operand, ty| {
+            wasm_dialect::$op::operands(operand)
+                .results(ty)
+                .build(ctx, loc)
+                .op_ref()
+        }
+    };
+}
+
+/// What an integer operation does with the bits of an `i32` above a
+/// narrower result type.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UpperBits {
+    /// It keeps them as its operands had them.
+    Kept,
+    /// It carries into them, so a boolean result is cleared back to 0 or 1.
+    Carried,
+    /// It reads them, so it is not lowered on an 8- or 16-bit integer, whose
+    /// upper bits are unspecified.
+    Read,
+}
+
+/// A row of [`INTEGER_BINARY`] whose operations take their result type.
+macro_rules! integer {
+    ($from:ident, $upper_bits:ident, $i32:ident, $i64:ident) => {
+        (
+            arith::$from::NAME,
+            UpperBits::$upper_bits,
+            binary!($i32),
+            binary!($i64),
+        )
+    };
+}
+
+/// Each binary integer `arith` operation, what it does with the upper bits
+/// of a narrower integer, and the `wasm` operations it lowers to on `i32`
+/// and on `i64`.
+const INTEGER_BINARY: [(OpName, UpperBits, Binary, Binary); 13] = [
+    // `wasm.i32_add` is declared on `core.i32` and infers that result.
+    (
+        arith::Addi::NAME,
+        UpperBits::Carried,
+        |ctx, loc, lhs, rhs, _| {
+            wasm_dialect::I32Add::operands(lhs, rhs)
+                .build(ctx, loc)
+                .op_ref()
+        },
+        binary!(I64Add),
+    ),
+    integer!(Subi, Carried, I32Sub, I64Sub),
+    integer!(Muli, Carried, I32Mul, I64Mul),
+    integer!(Divsi, Read, I32DivS, I64DivS),
+    integer!(Divui, Read, I32DivU, I64DivU),
+    integer!(Remsi, Read, I32RemS, I64RemS),
+    integer!(Remui, Read, I32RemU, I64RemU),
+    integer!(Andi, Kept, I32And, I64And),
+    integer!(Ori, Kept, I32Or, I64Or),
+    integer!(Xori, Kept, I32Xor, I64Xor),
+    integer!(Shli, Carried, I32Shl, I64Shl),
+    integer!(Shrsi, Read, I32ShrS, I64ShrS),
+    integer!(Shrui, Read, I32ShrU, I64ShrU),
+];
+
+/// Each binary float `arith` operation and the `wasm` operations it lowers
+/// to on `f32` and on `f64`.
+const FLOAT_BINARY: [(OpName, Binary, Binary); 4] = [
+    (arith::Addf::NAME, binary!(F32Add), binary!(F64Add)),
+    (arith::Subf::NAME, binary!(F32Sub), binary!(F64Sub)),
+    (arith::Mulf::NAME, binary!(F32Mul), binary!(F64Mul)),
+    (arith::Divf::NAME, binary!(F32Div), binary!(F64Div)),
+];
+
+/// Lowers each operation of [`INTEGER_BINARY`] and [`FLOAT_BINARY`] at the
+/// number type of its result.
+struct ArithBinaryPattern {
+    roots: Vec<OpName>,
+}
+
+impl ArithBinaryPattern {
+    fn new() -> Self {
+        let integer = INTEGER_BINARY.iter().map(|&(name, ..)| name);
+        let float = FLOAT_BINARY.iter().map(|&(name, ..)| name);
+        Self {
+            roots: integer.chain(float).collect(),
+        }
+    }
+}
+
+impl RewritePattern for ArithBinaryPattern {
     fn roots(&self) -> Option<&[OpName]> {
-        Some(&[
-            arith::Addi::NAME,
-            arith::Subi::NAME,
-            arith::Muli::NAME,
-            arith::Divsi::NAME,
-            arith::Divui::NAME,
-            arith::Remsi::NAME,
-            arith::Remui::NAME,
-            arith::Addf::NAME,
-            arith::Subf::NAME,
-            arith::Mulf::NAME,
-            arith::Divf::NAME,
-        ])
+        Some(&self.roots)
     }
 
     fn match_and_rewrite(
@@ -319,177 +406,30 @@ impl RewritePattern for ArithBinOpPattern {
         op: OpRef,
         rewriter: &mut PatternRewriter<'_>,
     ) -> Option<()> {
-        let data = ctx.op(op);
-        if data.name.dialect(ctx) != arith::DIALECT_NAME {
+        let name = ctx.op(op).name;
+        let result_ty = ctx.op_result_types(op)[0];
+        let operands = ctx.op_operands(op);
+        let (lhs, rhs) = (operands[0], operands[1]);
+        let integer = || INTEGER_BINARY.iter().find(|row| row.0 == name);
+        let float = || FLOAT_BINARY.iter().find(|row| row.0 == name);
+        let (build, upper_bits) = match num_type(ctx, result_ty)? {
+            NumType::I32 => integer().map(|&(_, bits, i32_op, _)| (i32_op, bits))?,
+            NumType::I64 => integer().map(|&(_, bits, _, i64_op)| (i64_op, bits))?,
+            NumType::F32 => float().map(|&(_, f32_op, _)| (f32_op, UpperBits::Kept))?,
+            NumType::F64 => float().map(|&(_, _, f64_op)| (f64_op, UpperBits::Kept))?,
+        };
+        rewriter.ensure(
+            !(upper_bits == UpperBits::Read && is_narrow(ctx, result_ty)),
+            "operation reads the unspecified upper bits of a narrow integer",
+        )?;
+        // Integers narrower than `core.i32` have no defined wrap-around
+        // representation in `wasm.i32_add`, so they stay unlowered.
+        if name == arith::Addi::NAME && IntegerLike::width(ctx, result_ty).is_some_and(|w| w < 32) {
             return None;
         }
-
-        let result_types = ctx.op_result_types(op);
-        let &result_ty = result_types.first()?;
-        let operands = ctx.op_operands(op).to_vec();
-        let (Some(&lhs), Some(&rhs)) = (operands.first(), operands.get(1)) else {
-            return None;
-        };
-        let suffix = type_suffix(ctx, result_ty)?;
         let loc = ctx.op(op).location;
-        let name = data.name;
-        // Division reads the unspecified upper bits of a narrow integer.
-        rewriter.ensure(
-            !(is_narrow(ctx, result_ty)
-                && [
-                    arith::Divsi::NAME,
-                    arith::Divui::NAME,
-                    arith::Remsi::NAME,
-                    arith::Remui::NAME,
-                ]
-                .contains(&name)),
-            "division of a narrow integer is not lowered",
-        )?;
-
-        let new_op = if name == arith::Addi::NAME {
-            match suffix {
-                // `wasm.i32_add` is declared on `core.i32` and infers that
-                // result. Narrower integers have no defined wrap-around
-                // representation here, so they stay unlowered.
-                "i32" if core::I32::matches(ctx, result_ty) => {
-                    wasm_dialect::I32Add::operands(lhs, rhs)
-                        .build(ctx, loc)
-                        .op_ref()
-                }
-                "i64" => wasm_dialect::I64Add::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                _ => return None,
-            }
-        } else if name == arith::Addf::NAME {
-            match suffix {
-                "f32" => wasm_dialect::F32Add::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                "f64" => wasm_dialect::F64Add::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                _ => return None,
-            }
-        } else if name == arith::Subi::NAME {
-            match suffix {
-                "i32" => wasm_dialect::I32Sub::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                "i64" => wasm_dialect::I64Sub::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                _ => return None,
-            }
-        } else if name == arith::Subf::NAME {
-            match suffix {
-                "f32" => wasm_dialect::F32Sub::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                "f64" => wasm_dialect::F64Sub::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                _ => return None,
-            }
-        } else if name == arith::Muli::NAME {
-            match suffix {
-                "i32" => wasm_dialect::I32Mul::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                "i64" => wasm_dialect::I64Mul::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                _ => return None,
-            }
-        } else if name == arith::Mulf::NAME {
-            match suffix {
-                "f32" => wasm_dialect::F32Mul::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                "f64" => wasm_dialect::F64Mul::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                _ => return None,
-            }
-        } else if name == arith::Divsi::NAME {
-            match suffix {
-                "i32" => wasm_dialect::I32DivS::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                "i64" => wasm_dialect::I64DivS::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                _ => return None,
-            }
-        } else if name == arith::Divui::NAME {
-            match suffix {
-                "i32" => wasm_dialect::I32DivU::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                "i64" => wasm_dialect::I64DivU::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                _ => return None,
-            }
-        } else if name == arith::Divf::NAME {
-            match suffix {
-                "f32" => wasm_dialect::F32Div::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                "f64" => wasm_dialect::F64Div::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                _ => return None,
-            }
-        } else if name == arith::Remsi::NAME {
-            match suffix {
-                "i32" => wasm_dialect::I32RemS::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                "i64" => wasm_dialect::I64RemS::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                _ => return None,
-            }
-        } else if name == arith::Remui::NAME {
-            match suffix {
-                "i32" => wasm_dialect::I32RemU::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                "i64" => wasm_dialect::I64RemU::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                _ => return None,
-            }
-        } else {
-            return None;
-        };
-
-        // Subtraction and multiplication carry into the bits above a
-        // boolean. (`arith.addi` on a boolean is not lowered.)
-        let normalize =
-            is_bool(ctx, result_ty) && [arith::Subi::NAME, arith::Muli::NAME].contains(&name);
+        let new_op = build(ctx, loc, lhs, rhs, result_ty);
+        let normalize = upper_bits == UpperBits::Carried && is_bool(ctx, result_ty);
         replace_normalized(ctx, rewriter, new_op, normalize);
         Some(())
     }
@@ -530,147 +470,42 @@ impl RewritePattern for ArithCmpPattern {
             } else {
                 predicate
             };
-            let suffix = type_suffix(ctx, ctx.value_ty(lhs))?;
-            let new_op = match (suffix, predicate) {
-                ("i32", arith::CmpiPredicate::Eq) => wasm_dialect::I32Eq::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("i64", arith::CmpiPredicate::Eq) => wasm_dialect::I64Eq::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("i32", arith::CmpiPredicate::Ne) => wasm_dialect::I32Ne::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("i64", arith::CmpiPredicate::Ne) => wasm_dialect::I64Ne::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("i32", arith::CmpiPredicate::Slt) => wasm_dialect::I32LtS::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("i64", arith::CmpiPredicate::Slt) => wasm_dialect::I64LtS::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("i32", arith::CmpiPredicate::Sle) => wasm_dialect::I32LeS::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("i64", arith::CmpiPredicate::Sle) => wasm_dialect::I64LeS::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("i32", arith::CmpiPredicate::Sgt) => wasm_dialect::I32GtS::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("i64", arith::CmpiPredicate::Sgt) => wasm_dialect::I64GtS::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("i32", arith::CmpiPredicate::Sge) => wasm_dialect::I32GeS::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("i64", arith::CmpiPredicate::Sge) => wasm_dialect::I64GeS::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("i32", arith::CmpiPredicate::Ult) => wasm_dialect::I32LtU::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("i64", arith::CmpiPredicate::Ult) => wasm_dialect::I64LtU::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("i32", arith::CmpiPredicate::Ule) => wasm_dialect::I32LeU::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("i64", arith::CmpiPredicate::Ule) => wasm_dialect::I64LeU::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("i32", arith::CmpiPredicate::Ugt) => wasm_dialect::I32GtU::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("i64", arith::CmpiPredicate::Ugt) => wasm_dialect::I64GtU::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("i32", arith::CmpiPredicate::Uge) => wasm_dialect::I32GeU::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("i64", arith::CmpiPredicate::Uge) => wasm_dialect::I64GeU::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                _ => return None,
+            use arith::CmpiPredicate as P;
+            let (i32_op, i64_op): (Binary, Binary) = match predicate {
+                P::Eq => (binary!(I32Eq), binary!(I64Eq)),
+                P::Ne => (binary!(I32Ne), binary!(I64Ne)),
+                P::Slt => (binary!(I32LtS), binary!(I64LtS)),
+                P::Sle => (binary!(I32LeS), binary!(I64LeS)),
+                P::Sgt => (binary!(I32GtS), binary!(I64GtS)),
+                P::Sge => (binary!(I32GeS), binary!(I64GeS)),
+                P::Ult => (binary!(I32LtU), binary!(I64LtU)),
+                P::Ule => (binary!(I32LeU), binary!(I64LeU)),
+                P::Ugt => (binary!(I32GtU), binary!(I64GtU)),
+                P::Uge => (binary!(I32GeU), binary!(I64GeU)),
             };
-            rewriter.replace_op(new_op);
+            let build = match num_type(ctx, ctx.value_ty(lhs))? {
+                NumType::I32 => i32_op,
+                NumType::I64 => i64_op,
+                NumType::F32 | NumType::F64 => return None,
+            };
+            rewriter.replace_op(build(ctx, loc, lhs, rhs, result_ty));
             Some(())
         } else if let Ok(cmpf) = arith::Cmpf::from_op(ctx, op) {
-            let predicate = cmpf.predicate(ctx);
-            let suffix = type_suffix(ctx, ctx.value_ty(lhs))?;
-            let new_op = match (suffix, predicate) {
-                ("f32", arith::CmpfPredicate::Oeq) => wasm_dialect::F32Eq::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("f64", arith::CmpfPredicate::Oeq) => wasm_dialect::F64Eq::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("f32", arith::CmpfPredicate::Une) => wasm_dialect::F32Ne::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("f64", arith::CmpfPredicate::Une) => wasm_dialect::F64Ne::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("f32", arith::CmpfPredicate::Olt) => wasm_dialect::F32Lt::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("f64", arith::CmpfPredicate::Olt) => wasm_dialect::F64Lt::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("f32", arith::CmpfPredicate::Ole) => wasm_dialect::F32Le::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("f64", arith::CmpfPredicate::Ole) => wasm_dialect::F64Le::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("f32", arith::CmpfPredicate::Ogt) => wasm_dialect::F32Gt::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("f64", arith::CmpfPredicate::Ogt) => wasm_dialect::F64Gt::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("f32", arith::CmpfPredicate::Oge) => wasm_dialect::F32Ge::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                ("f64", arith::CmpfPredicate::Oge) => wasm_dialect::F64Ge::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                _ => return None,
+            use arith::CmpfPredicate as P;
+            let (f32_op, f64_op): (Binary, Binary) = match cmpf.predicate(ctx) {
+                P::Oeq => (binary!(F32Eq), binary!(F64Eq)),
+                P::Une => (binary!(F32Ne), binary!(F64Ne)),
+                P::Olt => (binary!(F32Lt), binary!(F64Lt)),
+                P::Ole => (binary!(F32Le), binary!(F64Le)),
+                P::Ogt => (binary!(F32Gt), binary!(F64Gt)),
+                P::Oge => (binary!(F32Ge), binary!(F64Ge)),
             };
-            rewriter.replace_op(new_op);
+            let build = match num_type(ctx, ctx.value_ty(lhs))? {
+                NumType::F32 => f32_op,
+                NumType::F64 => f64_op,
+                NumType::I32 | NumType::I64 => return None,
+            };
+            rewriter.replace_op(build(ctx, loc, lhs, rhs, result_ty));
             Some(())
         } else {
             None
@@ -693,230 +528,108 @@ impl RewritePattern for ArithNegPattern {
         rewriter: &mut PatternRewriter<'_>,
     ) -> Option<()> {
         let loc = ctx.op(op).location;
-
-        if let Ok(negf) = arith::Negf::from_op(ctx, op) {
-            let &result_ty = ctx.op_result_types(op).first()?;
-            let suffix = type_suffix(ctx, result_ty)?;
-            let operand = negf.operand(ctx);
-
-            match suffix {
-                "f32" => {
-                    rewriter.replace_op(
-                        wasm_dialect::F32Neg::operands(operand)
-                            .results(result_ty)
-                            .build(ctx, loc)
-                            .op_ref(),
-                    );
-                    Some(())
-                }
-                "f64" => {
-                    rewriter.replace_op(
-                        wasm_dialect::F64Neg::operands(operand)
-                            .results(result_ty)
-                            .build(ctx, loc)
-                            .op_ref(),
-                    );
-                    Some(())
-                }
-                _ => None,
+        let operand = ctx.op_operands(op)[0];
+        let result_ty = ctx.op_result_types(op)[0];
+        // Each operation's declaration fixes whether its type is an integer
+        // or a float.
+        let new_op = match num_type(ctx, result_ty)? {
+            NumType::F32 => wasm_dialect::F32Neg::operands(operand)
+                .results(result_ty)
+                .build(ctx, loc)
+                .op_ref(),
+            NumType::F64 => wasm_dialect::F64Neg::operands(operand)
+                .results(result_ty)
+                .build(ctx, loc)
+                .op_ref(),
+            NumType::I32 => {
+                let i32_ty = intern_i32_type(ctx);
+                let zero = wasm_dialect::I32Const::operands()
+                    .value(0)
+                    .results(i32_ty)
+                    .build(ctx, loc);
+                rewriter.insert_op(zero.op_ref());
+                let sub = wasm_dialect::I32Sub::operands(zero.result(ctx), operand)
+                    .results(i32_ty)
+                    .build(ctx, loc);
+                let normalize = is_bool(ctx, result_ty);
+                replace_normalized(ctx, rewriter, sub.op_ref(), normalize);
+                return Some(());
             }
-        } else if let Ok(negi) = arith::Negi::from_op(ctx, op) {
-            let &result_ty = ctx.op_result_types(op).first()?;
-            let suffix = type_suffix(ctx, result_ty)?;
-            let operand = negi.operand(ctx);
-
-            match suffix {
-                "i32" => {
-                    let i32_ty = intern_i32_type(ctx);
-                    let zero = wasm_dialect::I32Const::operands()
-                        .value(0)
-                        .results(i32_ty)
-                        .build(ctx, loc);
-                    let sub = wasm_dialect::I32Sub::operands(zero.result(ctx), operand)
-                        .results(i32_ty)
-                        .build(ctx, loc);
-                    rewriter.insert_op(zero.op_ref());
-                    let normalize = is_bool(ctx, result_ty);
-                    replace_normalized(ctx, rewriter, sub.op_ref(), normalize);
-                    Some(())
-                }
-                "i64" => {
-                    let i64_ty = intern_i64_type(ctx);
-                    let zero = wasm_dialect::I64Const::operands()
-                        .value(0)
-                        .results(i64_ty)
-                        .build(ctx, loc);
-                    let sub = wasm_dialect::I64Sub::operands(zero.result(ctx), operand)
-                        .results(i64_ty)
-                        .build(ctx, loc);
-                    rewriter.insert_op(zero.op_ref());
-                    rewriter.replace_op(sub.op_ref());
-                    Some(())
-                }
-                _ => None,
+            NumType::I64 => {
+                let i64_ty = core::I64::type_ref(ctx);
+                let zero = wasm_dialect::I64Const::operands()
+                    .value(0)
+                    .results(i64_ty)
+                    .build(ctx, loc);
+                rewriter.insert_op(zero.op_ref());
+                wasm_dialect::I64Sub::operands(zero.result(ctx), operand)
+                    .results(i64_ty)
+                    .build(ctx, loc)
+                    .op_ref()
             }
-        } else {
-            None
-        }
-    }
-}
-
-/// Pattern for `arith.{andi,ori,xori,shli,shrsi,shrui}` -> `wasm.i{32,64}_{op}`
-struct ArithBitwisePattern;
-
-impl RewritePattern for ArithBitwisePattern {
-    fn roots(&self) -> Option<&[OpName]> {
-        Some(&[
-            arith::Andi::NAME,
-            arith::Ori::NAME,
-            arith::Xori::NAME,
-            arith::Shli::NAME,
-            arith::Shrsi::NAME,
-            arith::Shrui::NAME,
-        ])
-    }
-
-    fn match_and_rewrite(
-        &self,
-        ctx: &mut IrContext,
-        op: OpRef,
-        rewriter: &mut PatternRewriter<'_>,
-    ) -> Option<()> {
-        let data = ctx.op(op);
-        if data.name.dialect(ctx) != arith::DIALECT_NAME {
-            return None;
-        }
-
-        let name = data.name;
-        let is_bitwise = [
-            arith::Andi::NAME,
-            arith::Ori::NAME,
-            arith::Xori::NAME,
-            arith::Shli::NAME,
-            arith::Shrsi::NAME,
-            arith::Shrui::NAME,
-        ]
-        .contains(&name);
-
-        if !is_bitwise {
-            return None;
-        }
-
-        let result_types = ctx.op_result_types(op);
-        let &result_ty = result_types.first()?;
-        let operands = ctx.op_operands(op).to_vec();
-        let (Some(&lhs), Some(&rhs)) = (operands.first(), operands.get(1)) else {
-            return None;
         };
-        // A right shift moves the unspecified upper bits of a narrow integer
-        // into the result.
-        rewriter.ensure(
-            !(is_narrow(ctx, result_ty)
-                && (name == arith::Shrsi::NAME || name == arith::Shrui::NAME)),
-            "right shift of a narrow integer is not lowered",
-        )?;
-        let suffix = type_suffix(ctx, result_ty)?;
-        let loc = ctx.op(op).location;
-
-        let new_op = if name == arith::Andi::NAME {
-            match suffix {
-                "i64" => wasm_dialect::I64And::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                "i32" => wasm_dialect::I32And::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                _ => return None,
-            }
-        } else if name == arith::Ori::NAME {
-            match suffix {
-                "i64" => wasm_dialect::I64Or::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                "i32" => wasm_dialect::I32Or::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                _ => return None,
-            }
-        } else if name == arith::Xori::NAME {
-            match suffix {
-                "i64" => wasm_dialect::I64Xor::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                "i32" => wasm_dialect::I32Xor::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                _ => return None,
-            }
-        } else if name == arith::Shli::NAME {
-            match suffix {
-                "i64" => wasm_dialect::I64Shl::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                "i32" => wasm_dialect::I32Shl::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                _ => return None,
-            }
-        } else if name == arith::Shrsi::NAME {
-            match suffix {
-                "i64" => wasm_dialect::I64ShrS::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                "i32" => wasm_dialect::I32ShrS::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                _ => return None,
-            }
-        } else if name == arith::Shrui::NAME {
-            match suffix {
-                "i64" => wasm_dialect::I64ShrU::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                "i32" => wasm_dialect::I32ShrU::operands(lhs, rhs)
-                    .results(result_ty)
-                    .build(ctx, loc)
-                    .op_ref(),
-                _ => return None,
-            }
-        } else {
-            return None;
-        };
-
-        // A left shift moves bits past a boolean.
-        let normalize = is_bool(ctx, result_ty) && name == arith::Shli::NAME;
-        replace_normalized(ctx, rewriter, new_op, normalize);
+        rewriter.replace_op(new_op);
         Some(())
     }
 }
 
-/// Pattern for `arith.{cast,trunc,extend,convert}` -> wasm conversion ops
-struct ArithConversionPattern;
+/// A row of [`CONVERSIONS`].
+macro_rules! conversion {
+    ($from:ident, $src:ident -> $dst:ident, $op:ident) => {
+        (
+            arith::$from::NAME,
+            NumType::$src,
+            NumType::$dst,
+            unary!($op),
+        )
+    };
+}
+
+/// Each `arith` conversion between Wasm number types and the `wasm`
+/// operation it lowers to.
+const CONVERSIONS: [(OpName, NumType, NumType, Unary); 21] = [
+    conversion!(Extsi, I32 -> I64, I64ExtendI32S),
+    conversion!(Extui, I32 -> I64, I64ExtendI32U),
+    conversion!(Trunci, I64 -> I32, I32WrapI64),
+    conversion!(Sitofp, I32 -> F32, F32ConvertI32S),
+    conversion!(Sitofp, I32 -> F64, F64ConvertI32S),
+    conversion!(Sitofp, I64 -> F32, F32ConvertI64S),
+    conversion!(Sitofp, I64 -> F64, F64ConvertI64S),
+    conversion!(Uitofp, I32 -> F32, F32ConvertI32U),
+    conversion!(Uitofp, I32 -> F64, F64ConvertI32U),
+    conversion!(Uitofp, I64 -> F32, F32ConvertI64U),
+    conversion!(Uitofp, I64 -> F64, F64ConvertI64U),
+    conversion!(Fptosi, F32 -> I32, I32TruncF32S),
+    conversion!(Fptosi, F64 -> I32, I32TruncF64S),
+    conversion!(Fptosi, F32 -> I64, I64TruncF32S),
+    conversion!(Fptosi, F64 -> I64, I64TruncF64S),
+    conversion!(Fptoui, F32 -> I32, I32TruncF32U),
+    conversion!(Fptoui, F64 -> I32, I32TruncF64U),
+    conversion!(Fptoui, F32 -> I64, I64TruncF32U),
+    conversion!(Fptoui, F64 -> I64, I64TruncF64U),
+    conversion!(Extf, F32 -> F64, F64PromoteF32),
+    conversion!(Truncf, F64 -> F32, F32DemoteF64),
+];
+
+/// Lowers each operation of [`CONVERSIONS`]. An integer extension or
+/// truncation from or to an 8- or 16-bit integer lowers through
+/// [`lower_narrow_conversion`] instead.
+struct ArithConversionPattern {
+    roots: Vec<OpName>,
+}
+
+impl ArithConversionPattern {
+    fn new() -> Self {
+        // An operation named by several rows is a root once: the applicator
+        // registers a pattern once per root.
+        let roots = CONVERSIONS.iter().map(|&(name, ..)| name).collect();
+        Self { roots }
+    }
+}
 
 impl RewritePattern for ArithConversionPattern {
     fn roots(&self) -> Option<&[OpName]> {
-        Some(&[
-            arith::Extsi::NAME,
-            arith::Extui::NAME,
-            arith::Trunci::NAME,
-            arith::Sitofp::NAME,
-            arith::Uitofp::NAME,
-            arith::Fptosi::NAME,
-            arith::Fptoui::NAME,
-            arith::Extf::NAME,
-            arith::Truncf::NAME,
-        ])
+        Some(&self.roots)
     }
 
     fn match_and_rewrite(
@@ -925,12 +638,12 @@ impl RewritePattern for ArithConversionPattern {
         op: OpRef,
         rewriter: &mut PatternRewriter<'_>,
     ) -> Option<()> {
-        let kind = conversion_kind(ctx, op)?;
-        let &operand = ctx.op_operands(op).first()?;
-        let &dst_ty = ctx.op_result_types(op).first()?;
+        let name = ctx.op(op).name;
+        let operand = ctx.op_operands(op)[0];
+        let dst_ty = ctx.op_result_types(op)[0];
         let src_ty = ctx.value_ty(operand);
         if is_narrow(ctx, src_ty) || is_narrow(ctx, dst_ty) {
-            return lower_narrow_conversion(ctx, op, rewriter, kind);
+            return lower_narrow_conversion(ctx, op, rewriter, name);
         }
         // Other widths below 32 bits (such as booleans) have no conversion
         // here; they stay unconverted and fail the conversion boundary.
@@ -941,44 +654,12 @@ impl RewritePattern for ArithConversionPattern {
             exact(ctx, src_ty) && exact(ctx, dst_ty),
             "conversion width is neither 32 nor 64 bits",
         )?;
-        let (Some(src), Some(dst)) = (type_suffix(ctx, src_ty), type_suffix(ctx, dst_ty)) else {
-            return None;
-        };
+        let (src, dst) = (num_type(ctx, src_ty)?, num_type(ctx, dst_ty)?);
+        let &(.., build) = CONVERSIONS
+            .iter()
+            .find(|&&(from, s, d, _)| from == name && s == src && d == dst)?;
         let loc = ctx.op(op).location;
-
-        macro_rules! build {
-            ($op:ident) => {
-                wasm_dialect::$op::operands(operand)
-                    .results(dst_ty)
-                    .build(ctx, loc)
-                    .op_ref()
-            };
-        }
-        let new_op = match (kind, src, dst) {
-            ("extsi", "i32", "i64") => build!(I64ExtendI32S),
-            ("extui", "i32", "i64") => build!(I64ExtendI32U),
-            ("trunci", "i64", "i32") => build!(I32WrapI64),
-            ("sitofp", "i32", "f32") => build!(F32ConvertI32S),
-            ("sitofp", "i32", "f64") => build!(F64ConvertI32S),
-            ("sitofp", "i64", "f32") => build!(F32ConvertI64S),
-            ("sitofp", "i64", "f64") => build!(F64ConvertI64S),
-            ("uitofp", "i32", "f32") => build!(F32ConvertI32U),
-            ("uitofp", "i32", "f64") => build!(F64ConvertI32U),
-            ("uitofp", "i64", "f32") => build!(F32ConvertI64U),
-            ("uitofp", "i64", "f64") => build!(F64ConvertI64U),
-            ("fptosi", "f32", "i32") => build!(I32TruncF32S),
-            ("fptosi", "f64", "i32") => build!(I32TruncF64S),
-            ("fptosi", "f32", "i64") => build!(I64TruncF32S),
-            ("fptosi", "f64", "i64") => build!(I64TruncF64S),
-            ("fptoui", "f32", "i32") => build!(I32TruncF32U),
-            ("fptoui", "f64", "i32") => build!(I32TruncF64U),
-            ("fptoui", "f32", "i64") => build!(I64TruncF32U),
-            ("fptoui", "f64", "i64") => build!(I64TruncF64U),
-            ("extf", "f32", "f64") => build!(F64PromoteF32),
-            ("truncf", "f64", "f32") => build!(F32DemoteF64),
-            _ => return None,
-        };
-        rewriter.replace_op(new_op);
+        rewriter.replace_op(build(ctx, loc, operand, dst_ty));
         Some(())
     }
 }
@@ -1035,7 +716,7 @@ fn lower_narrow_conversion(
     ctx: &mut IrContext,
     op: OpRef,
     rewriter: &mut PatternRewriter<'_>,
-    kind: &str,
+    name: OpName,
 ) -> Option<()> {
     let operand = ctx.op_operands(op)[0];
     let dst_ty = ctx.op_result_types(op)[0];
@@ -1049,7 +730,9 @@ fn lower_narrow_conversion(
         return None;
     }
     let loc = ctx.op(op).location;
-    if kind == "trunci" && src == 64 {
+    let truncates = name == arith::Trunci::NAME;
+    let signed = name == arith::Extsi::NAME;
+    if truncates && src == 64 {
         let wrap = wasm_dialect::I32WrapI64::operands(operand)
             .results(dst_ty)
             .build(ctx, loc);
@@ -1058,17 +741,19 @@ fn lower_narrow_conversion(
     }
     let i32_ty = intern_i32_type(ctx);
     // The width to normalize from, and the type of the normalized `i32`.
-    let (width, normalized_ty) = match kind {
-        "extui" | "extsi" => (src, if dst == 64 { i32_ty } else { dst_ty }),
-        "trunci" => (dst, dst_ty),
-        _ => return None,
+    let (width, normalized_ty) = if truncates {
+        (dst, dst_ty)
+    } else if signed || name == arith::Extui::NAME {
+        (src, if dst == 64 { i32_ty } else { dst_ty })
+    } else {
+        return None;
     };
-    let normalized = match (kind, width) {
-        ("extsi", 8) => wasm_dialect::I32Extend8S::operands(operand)
+    let normalized = match (signed, width) {
+        (true, 8) => wasm_dialect::I32Extend8S::operands(operand)
             .results(normalized_ty)
             .build(ctx, loc)
             .op_ref(),
-        ("extsi", _) => wasm_dialect::I32Extend16S::operands(operand)
+        (true, _) => wasm_dialect::I32Extend16S::operands(operand)
             .results(normalized_ty)
             .build(ctx, loc)
             .op_ref(),
@@ -1090,7 +775,7 @@ fn lower_narrow_conversion(
     }
     rewriter.insert_op(normalized);
     let value = ctx.op_results(normalized)[0];
-    let widen = if kind == "extsi" {
+    let widen = if signed {
         wasm_dialect::I64ExtendI32S::operands(value)
             .results(dst_ty)
             .build(ctx, loc)
@@ -1105,56 +790,43 @@ fn lower_narrow_conversion(
     Some(())
 }
 
-/// The name of an `arith` conversion operation, if `op` is one.
-fn conversion_kind(ctx: &IrContext, op: OpRef) -> Option<&'static str> {
-    [
-        (
-            arith::Extsi::matches as fn(&IrContext, OpRef) -> bool,
-            "extsi",
-        ),
-        (arith::Extui::matches, "extui"),
-        (arith::Trunci::matches, "trunci"),
-        (arith::Sitofp::matches, "sitofp"),
-        (arith::Uitofp::matches, "uitofp"),
-        (arith::Fptosi::matches, "fptosi"),
-        (arith::Fptoui::matches, "fptoui"),
-        (arith::Extf::matches, "extf"),
-        (arith::Truncf::matches, "truncf"),
-    ]
-    .into_iter()
-    .find_map(|(matches, name)| matches(ctx, op).then_some(name))
-}
-
 // ============================================================================
 // Helpers
 // ============================================================================
 
-/// Get the wasm value type suffix for an arith operand or result type.
+/// The Wasm number type that holds an `arith` operand or result.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NumType {
+    I32,
+    I64,
+    F32,
+    F64,
+}
+
+/// The Wasm number type that holds `ty`.
 ///
-/// Integers up to 32 bits use `i32`, 64-bit integers use `i64`, and `core`
-/// floats use their own suffix. Other types have no suffix, and patterns
-/// leave their operations unconverted so the conversion boundary rejects them.
-pub(crate) fn type_suffix(ctx: &IrContext, ty: TypeRef) -> Option<&'static str> {
+/// Integers up to 32 bits are held in an `i32`, 64-bit integers in an
+/// `i64`, and `core` floats in the float of their width. Other types have
+/// none, and patterns leave their operations unconverted so the conversion
+/// boundary rejects them.
+fn num_type(ctx: &IrContext, ty: TypeRef) -> Option<NumType> {
     if let Some(width) = FloatLike::width(ctx, ty) {
-        return Some(if width == 32 { "f32" } else { "f64" });
+        return Some(if width == 32 {
+            NumType::F32
+        } else {
+            NumType::F64
+        });
     }
     match IntegerLike::width(ctx, ty) {
-        Some(64) => Some("i64"),
-        Some(width) if width <= 32 => Some("i32"),
+        Some(64) => Some(NumType::I64),
+        Some(width) if width <= 32 => Some(NumType::I32),
         _ => None,
     }
 }
 
 /// Intern a core.i32 type.
-pub(crate) fn intern_i32_type(ctx: &mut IrContext) -> TypeRef {
-    use trunk_ir::types::TypeDataBuilder;
-    TypeDataBuilder::new("core.i32").intern(ctx)
-}
-
-/// Intern a core.i64 type.
-pub(crate) fn intern_i64_type(ctx: &mut IrContext) -> TypeRef {
-    use trunk_ir::types::TypeDataBuilder;
-    TypeDataBuilder::new("core.i64").intern(ctx)
+fn intern_i32_type(ctx: &mut IrContext) -> TypeRef {
+    core::I32::type_ref(ctx)
 }
 
 #[cfg(test)]
@@ -1197,6 +869,116 @@ core.module @test {
             assert!(output.contains(op), "missing {op}:\n{output}");
         }
         assert!(output.contains(": core.index"), "{output}");
+    }
+
+    #[test]
+    fn each_operation_lowers_to_its_wasm_counterpart() {
+        let mut ctx = IrContext::new();
+        let module = parse_test_module(
+            &mut ctx,
+            r#"
+core.module @test {
+  func.func @f(%a: core.i32, %b: core.i32, %v: core.i64, %w: core.i64, %x: core.f32, %y: core.f32, %p: core.f64, %q: core.f64) {
+    %addi32 = arith.addi %a, %b : core.i32
+    %addi64 = arith.addi %v, %w : core.i64
+    %subi32 = arith.subi %a, %b : core.i32
+    %subi64 = arith.subi %v, %w : core.i64
+    %muli32 = arith.muli %a, %b : core.i32
+    %muli64 = arith.muli %v, %w : core.i64
+    %divsi32 = arith.divsi %a, %b : core.i32
+    %divsi64 = arith.divsi %v, %w : core.i64
+    %divui32 = arith.divui %a, %b : core.i32
+    %divui64 = arith.divui %v, %w : core.i64
+    %remsi32 = arith.remsi %a, %b : core.i32
+    %remsi64 = arith.remsi %v, %w : core.i64
+    %remui32 = arith.remui %a, %b : core.i32
+    %remui64 = arith.remui %v, %w : core.i64
+    %andi32 = arith.andi %a, %b : core.i32
+    %andi64 = arith.andi %v, %w : core.i64
+    %ori32 = arith.ori %a, %b : core.i32
+    %ori64 = arith.ori %v, %w : core.i64
+    %xori32 = arith.xori %a, %b : core.i32
+    %xori64 = arith.xori %v, %w : core.i64
+    %shli32 = arith.shli %a, %b : core.i32
+    %shli64 = arith.shli %v, %w : core.i64
+    %shrsi32 = arith.shrsi %a, %b : core.i32
+    %shrsi64 = arith.shrsi %v, %w : core.i64
+    %shrui32 = arith.shrui %a, %b : core.i32
+    %shrui64 = arith.shrui %v, %w : core.i64
+    %addf32 = arith.addf %x, %y : core.f32
+    %addf64 = arith.addf %p, %q : core.f64
+    %subf32 = arith.subf %x, %y : core.f32
+    %subf64 = arith.subf %p, %q : core.f64
+    %mulf32 = arith.mulf %x, %y : core.f32
+    %mulf64 = arith.mulf %p, %q : core.f64
+    %divf32 = arith.divf %x, %y : core.f32
+    %divf64 = arith.divf %p, %q : core.f64
+    %negi32 = arith.negi %a : core.i32
+    %negi64 = arith.negi %v : core.i64
+    %negf32 = arith.negf %x : core.f32
+    %negf64 = arith.negf %p : core.f64
+    %eq32 = arith.cmpi eq, %a, %b : core.i32
+    %eq64 = arith.cmpi eq, %v, %w : core.i64
+    %ne32 = arith.cmpi ne, %a, %b : core.i32
+    %ne64 = arith.cmpi ne, %v, %w : core.i64
+    %slt32 = arith.cmpi slt, %a, %b : core.i32
+    %slt64 = arith.cmpi slt, %v, %w : core.i64
+    %sle32 = arith.cmpi sle, %a, %b : core.i32
+    %sle64 = arith.cmpi sle, %v, %w : core.i64
+    %sgt32 = arith.cmpi sgt, %a, %b : core.i32
+    %sgt64 = arith.cmpi sgt, %v, %w : core.i64
+    %sge32 = arith.cmpi sge, %a, %b : core.i32
+    %sge64 = arith.cmpi sge, %v, %w : core.i64
+    %ult32 = arith.cmpi ult, %a, %b : core.i32
+    %ult64 = arith.cmpi ult, %v, %w : core.i64
+    %ule32 = arith.cmpi ule, %a, %b : core.i32
+    %ule64 = arith.cmpi ule, %v, %w : core.i64
+    %ugt32 = arith.cmpi ugt, %a, %b : core.i32
+    %ugt64 = arith.cmpi ugt, %v, %w : core.i64
+    %uge32 = arith.cmpi uge, %a, %b : core.i32
+    %uge64 = arith.cmpi uge, %v, %w : core.i64
+    %oeq32 = arith.cmpf oeq, %x, %y : core.f32
+    %oeq64 = arith.cmpf oeq, %p, %q : core.f64
+    %une32 = arith.cmpf une, %x, %y : core.f32
+    %une64 = arith.cmpf une, %p, %q : core.f64
+    %olt32 = arith.cmpf olt, %x, %y : core.f32
+    %olt64 = arith.cmpf olt, %p, %q : core.f64
+    %ole32 = arith.cmpf ole, %x, %y : core.f32
+    %ole64 = arith.cmpf ole, %p, %q : core.f64
+    %ogt32 = arith.cmpf ogt, %x, %y : core.f32
+    %ogt64 = arith.cmpf ogt, %p, %q : core.f64
+    %oge32 = arith.cmpf oge, %x, %y : core.f32
+    %oge64 = arith.cmpf oge, %p, %q : core.f64
+    %extsi = arith.extsi %a : core.i32 to core.i64
+    %extui = arith.extui %a : core.i32 to core.i64
+    %trunci = arith.trunci %v : core.i64 to core.i32
+    %sitofp32_32 = arith.sitofp %a : core.i32 to core.f32
+    %sitofp32_64 = arith.sitofp %a : core.i32 to core.f64
+    %sitofp64_32 = arith.sitofp %v : core.i64 to core.f32
+    %sitofp64_64 = arith.sitofp %v : core.i64 to core.f64
+    %uitofp32_32 = arith.uitofp %a : core.i32 to core.f32
+    %uitofp32_64 = arith.uitofp %a : core.i32 to core.f64
+    %uitofp64_32 = arith.uitofp %v : core.i64 to core.f32
+    %uitofp64_64 = arith.uitofp %v : core.i64 to core.f64
+    %fptosi32_32 = arith.fptosi %x : core.f32 to core.i32
+    %fptosi64_32 = arith.fptosi %p : core.f64 to core.i32
+    %fptosi32_64 = arith.fptosi %x : core.f32 to core.i64
+    %fptosi64_64 = arith.fptosi %p : core.f64 to core.i64
+    %fptoui32_32 = arith.fptoui %x : core.f32 to core.i32
+    %fptoui64_32 = arith.fptoui %p : core.f64 to core.i32
+    %fptoui32_64 = arith.fptoui %x : core.f32 to core.i64
+    %fptoui64_64 = arith.fptoui %p : core.f64 to core.i64
+    %extf = arith.extf %x : core.f32 to core.f64
+    %truncf = arith.truncf %p : core.f64 to core.f32
+    func.return
+  }
+}
+"#,
+        );
+
+        lower(&mut ctx, module, TypeConverter::new());
+
+        insta::assert_snapshot!(module.op().display(&ctx).to_string());
     }
 
     #[test]

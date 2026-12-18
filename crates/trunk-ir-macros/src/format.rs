@@ -69,6 +69,9 @@ enum Element {
     Literal(String),
     Operand(usize),
     Attribute(usize),
+    /// An optional attribute outside an optional group, which its kind
+    /// writes as a keyword.
+    OptionalKeyword(usize),
     Symbol(usize),
     ResultType,
     ResultTypes,
@@ -847,7 +850,7 @@ fn check(
     tokens: &TokenStream,
 ) -> Result<TokenStream, FormatError> {
     let mut format = Format::new(op);
-    let elements: Vec<(Element, Span)> = format
+    let mut elements: Vec<(Element, Span)> = format
         .elements(tokens.clone(), false)?
         .into_iter()
         .map(|(element, span, _)| (element, span))
@@ -898,14 +901,51 @@ fn check(
                 "the operation may have no results; write their types as the anchor of an optional group, such as `(\":\" types(results)^)?`",
             );
         }
-        if let Element::Attribute(i) = element
-            && op.attrs[*i].optional
-        {
+    }
+    // An optional attribute outside a group is a keyword that the parser
+    // tells from its absence by the identifier it begins with, so the next
+    // element begins with none.
+    let mut keyword_kinds = Vec::new();
+    for position in 0..elements.len() {
+        let (Element::Attribute(i), span) = elements[position] else {
+            continue;
+        };
+        let attr = &op.attrs[i];
+        if !attr.optional {
+            continue;
+        }
+        let begins_without_word = match elements.get(position + 1) {
+            Some((Element::Symbol(_), _)) => true,
+            Some((Element::Literal(text), _)) => !is_keyword(text),
+            _ => false,
+        };
+        let AttrKind::Path(kind) = &attr.kind else {
+            return err(span, OPTIONAL_ATTRIBUTE_OUTSIDE_GROUP);
+        };
+        if attr.list || !begins_without_word {
+            return err(span, OPTIONAL_ATTRIBUTE_OUTSIDE_GROUP);
+        }
+        // An absent group before it would leave its opener and the
+        // attribute's word to be told apart.
+        let follows_keyword_group = elements[..position]
+            .iter()
+            .rev()
+            .map_while(|(element, _)| match element {
+                Element::Optional { elements, .. } => elements.first(),
+                _ => None,
+            })
+            .any(|(opener, _)| matches!(opener, Element::Literal(text) if is_keyword(text)));
+        if follows_keyword_group {
             return err(
-                *span,
-                "an optional attribute is written as the anchor of an optional group `(\"keyword\" .. attr^ ..)?`",
+                span,
+                "an optional attribute outside a group does not follow an optional group that a keyword opens",
             );
         }
+        keyword_kinds.push(quote_spanned!(span=> const _: fn() = || {
+            fn keyword_kind<K: #crate_path::attr_kind::KeywordKind>() {}
+            keyword_kind::<#kind>();
+        };));
+        elements[position].0 = Element::OptionalKeyword(i);
     }
     format.check_sequence(&elements, true)?;
 
@@ -933,12 +973,15 @@ fn check(
 
     let fmt = quote!(#crate_path::asm_format::declarative);
     let elements = gen_elements(crate_path, &fmt, &elements);
-    Ok(
-        quote!(Some(#crate_path::asm_format::OpAsmFormatDef::Declarative(
+    Ok(quote!({
+        #(#keyword_kinds)*
+        Some(#crate_path::asm_format::OpAsmFormatDef::Declarative(
             &#fmt::OpFormat { elements: &[#(#elements),*] }
-        ))),
-    )
+        ))
+    }))
 }
+
+const OPTIONAL_ATTRIBUTE_OUTSIDE_GROUP: &str = "an optional attribute is written as the anchor of an optional group `(\"keyword\" .. attr^ ..)?`, or, when its kind writes a keyword, before `symbol(..)` or punctuation";
 
 fn visit_literals<'e>(elements: &'e [(Element, Span)], literals: &mut Vec<&'e String>) {
     for (element, _) in elements {
@@ -961,6 +1004,7 @@ fn gen_elements(
             Element::Literal(text) => quote!(#fmt::FormatElement::Literal(#text)),
             Element::Operand(i) => quote!(#fmt::FormatElement::Operand(#i)),
             Element::Attribute(i) => quote!(#fmt::FormatElement::Attribute(#i)),
+            Element::OptionalKeyword(i) => quote!(#fmt::FormatElement::OptionalKeyword(#i)),
             Element::Symbol(i) => quote!(#fmt::FormatElement::Symbol(#i)),
             Element::ResultType => quote!(#fmt::FormatElement::ResultType(0)),
             Element::ResultTypes => quote!(#fmt::FormatElement::ResultTypes),
@@ -1286,6 +1330,34 @@ mod tests {
                 ),
                 quote!("x" ("[" a^)?),
                 "begins with a keyword or punctuation",
+            ),
+            (
+                quote!(
+                    fn op(a: Option<Attr<K>>) {}
+                ),
+                quote!("x" a "y"),
+                "before `symbol(..)` or punctuation",
+            ),
+            (
+                quote!(
+                    fn op(a: Option<Attr<[K]>>) {}
+                ),
+                quote!("x" a "("),
+                "before `symbol(..)` or punctuation",
+            ),
+            (
+                quote!(
+                    fn op(a: Option<Attr<_>>) {}
+                ),
+                quote!("x" a "("),
+                "before `symbol(..)` or punctuation",
+            ),
+            (
+                quote!(
+                    fn op(a: Option<Attr<K>>, b: Option<Attr<bool>>) {}
+                ),
+                quote!("x" ("on" b^)? a "("),
+                "does not follow an optional group that a keyword opens",
             ),
             (
                 quote!(
