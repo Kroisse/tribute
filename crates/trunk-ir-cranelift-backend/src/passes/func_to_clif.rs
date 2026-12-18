@@ -455,13 +455,13 @@ mod tests {
     use trunk_ir::{Attribute, AttributeMap};
 
     const TAIL_TRANSFERS: &str = r#"core.module @test {
-  func.func @direct_target(%value: core.i32) -> (), {call_conv = "tail"} {
+  func.func private @direct_target(%value: core.i32) -> (), {call_conv = "tail"} {
     func.return
   }
-  func.func @direct_caller(%value: core.i32) -> (), {call_conv = "tail"} {
+  func.func private @direct_caller(%value: core.i32) -> (), {call_conv = "tail"} {
     func.tail_call @direct_target(%value) : (core.i32) -> ()
   }
-  func.func @indirect_caller(%callee: core.ptr, %value: core.i32) -> (), {call_conv = "tail"} {
+  func.func private @indirect_caller(%callee: core.ptr, %value: core.i32) -> (), {call_conv = "tail"} {
     func.tail_call_indirect %callee(%value) : (core.i32) -> (), {call_conv = "tail"}
   }
 }"#;
@@ -553,7 +553,7 @@ mod tests {
         let module = parse_test_module(
             &mut ctx,
             r#"core.module @test {
-  func.func @callee() -> test.anyref
+  func.func private @callee() -> test.anyref
   func.func @caller() -> test.anyref {
     %result = func.call @callee() : () -> test.anyref
     func.return %result

@@ -1953,7 +1953,7 @@ mod tests {
     func.call @consume(%y) : (core.i32) -> ()
     func.return
   }
-  func.func @consume(%value: core.i32)
+  func.func private @consume(%value: core.i32)
 }"#,
         );
         let function = module.ops(&ctx)[0];

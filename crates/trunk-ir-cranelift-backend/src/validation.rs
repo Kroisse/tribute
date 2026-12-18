@@ -8,6 +8,7 @@
 use rustc_hash::FxHashMap as HashMap;
 
 use trunk_ir::SymbolPath;
+use trunk_ir::attr_kind::SymbolVisibility;
 use trunk_ir::callable::{CallableBody, classify_callable_body};
 use trunk_ir::context::IrContext;
 use trunk_ir::dialect::{clif, func};
@@ -228,31 +229,19 @@ fn validate_clif_function(
     let name = qualified_name(ctx, op).unwrap_or_else(|| SymbolPath::new([function.sym_name(ctx)]));
     let signature = clif::FuncSig::from_type_ref(ctx, function.r#type(ctx))
         .expect("schema-verified clif.func_sig");
-    let has_abi = ctx.op_attrs(op).contains_key("abi");
-    // External callers of foreign bindings and the exported entry point use
-    // the platform convention.
-    if signature.call_conv(ctx) == Some(func::CallConv::Tail)
-        && (has_abi || name == [trunk_ir::symbol!("main")])
-    {
+    // Code outside the module reaches a declaration's target and a public
+    // definition through the platform convention.
+    let crosses_module =
+        !ctx.op_has_regions(op) || function.sym_visibility(ctx) == SymbolVisibility::Public;
+    if signature.call_conv(ctx) == Some(func::CallConv::Tail) && crosses_module {
         errors.push(format!(
             "clif.func @{name} is an external boundary and cannot use call_conv = \"tail\""
         ));
     }
     match classify_callable_body(ctx, op) {
         Err(error) => errors.push(format!("clif.func @{name}: {error}")),
-        Ok(CallableBody::Declaration) => {
-            if !has_abi {
-                errors.push(format!(
-                    "bodyless clif.func @{name} has no external binding (`abi`)"
-                ));
-            }
-        }
+        Ok(CallableBody::Declaration) => {}
         Ok(CallableBody::Definition { entry, .. }) => {
-            if has_abi {
-                errors.push(format!(
-                    "clif.func @{name} has both a body and an external binding (`abi`)"
-                ));
-            }
             check_value_types(
                 ctx,
                 op,
@@ -488,10 +477,10 @@ mod tests {
             format!(
                 r#"core.module @test {{
   core.module @a {{
-    clif.func @abs(%0: core.i32) -> core.i32 attributes {{abi = "C", link_name = "abs"}}
+    clif.func private @abs(%0: core.i32) -> core.i32 attributes {{link_name = "abs"}}
   }}
   core.module @b {{
-    "clif.func"() {{abi = "C", link_name = "abs", sym_name = "abs", type = {second}}}
+    "clif.func"() {{link_name = "abs", sym_name = "abs", sym_visibility = "private", type = {second}}}
   }}
 }}"#
             )
@@ -514,19 +503,19 @@ mod tests {
     fn tail_transfers_require_tail_call_conv_on_both_signatures() {
         let error = validation_error(
             r#"core.module @test {
-  clif.func @tail_target(%value: core.i32) -> (), {call_conv = "tail"} {
+  clif.func private @tail_target(%value: core.i32) -> (), {call_conv = "tail"} {
       clif.return
   }
-  clif.func @platform_target(%value: core.i32) {
+  clif.func private @platform_target(%value: core.i32) {
       clif.return
   }
-  clif.func @platform_caller(%value: core.i32) {
+  clif.func private @platform_caller(%value: core.i32) {
       clif.return_call @tail_target(%value) : (core.i32) -> ()
   }
-  clif.func @to_platform(%value: core.i32) -> (), {call_conv = "tail"} {
+  clif.func private @to_platform(%value: core.i32) -> (), {call_conv = "tail"} {
       clif.return_call @platform_target(%value) : (core.i32) -> ()
   }
-  clif.func @indirect_platform(%callee: core.ptr, %value: core.i32) -> (), {call_conv = "tail"} {
+  clif.func private @indirect_platform(%callee: core.ptr, %value: core.i32) -> (), {call_conv = "tail"} {
       clif.return_call_indirect %callee(%value) : (core.i32) -> ()
   }
 }"#,
@@ -543,13 +532,13 @@ mod tests {
         let module = parse_test_module(
             &mut ctx,
             r#"core.module @test {
-  clif.func @target(%value: core.i32) -> (), {call_conv = "tail"} {
+  clif.func private @target(%value: core.i32) -> (), {call_conv = "tail"} {
       clif.return
   }
-  clif.func @direct(%value: core.i32) -> (), {call_conv = "tail"} {
+  clif.func private @direct(%value: core.i32) -> (), {call_conv = "tail"} {
       clif.return_call @target(%value) : (core.i32) -> ()
   }
-  clif.func @indirect(%callee: core.ptr, %value: core.i32) -> (), {call_conv = "tail"} {
+  clif.func private @indirect(%callee: core.ptr, %value: core.i32) -> (), {call_conv = "tail"} {
       clif.return_call_indirect %callee(%value) : (core.i32) -> (), {call_conv = "tail"}
   }
 }"#,
@@ -561,8 +550,11 @@ mod tests {
     fn external_boundaries_cannot_use_tail_call_conv() {
         let error = validation_error(
             r#"core.module @test {
-  clif.func @foreign(%0: core.i32) -> (), {call_conv = "tail"} attributes {abi = "C"}
-  clif.func @main() -> (), {call_conv = "tail"} {
+  clif.func private @foreign(%0: core.i32) -> (), {call_conv = "tail"}
+  clif.func @exported() -> (), {call_conv = "tail"} {
+      clif.return
+  }
+  clif.func private @main() -> (), {call_conv = "tail"} {
       clif.return
   }
 }"#,
@@ -572,9 +564,24 @@ mod tests {
             "{error}"
         );
         assert!(
-            error.contains("clif.func @main is an external boundary"),
+            error.contains("clif.func @exported is an external boundary"),
             "{error}"
         );
+        assert!(
+            !error.contains("clif.func @main"),
+            "a private definition may use the tail convention whatever its name: {error}"
+        );
+
+        let mut ctx = IrContext::new();
+        let module = parse_test_module(
+            &mut ctx,
+            r#"core.module @test {
+  clif.func private @internal() -> (), {call_conv = "tail"} {
+      clif.return
+  }
+}"#,
+        );
+        validate_clif_ir(&ctx, module).expect("a private definition may use the tail convention");
     }
 
     #[test]
@@ -616,7 +623,7 @@ mod tests {
     fn native_boundary_rejects_malformed_target_signature_storage() {
         let error = validation_error(
             r#"core.module @test {
-  "clif.func"() {sym_name = "bad", type = clif.func_sig<core.i32, {num_inputs = 2, num_results = 1}>}
+  "clif.func"() {sym_name = "bad", sym_visibility = "private", type = clif.func_sig<core.i32, {num_inputs = 2, num_results = 1}>}
 }"#,
         );
         assert!(

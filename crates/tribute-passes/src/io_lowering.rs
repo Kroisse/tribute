@@ -141,9 +141,9 @@ mod tests {
         let output = lower(
             r#"
             core.module @test {
-                func.func @"std::io::__tribute_io_write"(%0: adt.array<core.i8>, %s: core.i32, %n: core.i32, %1: core.i1) -> core.nil
+                func.func private @"std::io::__tribute_io_write"(%0: adt.array<core.i8>, %s: core.i32, %n: core.i32, %1: core.i1) -> core.nil
                     attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::io::__tribute_io_write"}
-                func.func @"std::io::__tribute_io_read_line"() -> core.ptr
+                func.func private @"std::io::__tribute_io_read_line"() -> core.ptr
                     attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::io::__tribute_io_read_line"}
                 func.func @write(%0: adt.array<core.i8>, %s: core.i32, %n: core.i32, %1: core.i1) -> core.nil {
                 ^bb0:
@@ -180,7 +180,7 @@ mod tests {
     fn leaves_same_spelled_functions_without_the_identity() {
         let input = r#"
             core.module @test {
-                func.func @"std::io::__tribute_io_read_line"() -> core.ptr attributes {abi = "intrinsic"}
+                func.func private @"std::io::__tribute_io_read_line"() -> core.ptr attributes {abi = "intrinsic"}
                 func.func @read() -> core.ptr {
                 ^bb0:
                     %0 = func.call @"std::io::__tribute_io_read_line"() : () -> core.ptr
@@ -201,7 +201,7 @@ mod tests {
         let error = lower(
             r#"
             core.module @test {
-                func.func @"std::io::__tribute_io_read_line"() -> core.ptr
+                func.func private @"std::io::__tribute_io_read_line"() -> core.ptr
                     attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::io::__tribute_io_read_line"}
                 func.func @read(%0: core.ptr) -> core.ptr {
                 ^bb0:

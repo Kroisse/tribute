@@ -289,7 +289,7 @@ mod tests {
         let module = parse_test_module(
             &mut ctx,
             r#"core.module @test {
-  func.func @declaration(%value: tribute_rt.anyref) -> tribute_rt.anyref
+  func.func private @declaration(%value: tribute_rt.anyref) -> tribute_rt.anyref
   func.func @definition(%value: tribute_rt.anyref) -> tribute_rt.anyref {
     func.return %value
   }

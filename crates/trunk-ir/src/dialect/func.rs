@@ -710,9 +710,13 @@ impl IndirectCallLike for CallIndirect {
 }
 
 impl crate::ops::Verify for Func {
-    /// A body's entry block arguments have the signature's input types.
+    /// A declaration is `private`, and a body's entry block arguments have
+    /// the signature's input types.
     fn verify(&self, ctx: &crate::IrContext) -> Result<(), crate::ops::VerificationError> {
         let Some(body) = ctx.op_region(self.op_ref(), 0) else {
+            if self.sym_visibility(ctx) == SymbolVisibility::Public {
+                return Err("a declaration must be `private`".into());
+            }
             return Ok(());
         };
         let Some(&entry) = ctx.region(body).blocks.first() else {
@@ -908,12 +912,12 @@ impl crate::op_interface::CallableOwner for Func {
             .and_then(|ty| crate::dialect::func::FuncSig::from_type_ref(ctx, ty))
     }
 }
-/// A function with a body and an `abi` attribute is callable from outside
-/// the module, so it is kept. A bodyless `abi` declaration is an import and
-/// goes once nothing uses it.
+/// A `public` function can be referenced from outside the module, so it is
+/// kept. A `private` one, which every declaration is, goes once nothing
+/// uses it.
 impl op_interface::SymbolDefinition for Func {
     fn is_discardable(&self, ctx: &IrContext) -> bool {
-        !(ctx.op_attrs(self.op_ref()).contains_key("abi") && ctx.op_has_regions(self.op_ref()))
+        self.sym_visibility(ctx) == SymbolVisibility::Private
     }
 }
 
@@ -1387,8 +1391,8 @@ mod result_list_tests {
     #[test]
     fn complete_call_return_and_tail_contracts() {
         let valid = "core.module @m {
-          func.func @sink(%x: core.i32)
-          func.func @value(%x: core.i32) -> core.i32
+          func.func private @sink(%x: core.i32)
+          func.func private @value(%x: core.i32) -> core.i32
           func.func @run(%k: func.func_sig<(core.i32) -> ()>, %x: core.i32) {
             func.call @sink(%x) : (core.i32) -> ()
             func.call_indirect %k(%x) : (core.i32) -> ()
@@ -1436,7 +1440,7 @@ mod result_list_tests {
             let text = verify(&valid.replace(old, new));
             assert!(text.contains(expected), "{expected}: {text}");
         }
-        let order = "core.module @m { func.func @f(%a: core.i32, %b: core.i64) func.func @g(%a: core.i32, %b: core.i64) { func.call @f(%b, %a) : (core.i64, core.i32) -> () func.return } }";
+        let order = "core.module @m { func.func private @f(%a: core.i32, %b: core.i64) func.func @g(%a: core.i32, %b: core.i64) { func.call @f(%b, %a) : (core.i64, core.i32) -> () func.return } }";
         let errors = verify(order);
         assert!(
             errors.contains("call argument #0 type mismatch"),
@@ -1445,6 +1449,28 @@ mod result_list_tests {
         assert!(
             errors.contains("call argument #1 type mismatch"),
             "{errors}"
+        );
+    }
+
+    #[test]
+    fn a_declaration_must_be_private() {
+        assert_eq!(
+            verify("core.module @m { func.func private @f(%x: core.i32) }"),
+            "validation passed"
+        );
+        let errors = verify("core.module @m { func.func @f(%x: core.i32) }");
+        assert!(
+            errors.contains("a declaration must be `private`"),
+            "{errors}"
+        );
+        let errors = verify("core.module @m { func.func public @f(%x: core.i32) }");
+        assert!(
+            errors.contains("a declaration must be `private`"),
+            "{errors}"
+        );
+        assert_eq!(
+            verify("core.module @m { func.func @f() { func.return } }"),
+            "validation passed"
         );
     }
 }
@@ -1470,7 +1496,7 @@ mod owner_identity_tests {
     #[test]
     fn missing_runtime_symbols_do_not_hide_known_invalid_declarations() {
         for declaration in [
-            "func.func @f() func.func @f()",
+            "func.func private @f() func.func private @f()",
             "\"test.object\"() {sym_name = \"f\"}",
         ] {
             let mut ctx = crate::IrContext::new();

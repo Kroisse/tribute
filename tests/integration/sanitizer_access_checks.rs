@@ -20,7 +20,7 @@ use crate::common::NativeTestBinary;
 fn program(body: &str) -> String {
     format!(
         r#"core.module @test {{
-  clif.func @__asan_init() -> core.nil attributes {{abi = "C"}}
+  clif.func private @__asan_init() -> core.nil attributes {{abi = "C"}}
   clif.func @main() -> core.i32 {{
       %init = clif.call @__asan_init() : () -> core.nil
       %size = clif.iconst 16 : core.i64
@@ -122,8 +122,8 @@ fn access_after_free_reports_at_the_access() {
 fn run_to_exit_check(body: &str) -> Output {
     let source = format!(
         r#"core.module @test {{
-  clif.func @__asan_init() -> core.nil attributes {{abi = "C"}}
-  clif.func @__asan_exit() -> core.nil attributes {{abi = "C"}}
+  clif.func private @__asan_init() -> core.nil attributes {{abi = "C"}}
+  clif.func private @__asan_exit() -> core.nil attributes {{abi = "C"}}
   clif.func @main() -> core.i32 {{
       %init = clif.call @__asan_init() : () -> core.nil
       %size = clif.iconst 16 : core.i64

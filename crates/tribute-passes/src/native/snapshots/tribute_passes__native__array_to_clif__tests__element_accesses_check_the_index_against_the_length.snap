@@ -2,7 +2,7 @@
 source: crates/tribute-passes/src/native/array_to_clif.rs
 expression: lowered
 ---
-  clif.func @access(%0: core.ptr, %1: core.i64, %2: core.i32) -> core.i32 {
+  clif.func private @access(%0: core.ptr, %1: core.i64, %2: core.i32) -> core.i32 {
       %3 = core.unrealized_conversion_cast %0 : core.ptr to !Ints
       %4 = core.unrealized_conversion_cast %1 : core.i64 to core.index
       %5 = clif.load %3 {offset = 0} : core.i64

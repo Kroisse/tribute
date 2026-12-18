@@ -225,7 +225,7 @@ fn test_execute_dynamic_bytes_write_boundary() {
     let right = "79".repeat(35_000);
     let ir = format!(
         r#"core.module @test {{
-  func.func @__tribute_byte_array_concat(%left: adt.array<core.i8>, %left_start: core.i32, %left_len: core.i32, %right: adt.array<core.i8>, %right_start: core.i32, %right_len: core.i32) -> adt.array<core.i8> attributes {{abi = "C"}}
+  func.func private @__tribute_byte_array_concat(%left: adt.array<core.i8>, %left_start: core.i32, %left_len: core.i32, %right: adt.array<core.i8>, %right_start: core.i32, %right_len: core.i32) -> adt.array<core.i8> attributes {{abi = "C"}}
   func.func @main() -> core.nil {{
     %left = adt.array_const dense<"0x{left}"> : adt.array<core.i8>
     %right = adt.array_const dense<"0x{right}"> : adt.array<core.i8>

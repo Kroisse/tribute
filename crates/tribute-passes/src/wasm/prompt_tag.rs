@@ -137,7 +137,7 @@ mod tests {
             &mut ctx,
             r#"core.module @test {
   wasm.global {valtype = "i32", mutable = false, init = 7}
-  func.func @__tribute_next_tag() -> core.i32 attributes {abi = "C"}
+  func.func private @__tribute_next_tag() -> core.i32 attributes {abi = "C"}
 }"#,
         );
 

@@ -2,7 +2,7 @@
 source: crates/tribute-passes/src/native/array_to_clif.rs
 expression: lowered
 ---
-  clif.func @build(%0: core.ptr, %1: core.ptr, %2: core.i64) -> core.ptr {
+  clif.func private @build(%0: core.ptr, %1: core.ptr, %2: core.i64) -> core.ptr {
       %3 = tribute_rt.retain %0 : !Node
       %4 = tribute_rt.retain %1 : !Node
       %5 = tribute_rt.retain %0 : !Node
