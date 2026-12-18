@@ -95,9 +95,9 @@ flowchart TB
         effect["effect ABI lowering\nevidence runtime 항목 호출 + proper-tail calls"]
         storage["finalize_closure_storage_layout"]
         list_lower["opaque List lowering\nnative::list::lower\nlist.* → private RC nodes"]
-        cfg["structured control normalization\nscf_to_cf"]
-        rc_plan["typed ownership/RTTI plan\nsemantic type + CFG"]
+        rc_plan["typed ownership/RTTI plan\nsemantic type + structured control"]
         rc_pass["explicit RC materialization\nretain/release 삽입"]
+        cfg["structured control normalization\nscf_to_cf"]
         structural["struct_to_mem\nfield 접근의 adt.struct → mem.struct"]
         adt["adt_to_clif\nadt.* → clif.load/store + malloc"]
     end
@@ -117,8 +117,8 @@ flowchart TB
 
     output[".o (object file)\n→ cc 링크 → 실행 파일"]
 
-    input --> abi --> effect --> storage --> list_lower --> cfg --> rc_plan --> rc_pass
-    rc_pass --> structural --> func --> cf --> adt --> arith --> intrinsic
+    input --> abi --> effect --> storage --> list_lower --> rc_plan --> rc_pass --> cfg
+    cfg --> structural --> func --> cf --> adt --> arith --> intrinsic
     intrinsic --> validate --> codegen --> obj --> output
 ```
 
@@ -353,9 +353,10 @@ Private native runtime helper는 target stage에서 exact physical callable ABI�
 `heap.box`와 nominal 값 타입을 사용할 수 없다. Source-logical managed reference와 private runtime
 pointer 사이의 경계는 이름이나 symbol 위치로 추론하지 않는다.
 
-Native ownership/RTTI plan은 `scf_to_cf` 뒤와 `func_to_clif` 앞에서 한 번 만들며
-IR을 변경하지 않는다. Nominal 값 타입과 compiler-generated managed layout의 semantic
-type, exact callable contract와 CFG liveness만 사용한다. RTTI deep-release field와
+Native ownership/RTTI plan은 [계획 지점](rc.md#계획-지점)에서 `scf_to_cf`와
+`func_to_clif` 앞에 한 번 만들며 IR을 변경하지 않는다. Nominal 값 타입과
+compiler-generated managed layout의 semantic type, exact callable contract와
+structured control을 포함한 liveness만 사용한다. RTTI deep-release field와
 entry/call/store/load/final-use/tail action은 이 plan에 함께 들어간다. 이후
 `core.ptr`는 이미 선택된 explicit RC operation의 physical operand일 뿐이다.
 

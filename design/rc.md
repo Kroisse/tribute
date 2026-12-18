@@ -18,6 +18,39 @@ Key principles:
 - **Dialect-based** — RC operations are `tribute_rt.retain`/`tribute_rt.release`
   dialect ops, lowered to inline code
 - **Typed planning** — ownership and RTTI decisions precede type erasure
+- **Planned once on structured IR** — ownership is planned once at the
+  representation/ABI boundary exit, before structured control becomes a CFG.
+  Later lowering only expands the planned RC operations
+  ([계획 지점](#계획-지점))
+
+### 계획 지점
+
+Ownership 계획은 [representation/ABI 경계](abi-boundary.md#representationabi-경계)
+출구 뒤, target dialect lowering 앞에서 structured IR 위에 한 번 세운다.
+
+- **Shared CPS legalization 뒤다.** Continuation frame과 closure는 shared CPS
+  legalization이 만든 뒤에야 IR에 있으므로, 그 capture와 frame 필드의 ownership은 그
+  뒤에야 계획할 수 있다. 실행 전략이 CPS가 아니어도 계획 지점은 그 전략의
+  legalization 뒤다.
+- **경계 출구 뒤다.** [표현 선택](abi-boundary.md#표현-선택)이 고른 값의 표현(boxed
+  또는 unboxed)과, 경계가 physical signature에 기록한
+  [`consumed`](#proper-tail-ownership-transfer) 매개변수 계약을 계획이 읽는다. 두
+  정보는 경계 안에서 정해지므로 계획은 경계보다 앞설 수 없다.
+- **Structured control을 그대로 둔 채 세운다.** 계획은 `scf_to_cf` 앞에서 실행하며,
+  structured operation의 region과 그 사이의 값 전달을 operation 이름이 아니라
+  `RegionBranch` 인터페이스로 읽는다. Structured control은 계획과 RC
+  materialization 뒤에 CFG로 낮춘다.
+- **계획 뒤의 lowering은 계획된 RC operation만 전개한다.** RC operation을 새로
+  만들거나 지우지 않으며, materialize된 `tribute_rt.retain`, `tribute_rt.release`,
+  `tribute_rt.release_moving`과 검증된 `tribute_rt.into_raw`, `tribute_rt.from_raw`를
+  target 명령어로 내린다. Managed 값을 만들거나 소비하는 target 전용 lowering(`List`와
+  I/O lowering)은 계획 앞에서 실행하며 structured control을 바꾸지 않는다.
+
+Block 안과 block 사이의 ownership 규칙은 structured IR에서도 그대로다. Structured
+operation의 region에 들어가고 나오는 값의 규칙은
+[structured control](#structured-control)이 정한다. 그 위에서 파생 borrow, field
+move와 last-use move를 region 경계 너머로 넓히는 규칙은
+[미정 사항](#deferred-decisions)이다.
 
 ## Allocator Interface
 
@@ -349,13 +382,15 @@ The RC implementation is divided into four stages:
 
 **Location:** `tribute-passes/src/native/ownership_plan.rs`
 
-검증된 typed native IR에서 immutable ownership plan을 만든다. 이 단계는 IR을
-변경하지 않으며 `func_to_clif`와 native type erasure보다 먼저 실행한다.
+[계획 지점](#계획-지점)의 검증된 typed structured IR에서 immutable ownership plan을
+만든다. 이 단계는 IR을 변경하지 않으며 `scf_to_cf`, `func_to_clif`와 native type
+erasure보다 먼저 실행한다.
 
 이 단계의 policy-neutral 사실 계산은 같은 경계의 fallible 분석이 소유한다.
 Module 범위 분석이 function 정의, 검증된 managed nominal layout,
 closure 할당 layout(base와 capture layout)과 할당 순서의
-RTTI descriptor를, function 범위 분석이 flat CFG, managed 값,
+RTTI descriptor를, function 범위 분석이 structured operation의 region을 포함한
+제어 흐름, managed 값,
 exact alias root, managed projection-owner 관계, 그중 borrow할 수 있는
 projection과 liveness 입력을 제공한다. 이 사실은 `NativeOwnershipPlanOptions`와
 무관하며 borrow elision과 entry ownership 정책은 사실을 소비하는 planner와
@@ -370,7 +405,8 @@ Bodyless `extern "C"` 선언의 `Borrowed`는 증명이 아닌 선언 계약이�
 view에서 같다.
 
 Block별 `defs`, `live_in`, `live_out`은 function ownership facts에 의존하는
-`NativeManagedLiveness` 분석의 두 view가 제공한다. 보수적 view는 managed
+`NativeManagedLiveness` 분석의 두 view가 제공한다. Structured operation의 region
+입구와 출구에서 살아 있는 값도 같은 분석이 제공한다. 보수적 view는 managed
 value의 일반 use만 반영하고, owner-extended view는 borrow할 수 있는 managed
 projection의 use를 owner의 use로도 반영한다. `elide_proven_field_borrows`만 view를
 선택하며 borrowed-parameter 정책은 선택에 관여하지 않는다. 각 view의 고정점은
@@ -529,9 +565,8 @@ call(callee가 unit을 저장할 수 있다)과 branch 전달이 하나라도 �
 모든 predecessor가 그 값을 살려 둔 채 끝날 때만 올바르다. 함수 진입은 entry block의
 predecessor이며 어떤 값도 갖고 있지 않다. 일부 predecessor만 값을 살려 두는 edge와,
 값을 다시 정의하는 block으로 들어가는 edge에는 release를 둘 자리가 없으므로 plan
-생성을 실패시킨다.
-`scf_to_cf`는 multi-successor branch의 target마다 그 branch만 predecessor로 갖는
-block을 만들므로 이런 edge를 만들지 않는다.
+생성을 실패시킨다. Structured operation의 region 입구는 이런 edge가 아니다. 그 규칙은
+[structured control](#structured-control)이 정한다.
 
 `heap.box`는 type 자체로 managed다. Struct, variant, closure, 배열 object가 모두
 그 box로 가리켜지며, [byte 배열](#bytes)의 box도 여기에 든다. `heap.cell`도 type
@@ -564,7 +599,8 @@ Unmanaged linear array인 `core.array`는 RC 객체가 아니다.
 Function/code address, borrowed buffer, `core.ptr`는 unmanaged다. 변환 결과가
 pointer라는 사실은 이 분류에 참여하지 않는다.
 
-Residual structured region, stale nominal identity, malformed callable metadata,
+`RegionBranch`로 제어 흐름을 설명하지 않는 region을 가진 operation, stale nominal
+identity, malformed callable metadata,
 duplicate/conflicting action 또는 SSA remapping ambiguity는 plan 생성 전체를
 실패시킨다. 실패하기 전후의 input IR은 동일해야 한다.
 
@@ -572,13 +608,49 @@ Representation rewrite가 allocation layout의 `TypeRef`를 바꾸면 해당 pas
 exact source-target identity mapping을 반환한다. RTTI bitmap은 이 mapping으로만
 이동하며 dialect, name 또는 layout shape로 target을 다시 찾지 않는다.
 
+#### Structured control
+
+계획은 structured operation과 그 region 사이의 제어 이동을 `RegionBranch`와
+`RegionBranchTerminator` 인터페이스로 읽는다. Region에 들어가는 값, region이 내는 값,
+region이 실행되는 횟수가 모두 이 인터페이스의 답이며, operation 이름으로 판정하지
+않는다.
+
+- **Region 입구는 operation 하나만 predecessor로 갖는다.** Operation 직전에 살아
+  있지만 어떤 region 안에서 쓰이지 않고 operation 뒤에서도 살아 있지 않은 값은 그
+  region의 입구에서 죽으며, region의 시작에서 release한다. 이 자리는 언제나 있으므로
+  CFG의 edge와 달리 plan 생성이 실패하지 않는다.
+- **Region 밖으로 나가는 값은 terminator operand로만 나간다.** `scf.yield`,
+  `scf.continue`, `scf.break`처럼 parent나 다른 region으로 값을 넘기는 terminator의
+  operand는 block argument로의 전달과 같이 unit을 옮긴다. 받는 쪽(operation의 결과
+  또는 다음 iteration의 region 인자)은 각자 unit 하나를 가진다. Region 안에서 정의되고
+  넘겨지지 않은 값은 region 안에서 죽는다.
+- **여러 번 실행될 수 있는 region은 바깥 값의 unit을 옮기지 않는다.** `RegionBranch`가
+  한 번보다 많이 실행될 수 있다고 답하는 region(예: loop body) 밖에서 정의된 값은 그
+  region 안의 일반 사용에서 release하거나 last-use move로 옮기지 않는다. Unit이 필요한
+  사용은 실행마다 새 unit을 획득하고, 값이 operation 뒤에서 살아 있지 않으면 operation
+  직후에 release한다. 많아야 한 번 실행되는 region은 바깥 값의 마지막 사용을 담을 수
+  있다.
+- **Region을 떠나는 terminator는 그 경로에서 죽는 값을 직전에 release한다.**
+  `scf.break`, `scf.continue`처럼 다른 region이나 parent로 제어를 넘기는 terminator와
+  `func.return`, proper tail transfer처럼 callable을 떠나는 terminator가 nested region
+  안에 있으면, 그 terminator의 목적지에서 살아 있지 않은 값은 바깥에서 정의된 값이라도
+  terminator 직전에 release한다. 그 경로는 같은 region 실행으로 돌아오지 않으므로
+  여러 번 실행될 수 있는 region 안에서도 이 release는 한 번이다. `scf.continue`의
+  목적지인 loop 머리에서 살아 있는 바깥 값은 release하지 않는다. 그래서 terminator로
+  끝나는 arm은 같은 operation의 다른 arm과 달리 operation 뒤의 liveness가 아니라 자기
+  목적지의 liveness로 release를 정한다.
+- **Field move는 region 경계를 넘지 않는다.** Field move의 "한 block" 조건은 nested
+  region 안의 사용을 그 block 안의 사용으로 보지 않는다. 파생 borrow가 nested region
+  안에서 쓰이면 liveness가 그 사용을 owner의 사용으로 세므로, owner의 final release는
+  그 operation 뒤에 온다.
+
 ### 2. Explicit RC materialization
 
 **Location:** `tribute-passes/src/native/rc_materialization.rs`
 
 Typed plan의 action을 `tribute_rt.retain`과 `tribute_rt.release`로 materialize하고
 검증된 `tribute_rt.into_raw`를 보존한 뒤 managed type을 physical type으로 바꾼다.
-Materializer는 type이나 pointer
+Materialization은 structured control을 바꾸지 않는다. Materializer는 type이나 pointer
 provenance에서 action을 새로 발견하지 않는다. Duplicate owning destination마다
 별도 unit을 확보하고 proper-tail operand는 선택된 unit을 이전한다. 이전되지 않고
 죽는 값은 terminator 앞에서 release하며 proper-tail terminator 뒤에는 RC operation을
@@ -725,10 +797,12 @@ selected independently by the native pipeline options, not stored in an IR
 lowering context. Production enables proven optimizations; the baseline profile
 disables them for conformance comparisons.
 
-**Pipeline position:** Typed ownership/RTTI planning은 `scf_to_cf` 뒤와
-`func_to_clif` 앞에서 실행한다. Temporary borrow lifetime dependency는 같은
+**Pipeline position:** Typed ownership/RTTI planning은 [계획 지점](#계획-지점)에서,
+즉 representation/ABI 경계 출구 뒤와 `scf_to_cf`, target dialect lowering 앞에서
+실행한다. Temporary borrow lifetime dependency는 같은
 plan의 owner liveness를 연장한다. Explicit materialization 뒤 paired elimination을
-실행하고, 그 뒤 unrealized cast 변환·reconciliation과 RC lowering을 실행한다.
+실행한다. 그 뒤 `scf_to_cf`와 target dialect lowering, unrealized cast
+변환·reconciliation, RC lowering을 실행한다.
 
 #### Proper-tail ownership transfer
 
@@ -1203,3 +1277,6 @@ for both sides of the optimization comparison.
 - **Thread-safety:** Atomic refcount for multi-threaded code?
 - **FFI boundaries:** How to handle RC objects at C FFI boundaries?
 - **Optimization:** Compile-time escape analysis to elide RC?
+- **Structured region 너머의 최적화:** 파생 borrow, field move, last-use move를
+  structured operation의 region 경계 너머로 넓히는 규칙과, region 구조에서 할당의
+  재사용(reset/reuse)을 찾는 규칙.

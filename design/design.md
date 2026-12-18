@@ -273,7 +273,7 @@ Source → CST → AST
     → ability dispatch·evidence resolution·handle delimiter 제거
     → target ABI 검증·물리 CPS signature·root/entry bridge
     → target evidence lowering·closure storage·경계 출구 검증
-    → typed ownership/RTTI 계획 → native lowering → native binary
+    → typed ownership/RTTI 계획(structured IR) → native lowering → native binary
 ```
 
 Frontend는 source의 결과 타입과 operation kind를 보존한다. Continuation과 hidden
@@ -297,7 +297,7 @@ Tribute의 target은 native다. Compiler는 Cranelift로 object를 만들고 run
   closure로 만들므로 target은 proper tail call만 제공하면 된다. CPS 비용은
   continuation을 실제로 잡는 `op` operation에만 든다.
 - **메모리는 reference counting으로 관리한다.** Ownership 계획은 타입을 지우기 전에
-  한 번 세운다([rc.md](rc.md)).
+  structured IR 위에서 한 번 세운다([계획 지점](rc.md#계획-지점)).
 - **Wasm은 Tribute의 target이 아니다.** TrunkIR의 `wasm`, `wasm_gc` dialect와
   `trunk-ir-wasm-backend`는 언어와 독립된 구성요소로, Wasm 명령어와 WasmGC 타입을
   IR로 표현하고 binary로 내보낸다([wasm-backend.md](wasm-backend.md)). Tribute

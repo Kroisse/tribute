@@ -215,8 +215,8 @@ After the [boundary](#pipeline-order) exit, native lowering runs:
 
 ```text
 native String/Bytes/I/O/List lowering
-scf_to_cf
 typed ownership/RTTI planning + explicit RC materialization
+scf_to_cf
 unboxed value scalarization
 struct_to_mem
 func_to_clif
