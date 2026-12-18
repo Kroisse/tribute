@@ -554,9 +554,9 @@ arm의 `scf.yield`)를 arm 안으로 복제해 이어 legalize하고, tail call�
 arm이 감싼 callable의 것을 그대로 쓴다.
 
 `func_table`이 `Direct`/`EvidenceDirect` entry마다 만드는 entry 함수는
-target이 platform `abi`를 유지하지 않고 target 결과가 entry 결과와 같으면
+target이 외부 함수 선언이 아니고 target 결과가 entry 결과와 같으면
 target을 `func.tail_call`로 부른다. 이 경우 callable value를 통한 `become`은
-entry frame을 남기지 않는다. Platform `abi` target의 entry 함수는 일반 호출 뒤
+entry frame을 남기지 않는다. 외부 함수 선언이 target인 entry 함수는 일반 호출 뒤
 반환하므로 entry frame 하나가 남는다.
 
 `become`이 아닌 `Direct`/`EvidenceDirect` 호출은 꼬리 위치에 있어도 legalization이
@@ -642,7 +642,7 @@ vector는 비어 있어야 한다.
 생성한 continuation, `done_k`, handler-dispatch function에도
 `tribute.calling_convention = "cps"`를 붙여 target ABI 검증이 semantic role을
 식별하게 한다. 이 속성은 [representation/ABI 경계](abi-boundary.md#representationabi-경계)
-안에서 소비되며, 경계 이후에는 signature의 `call_conv`와 proper-tail operation만
+안에서 소비되며, 경계 이후에는 exact signature와 proper-tail operation만
 남는다.
 
 기존 `CallableAbi::interpose_environment`에 따라 extracted lambda entry와 `func_ref`
@@ -906,7 +906,7 @@ argument, 중첩 타입 attribute를 함께 변환한다. 일반 `never`·`nil` 
 `closure.closure` type의 callable은 convention과 무관한
 [callable 정체성](#closure-type의-callable)이므로, 물리화는 이를 convention 없이
 변환한다. Component type을 변환하고 논리 결과 `[core.never]`는 물리 결과 `[]`로
-바꾸며, parameter 속성과 기계 호출 규약은 더하지 않는다. Entry 함수, 간접 이전의
+바꾸며, parameter 속성은 더하지 않는다. Entry 함수, 간접 이전의
 exact signature, `Dispatch`의 terminal entry처럼 entry ABI를 가진 것은 자기
 convention으로 물리화한다.
 Closure tail lowering은 caller·callee·exact indirect signature의 전체 결과 목록을
@@ -929,8 +929,8 @@ caller·callee 계약을 검증하고 각 함수를 낮춘 뒤 둘 다 지운다
 [Representation/ABI 경계](abi-boundary.md#representationabi-경계)의 출구 검증은 `Cps`
 worker, continuation, `done_k`, handler-dispatch의 result vector가 비어 있고 모든
 CPS transfer가 `func.tail_call` 또는 `func.tail_call_indirect`로 끝나는지 검사한다.
-이때 의미적 convention은 이미 소비되어 남아 있지 않다. 출구 이후의 backend-ready 검증은 exact signature,
-`call_conv`, proper-tail operation만으로 같은 성질을 검사한다.
+이때 의미적 convention은 이미 소비되어 남아 있지 않다. 출구 이후의 backend-ready 검증은 exact signature와
+proper-tail operation만으로 같은 성질을 검사한다.
 `Step`, trampoline, CPS control-result 역할의 `anyref`와
 `__tribute_cps_control` private enum은 거부한다. Boxed source value와 erased effect
 payload에 쓰는 일반 `anyref`는 이 검사의 대상이 아니다. Closure와 dispatch closure

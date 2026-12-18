@@ -140,12 +140,19 @@ compiler가 값마다 표현을 고른다. 표현 선택은 값 의미론인 [`a
   별도 slot 속성으로 위치를 기록하지 않는다. 타입이 있는 `func.constant`의 결과는
   참조 대상 함수의 signature와 정확히 같다. Closure의 호출자에게 보이는 signature처럼
   environment를 뺀 타입은 경계 안에서만 쓰며, 함수 참조의 타입으로 경계를 넘지 않는다.
-- **기계 호출 규약:** 기계 호출 규약은 physical `func.func_sig`의 `call_conv` type
-  속성이 소유한다. 경계는 CPS signature를 물리화할 때 target과 무관하게 그 signature에
-  `call_conv = "tail"`을 일괄 부여하며, 속성이 없으면 platform 규약이다. `call_conv`는
-  type identity에 참여하고 함수 정의, 직접 호출의 피호출자, 간접 호출 signature가 모두
-  같은 signature에서 읽는다. 기계 규약을 구별하는 target은 이 값을 target signature로
-  옮기고, 기계 규약이 없는 target은 이를 무시하고 target signature에서 버린다.
+- **Module 경계와 기계 호출 규약:** 기계 호출 규약은 target backend가 소유하며,
+  physical `func.func_sig`는 이를 싣지 않는다. 경계가 확정하는 것은 어떤 callable이
+  module 경계를 넘는가이다. Module 내부 callable(source 정의, lambda, `func_ref`
+  adapter, continuation, `done_k`, handler dispatch, 경계 안에서 합성한 helper)은
+  모두 `private` 정의다. Module 경계를 넘는 것은 본문 없는 선언과 `public` 정의뿐이며
+  ([symbol visibility](ir.md#core-invariants)), 출구에서 `public` 정의는 root
+  `main` 하나다. 함수 참조(`func.constant`)와 간접 호출의 대상은 `private` 정의뿐이다.
+  Source의 외부 함수를 값으로 쓰면 CPS legalization이 만든, 그 선언을 직접 호출하는
+  `private` `func_ref` adapter가 값이 된다. 함수 값은 closure 표현이며 C 함수
+  포인터가 아니므로, module 밖의 코드가 이를 platform 규약으로 호출하는 것은 어떤
+  계약에도 없다. 기계 규약을 구별하는 target은 이 구분에서 규약을 고르고
+  ([`clif.func_sig`](ir.md#cliffunc_sig-네이티브-호출-계약)), 구별하지 않는 target은
+  아무것도 하지 않는다.
 - **제어 이전의 세 가지 구별:** 빈 결과 목록은 machine stack에 결과가 없다는 뜻일
   뿐이다. Proper tail transfer는 `func.tail_call`/`func.tail_call_indirect` operation
   자체로 표현한다. 기계 수준 noreturn은 `func.unreachable` 같은 명시적 terminator로
@@ -156,9 +163,10 @@ compiler가 값마다 표현을 고른다. 표현 선택은 값 의미론인 [`a
   것은 exact physical signature의 일부로 표현한다. 그래서 직접 정의와
   exact indirect signature 모두에서 같은 계약을 읽을 수 있다. 인코딩은 signature의
   [타입 매개변수 속성](ir.md#타입-매개변수-속성) `tribute.ownership = "consumed"`이며,
-  경계가 module 내부 물리 callable의 모든 입력에 붙인다. Platform `abi`를 가진
-  callable은 표시를 받지 않는다. 표시가 없는 managed 매개변수는 retained 계약을
-  가진다.
+  경계가 module 내부 물리 callable, 곧 `private` 정의의 모든 입력에 붙인다. 간접
+  호출의 signature와 함수 참조의 타입도 `private` 정의를 가리키므로 같은 표시를
+  가진다. 본문 없는 선언과 `public` 정의는 표시를 받지 않는다. 표시가 없는 managed
+  매개변수는 retained 계약을 가진다.
 - **값의 표현:** 출구의 값은 scalar, `heap.box`, `heap.cell`, `tribute_rt.anyref`·`intref`,
   unmanaged 포인터 같은 기계 값이거나 unboxed 타입의 `adt` struct 값이다. Boxed 타입의
   `adt` 값은 box 접근 안에만 있고, 매개변수, 결과, block 인자로는 box가 지난다
@@ -172,7 +180,7 @@ compiler가 값마다 표현을 고른다. 표현 선택은 값 의미론인 [`a
   [runtime layout 식별자](ir.md#runtime-layout-식별자)로 구별한다. Struct 이름, field
   모양, `arrayref` 같은 erased heap 형상을 provenance로 쓰지 않는다.
 - **진입점:** 출구의 root `main`은 bridge 합성이 만든 wrapper다. Hidden 매개변수가
-  없고 결과는 `Nil`이며 platform 규약을 따른다. Body는 root worker 호출 하나로 끝나고,
+  없고 결과는 `Nil`이며 `public` 정의다. Body는 root worker 호출 하나로 끝나고,
   모듈 안에서 이 `main`을 참조하는 곳은 없다. 원래 source `main`은 모든 calling
   convention에서 root worker가 되고, 모듈 안의 참조도 worker로 옮겨 간다. 초기
   evidence와 값 delimiter처럼 source calling convention에 따라 달라지는 부분은
@@ -180,9 +188,11 @@ compiler가 값마다 표현을 고른다. 표현 선택은 값 의미론인 [`a
   이때 runtime 초기화, 종료 코드, sanitizer 초기화처럼 platform 고유 작업만 더하고,
   별도 진입 함수를 만들거나 `main`의 이름을 바꾸지 않는다.
 - **Runtime helper 바인딩:** 출구에서 참조가 남은 bodyless 선언은 명시적 바인딩
-  의도를 가진다. `abi = "C"` 선언은 C linkage이므로 선언의 링크 이름이 곧 바인딩
-  정체성이다. 이는 symbol 철자에서 의미를 추론하는 것이 아니라 FFI 선언이 명시한
-  링크 이름이다. 각 target은 자신이 충족하는 C 바인딩을 명시적으로 선언한다. Native는
+  의도를 가진다. 출구의 본문 없는 선언은 모두 C linkage의 외부 바인딩이고, 선언의
+  링크 이름이 곧 바인딩 정체성이다. 이는 symbol 철자에서 의미를 추론하는 것이 아니라
+  FFI 선언이 명시한 링크 이름이다. 선언이 source의 어떤 외부 함수 ABI에서 왔는지,
+  source `extern "C"` 선언인지 compiler가 만든 runtime helper 선언인지는 출구에서
+  구별하지 않는다. 각 target은 자신이 충족하는 C 바인딩을 명시적으로 선언한다. Native는
   runtime library와 링커가 C 이름을 해석하므로 모든 C 선언을 충족한다고 본다. Wasm은
   target이 구현을 제공하는 runtime helper 목록만 충족하며, 그 목록은 구현과 같은
   곳에서 정의한다. 참조되는 C 선언을 target이 충족하지 못하면 emission이 아니라 경계
@@ -211,7 +221,7 @@ compiler가 값마다 표현을 고른다. 표현 선택은 값 의미론인 [`a
 
 출구 이후에도 보존하는 것:
 
-- 기계 호출 규약, exact signature, 외부 바인딩(`abi`)
+- Exact signature, symbol visibility, 외부 바인딩 선언과 그 링크 이름
 - 표현 선택이 module에 기록한 boxed struct 타입(`heap.boxed_layout`)
 - Object 접근이 layout을 읽는 `heap.box`의 layout, [nominal 선언](tribute-dialects.md#nominal-선언),
   명시적 layout 식별자, ownership/RTTI 입력(매개변수 속성 `tribute.ownership` 포함)과
@@ -234,10 +244,14 @@ unrealized cast, scalar(`core.i32`·`core.i1`·`core.f64`, `tribute_rt.int`·`na
 `bool`·`float`)와 `tribute_rt.anyref` 사이의 unrealized cast, 대상 함수의
 signature와 다른 타입의 `func.constant`, 위의 금지 목록에 든 `adt` 값과 operation도
 위반으로 보고한다. 매개변수 ownership
-계약도 검사한다. `call_conv = "tail"`인 signature의
-입력에 `tribute.ownership = "consumed"`가 없거나, `tribute.ownership` 값이
-`"consumed"`가 아니면 위반이다. Root `main`이 있으면 그것이 매개변수가 없고 결과가
-`Nil`이며 platform 규약을 따르는 정의인지도 검사한다. 위반이 하나라도 있으면
+계약도 검사한다. `private` 정의의 signature, 간접 호출과 간접 tail transfer의
+signature, 함수 참조의 타입은 모든 입력에 `tribute.ownership = "consumed"`가 있어야
+한다. 어느 signature에서든 `tribute.ownership` 값이 `"consumed"`가 아니면 위반이다.
+이 검사는 signature가 놓인 자리로 판단하며, signature 타입만 보고 내부 callable인지
+추론하지 않는다. Module 경계도 검사한다. 본문 없는 선언이나 `public` 정의를 가리키는
+함수 참조, 이들을 대상으로 하거나 `public` 정의 안에 있는 `func.tail_call`, root
+`main`이 아닌 `public` 정의는 위반이다. Root `main`이 있으면 그것이 매개변수가 없고
+결과가 `Nil`인 `public` 정의인지도 검사한다. 위반이 하나라도 있으면
 target dialect lowering에 들어가기 전에 컴파일이 실패한다. 이 검증은 build 구성과 관계없이 항상 수행한다.
 
 ### Unrealized cast

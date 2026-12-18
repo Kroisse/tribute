@@ -837,6 +837,7 @@ impl TerminalFunctions {
         let done_function = func::Func::operands()
             .sym_name(ctx.intern_symbol_text(&done))
             .r#type(done_ty)
+            .sym_visibility(trunk_ir::attr_kind::SymbolVisibility::Private)
             .regions(done_region)
             .build(ctx, location);
         done_function.set_calling_convention(ctx, CallingConvention::Cps);
@@ -866,6 +867,7 @@ impl TerminalFunctions {
         let dispatch_function = func::Func::operands()
             .sym_name(ctx.intern_symbol_text(&dispatch))
             .r#type(dispatch_ty)
+            .sym_visibility(trunk_ir::attr_kind::SymbolVisibility::Private)
             .regions(dispatch_region)
             .build(ctx, location);
         dispatch_function.set_calling_convention(ctx, CallingConvention::Cps);

@@ -49,7 +49,7 @@ fn native_pipeline_ir<'db>(db: &'db dyn salsa::Database, name: &str, code: &str)
 fn assert_shared_cps_contract(ir_text: &str) {
     for required in [
         continuation_frame::NAME_PREFIX,
-        "func.func @\"pkg::main\"",
+        "func.func private @\"pkg::main\"",
         "func.tail_call_indirect",
     ] {
         assert!(
@@ -74,9 +74,9 @@ fn assert_shared_cps_contract(ir_text: &str) {
 fn assert_native_delimiter_contract(ir_text: &str) {
     for required in [
         continuation_frame::NAME_PREFIX,
-        "func.func @__tribute_main",
-        "func.func @__tribute_delimit_done_0",
-        "func.func @__tribute_delimit_unhandled_0",
+        "func.func private @__tribute_main",
+        "func.func private @__tribute_delimit_done_0",
+        "func.func private @__tribute_delimit_unhandled_0",
         "func.tail_call_indirect",
         "func.call @__tribute_main(",
     ] {
@@ -373,7 +373,10 @@ fn shared_pipeline_direct_fn_ability_call(db: &salsa::DatabaseImpl) {
     let ir_text = shared_pipeline_ir(db, "direct_fn.trb", DIRECT_FN_SOURCE);
     assert_shared_cps_contract(&ir_text);
     insta::assert_snapshot!(pipeline_contract_summary(&ir_text, false));
-    assert!(ir_text.contains("func.func @\"pkg::run\""), "{ir_text}");
+    assert!(
+        ir_text.contains("func.func private @\"pkg::run\""),
+        "{ir_text}"
+    );
 }
 
 #[salsa_test]
@@ -382,7 +385,7 @@ fn shared_pipeline_resumptive_op_continuation(db: &salsa::DatabaseImpl) {
     assert_shared_cps_contract(&ir_text);
     insta::assert_snapshot!(pipeline_contract_summary(&ir_text, false));
     assert!(
-        ir_text.contains("func.func @\"pkg::run_state\""),
+        ir_text.contains("func.func private @\"pkg::run_state\""),
         "{ir_text}"
     );
     // The one-shot state is a cell holding its consumed flag.
@@ -394,7 +397,10 @@ fn shared_pipeline_mixed_nested_handler_boundary(db: &salsa::DatabaseImpl) {
     let ir_text = shared_pipeline_ir(db, "mixed_nested.trb", MIXED_NESTED_SOURCE);
     assert_shared_cps_contract(&ir_text);
     insta::assert_snapshot!(pipeline_contract_summary(&ir_text, false));
-    assert!(ir_text.contains("func.func @\"pkg::run_all\""), "{ir_text}");
+    assert!(
+        ir_text.contains("func.func private @\"pkg::run_all\""),
+        "{ir_text}"
+    );
 }
 
 #[salsa_test]

@@ -23,6 +23,7 @@ pub(crate) fn build_extern_func(
         .attr("sym_name", Attribute::String(ctx.intern_str(name)))
         .attr("type", Attribute::Type(func_ty))
         .attr("abi", ctx.string_attr("C"))
+        .attr("sym_visibility", ctx.string_attr("private"))
         .build(ctx);
     ctx.create_op(data)
 }
@@ -31,9 +32,10 @@ pub(crate) fn build_extern_func(
 mod tests {
     use super::*;
     use trunk_ir::Span;
+    use trunk_ir::attr_kind::SymbolVisibility;
     use trunk_ir::callable::{CallableBody, classify_callable_body};
     use trunk_ir::dialect::core;
-    use trunk_ir::ops::DialectType;
+    use trunk_ir::ops::{DialectOp, DialectType};
 
     #[test]
     fn runtime_externs_have_a_signature_and_binding_but_no_body() {
@@ -48,6 +50,10 @@ mod tests {
             Ok(CallableBody::Declaration)
         );
         assert_eq!(ctx.op_attrs(op).get_str("abi"), Some("C"));
+        assert_eq!(
+            func::Func::from_op(&ctx, op).unwrap().sym_visibility(&ctx),
+            SymbolVisibility::Private
+        );
         let signature =
             func::FuncSig::from_type_ref(&ctx, ctx.op_attrs(op).get_type("type").unwrap()).unwrap();
         assert_eq!(signature.inputs(&ctx), &[ptr, i32]);

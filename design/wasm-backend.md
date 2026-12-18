@@ -92,8 +92,8 @@ Shared ability lowering은 `effect.*`를 만들며 Marker field 번호나 closur
 value/control dialect로 낮춘다. Evidence 조회와 확장은
 [evidence runtime 항목](cps-effects.md#handle-evidence-extension--handler-closures)을
 `func.call`로 호출한다. Canonical closure layout은 `heap.unbox_value`와
-`adt.struct_get`으로 풀고, semantic role에 맞게 `func.call_indirect` 또는 `call_conv = "tail"`
-signature의 proper-tail `func.tail_call_indirect`를 만든다. 이 lowering은 `wasm.*`
+`adt.struct_get`으로 풀고, semantic role에 맞게 `func.call_indirect` 또는 proper-tail
+`func.tail_call_indirect`를 만든다. 이 lowering은 `wasm.*`
 operation을 만들지 않고 `tribute.calling_convention`을 읽거나 쓰지 않는다.
 
 Runtime 항목은 다른 source 함수처럼 compile되며, marker와 evidence는 일반 GC
@@ -356,9 +356,9 @@ result matching을 정의한다. Tribute는 다음 경로를 구현한다:
 `func.tail_call_indirect` lowering은 callee table index와 argument를 기존
 `call_indirect`와 같은 순서로 평가하고, callee `func.func_sig`에서 `type_index`를
 결정한다. Tail transfer의 검증은 callee signature의 결과 목록이 둘러싼 함수의
-결과 목록과 호환되는지만 본다. 의미적 호출 규약이나 signature의 `call_conv`로
-판정하지 않는다. Wasm signature는 공통 signature의 입력과 결과 타입만으로 만들어
-지므로 `call_conv`는 `type_index`에 영향을 주지 않는다.
+결과 목록과 호환되는지만 본다. 의미적 호출 규약이나 symbol visibility로
+판정하지 않는다. Wasm에는 별도의 기계 호출 규약이 없고, Wasm signature는 공통
+signature의 입력과 결과 타입만으로 만든다.
 `wasm.return_call_indirect`는 result local을 만들지 않는다. 일반 source-data
 indirect call만 `wasm.call_indirect`를 유지한다.
 
@@ -407,7 +407,7 @@ intrinsic 선언이다. Wasm module은 import가 아닌 모든 function에 code 
 Shared pre-CPS 단계는 managed logical parameter/result를 가진 `extern "C"`도
 trusted/unsafe FFI 선언으로 허용한다. 이는 native ABI나 C linkage를 Wasm에 제공한다는
 뜻이 아니다. Wasm target은 logical signature를 Wasm 타입으로 변환하고, 남은 참조에는
-그 target signature와 호환되는 명시적 import 또는 본문을 요구한다. `abi = "C"`만으로
+그 target signature와 호환되는 명시적 import 또는 본문을 요구한다. 본문 없는 선언이라는 사실만으로
 import나 managed reference adapter를 합성하지 않는다. 바인딩 없는 선언은 미참조일 때만
 emission에서 제외하며, 참조가 남으면 오류다. Native의 borrowed/fresh-owned RC 계약을
 Wasm host ABI로 그대로 적용하지 않으며, 명시적 host 바인딩은 해당 Wasm reference
@@ -432,7 +432,7 @@ Emitter는 malformed를 먼저 거부한 뒤 IR을 수정하지 않는 read-only
 - 살아남은 참조의 목적지는 import-first 인덱싱을 유지한 명시적 `wasm.import_func`의
   `sym_name` 또는 본문 보유 `wasm.func`여야 한다. 그렇지 않으면 bodyless 선언과
   미해결 참조를 각각 정확한 진단으로 구분해 보고한다.
-- 본문이 있는 C 함수와 명시적 import는 그대로 emit된다. `wasm.func`의 `abi`는
+- 본문이 있는 함수와 명시적 import는 그대로 emit된다. `wasm.func`의 다른 속성은
   `wasm.import_func` 바인딩을 대신하지 않으며, 본문 구조 판정에도 참여하지 않는다.
 
 이 처분은 공통 DCE reachability나 인증된 intrinsic 삭제와 별개다. IR을 변경하지
