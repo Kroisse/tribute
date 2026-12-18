@@ -1,7 +1,7 @@
 # TrunkIR Design
 
 TrunkIR is Tribute's central intermediate representation between typed source
-programs and target-specific Wasm or native backends.
+programs and the target-specific backend.
 
 ## Principles
 
@@ -55,7 +55,6 @@ operations.
 | `tribute-control-pre-cps` | frontend 적합성 검사에는 full, 변환 중에는 partial | `tribute_control.*`은 `core.module`, `core.never`와 일반 `core` 값 type, `scf`, `arith`, `adt`, `list`, `tribute_rt`, `tribute_io`와 공존할 수 있다. `func.*`, `closure.*`, `func.func_sig`, `ability.*`, `effect.*`는 illegal이다. |
 | `tribute-control-post-cps` | shared CPS 변환 뒤 partial | `tribute_control` dialect의 모든 operation과 type이 illegal이다. Shared `func.*`, `closure.*`, `func.func_sig`, `ability.*`, `effect.*`, 일반 dialect는 이후 pass를 위해 공존할 수 있다. |
 | `tribute-backend-ready-native` | 목표 최종 코드 생성 계약 | Native 최종 코드 생성 경계는 남아 있는 논리적 제어 표현을 거부하고 대상 연산/타입 및 물리적 함수 호출 규약을 검증해야 한다. |
-| `tribute-backend-ready-wasm` | 목표 최종 코드 생성 계약 | Wasm 최종 코드 생성 경계는 같은 계약을 강제해야 한다. `verify_wasm_backend_ready`는 별개의 부분 검증이다. |
 
 Post-CPS helper는
 `ConversionTarget::new().illegal_dialect("tribute_control")`와 partial
@@ -65,12 +64,10 @@ target이 legal dialect와 operation을 열거해야 한다. `ConversionTarget`�
 operation 적법성만 검사하므로 Tribute whole-IR type walk가 pre-CPS의
 `func.func_sig`/`closure.closure`와 post-CPS의
 `tribute_control.func_sig`를 별도로 거부한다. 최종 코드 생성의
-안전성은 최종 Native/Wasm 코드 생성 경계의 목표 계약이다. 이 계약은 보존된
+안전성은 최종 native 코드 생성 경계의 목표 계약이다. 이 계약은 보존된
 메타데이터를 실제로 생성되는 값 및 함수 시그니처의 입출력 항목과 구분해야 한다.
 이 경계를 만족한다고 선언하는 컴파일 경로는 해당 검증을 코드 생성 전에 수행해야
-한다. 대상별 코드 생성기는 자체 입력 검증을 담당한다. Wasm의
-`verify_wasm_backend_ready`는 `ability.*`와 `effect.*` 제거를 확인하는 중간 단계의
-부분 검증이며, 그 통과만으로 최종 경계의 모든 조건이 충족되지는 않는다. 논리 Unit은
+한다. 대상별 코드 생성기는 자체 입력 검증을 담당한다. 논리 Unit은
 `[core.nil]`이고, 논리 CPS는
 `[core.never]`이며, 최종 물리적 CPS 결과 목록은 `[]`이다.
 Region 소유 operation을
@@ -431,24 +428,23 @@ own structural rules: the region must have one block, the exit must be that
 block's final operation, and a nested structured operation must expose every
 possible entry successor through `RegionBranch`. A `Parent` successor, a
 missing mapping, or an incomplete query leaves a reachable continuation and
-must retain the merge path. The same conservative query is shared with Wasm
-structured lowering; it does not imply arbitrary multi-block or loop CFG
-termination analysis.
+must retain the merge path. The query does not imply arbitrary multi-block or
+loop CFG termination analysis.
 
 이 보수적 판정은 target-independent `StructuredControlAnalysis`가 소유한다.
 분석은 `Analysis` 계약에 따라 IR을 읽기만 하며, 자식에서 부모 순서로 각
 region과 SCF operation의 증명 결과를 저장한다. 부모 판정은 저장된 자식 결과를
 조회하므로 중첩 subtree를 다시 탐색하지 않는다. 증명되지 않은 terminal 성질은
 정상적인 분석 결과이며, interface 오류도 terminal 증거로 사용하지 않는다.
-Wasm switch의 지원 타입이나 target conversion 진단은 분석의 책임이 아니다.
+Target이 지원하는 switch 타입이나 target conversion 진단은 분석의 책임이 아니다.
 중첩 `scf.if`와 `scf.loop`는 결과가 없거나 미사용 `core.never` 결과 하나만
 가지고, 모든 진입 successor region이 terminal이면 그 operation 자체가 terminal이다.
 그 뒤에는 `func.unreachable`이 오므로, region의 종료는 마지막 operation인 그
 `CallableExit`가 증명한다. Loop 본문 자체가 종료되는 경우만 포함하며 `continue` 순환은 증명하지
 않는다.
 
-Native와 Wasm lowering은 phase 범위의 `AnalysisCache`에서 분석을 조회하고,
-각 target의 검증과 변환 결정을 도출한다. Mutation 전에 캐시를 무효화하며,
+Target lowering은 phase 범위의 `AnalysisCache`에서 분석을 조회하고,
+자신의 검증과 변환 결정을 도출한다. Mutation 전에 캐시를 무효화하며,
 rewrite는 원래 operation에 대한 변환 전 결정만 소비한다. 보존성을 증명하지
 않은 다른 pass를 가로질러 이 결정을 재사용하지 않는다.
 
@@ -1088,7 +1084,7 @@ Bodyless 선언 자체는 malformed가 아니다. 시그니처와 외부 바인�
 처분은 각 target이 소유한다. 이 처분은 대상 symbol 삭제 pass나 generic DCE
 reachability와 구분되며 IR을 변경하지 않는다. 구체적인 바인딩 규칙은
 [native 계약](cranelift-backend.md#bodyless-선언의-바인딩)과
-[Wasm 계약](wasm-backend.md#bodyless-선언의-처분)을 따른다.
+[Wasm emitter의 계약](wasm-backend.md#bodyless-선언의-처분)을 따른다.
 
 Symbol 사용 질의는 operation-local이다. Container operation이 직접 symbol 속성을
 갖지 않는다는 사실은 자식 region의 사용을 부정하지 않는다. Symbol 사용을 수집하는
@@ -1570,8 +1566,8 @@ Compiler가 소유하는 runtime 저장 layout은 예약 type 속성 `layout`으
 | --- | --- | --- |
 | `"closure"` | closure base `adt.struct` | convention table 참조 필드 하나로 이루어진 closure 값의 공통 저장. Capture 없는 closure의 저장이기도 하다 |
 | `"closure_captures"` | closure capture `adt.struct` | closure base의 필드 뒤에 capture를 순서대로 둔 closure 저장. `closure_base`가 그 base다 |
-| `"boxed_f64"` | Wasm boxed float `adt.struct` | uniform 참조 자리에 놓이는 `f64` 필드 하나짜리 `Float` 저장 |
-| `"described"` | Wasm `Described` `adt.struct` | descriptor 필드 하나로 이루어진 사용자 struct와 variant의 공통 supertype |
+| `"boxed_f64"` | Wasm emitter의 boxed float `adt.struct` | uniform 참조 자리에 놓이는 `f64` 필드 하나짜리 저장 |
+| `"described"` | Wasm emitter의 `Described` `adt.struct` | descriptor 필드 하나로 이루어진 struct의 공통 supertype |
 
 - 속성은 저장 layout만 나타낸다. 의미 분류를 physical 이름으로 복제하지 않으며,
   같은 의미의 값이라도 저장 layout이 다르면 이 속성으로 구별하지 않는다.
@@ -1583,7 +1579,7 @@ Compiler가 소유하는 runtime 저장 layout은 예약 type 속성 `layout`으
   모양을 가져도 compiler layout으로 취급되지 않는다.
 - Target이 layout의 field 표현을 바꾸는 경우(예: native closure layout 적응)에도
   같은 `layout` 값을 유지한다. Target type 변환은 식별자를 가진 타입을 식별자가
-  없는 erased reference(예: Wasm `arrayref`)로 바꾸지 않는다.
+  없는 erased reference로 바꾸지 않는다.
 - Representation/ABI 경계 이후의 pass는 compiler 소유 layout을 이 속성으로만
   판별한다. Struct 이름, field 모양, element 타입, erased reference 타입으로
   판별하지 않는다. TrunkIR은 값의 의미를 해석하지 않으며, 의미는 이 속성을 정의하는

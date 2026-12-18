@@ -1,11 +1,10 @@
 # Cranelift Backend Architecture
 
 > 이 문서는 Tribute → Native 컴파일 백엔드의 아키텍처를 정의한다.
-> WASM 백엔드 문서는 [wasm-backend.md](wasm-backend.md)를 참조.
 
 ## Overview
 
-Cranelift 백엔드는 WASM 백엔드와 동일한 **lowering/emission 분리**을 따른다:
+Cranelift 백엔드는 **lowering/emission 분리**를 따른다:
 
 1. **타겟 독립적 IR 유지**: trunk-ir는 특정 타겟에 종속되지 않음
 2. **Backend-specific lowering**: `clif.*` dialect은 Cranelift IR의 명령과
@@ -123,17 +122,6 @@ flowchart TB
     intrinsic --> validate --> codegen --> obj --> output
 ```
 
-### WASM 타겟과 비교
-
-| 측면 | WASM | Native |
-| ---- | ---- | ------ |
-| Effect | CPS tail-call handling | CPS tail-call handling |
-| 메모리 | WasmGC (런타임 GC) | Reference Counting |
-| ADT | GC struct/array | 포인터 + load/store |
-| 제어 흐름 | Structured (block/loop/if) | CFG (brif/jump/br_table) |
-| 함수 참조 | funcref + table | 함수 포인터 |
-| 출력 | `.wasm` binary | `.o` object file |
-
 ---
 
 ## `clif.*` Dialect
@@ -151,12 +139,12 @@ operation은 이 dialect에 두지 않는다. 전체 연산 목록은
 낮춘다. Emitter는 모든 `code`를 같은 Cranelift trap으로 내보내므로 object code는
 원인을 구별하지 않는다.
 
-핵심 차이점 (`wasm.*` 대비):
+Dialect의 성격:
 
-- **GC 타입 없음**: struct/array 대신 포인터 + load/store
+- **Aggregate 타입 없음**: struct와 배열은 포인터 + load/store
 - **CFG 기반**: structured control flow 대신 brif/jump/br_table
 - **스택 할당**: stack_slot으로 로컬 메모리 할당 가능
-- **함수 포인터**: funcref 대신 symbol_addr로 함수 주소 획득
+- **함수 포인터**: symbol_addr로 함수 주소 획득
 
 ### Cranelift 정수보다 좁은 정수
 
@@ -559,4 +547,4 @@ stdin의 raw bytes로 빈 줄, partial EOF, EOF, invalid UTF-8을 확인한다.
 ## References
 
 - [Cranelift](https://cranelift.dev/) — Rust로 작성된 코드 생성기
-- [wasm-backend.md](wasm-backend.md) — WASM 백엔드 아키텍처 (대칭 구조)
+- [wasm-backend.md](wasm-backend.md) — TrunkIR의 Wasm dialect와 emitter

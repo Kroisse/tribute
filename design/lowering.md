@@ -78,13 +78,12 @@ lowering may produce `effect.extend`, `effect.dispatch_tail`, and
 `effect.dispatch_cps`; backend-specific lowering must eliminate them before a
 backend-ready full conversion target. Shared passes must not lower these
 operations by inspecting concrete Marker fields or backend closure layouts.
-Both targets map the ABI to calls to the evidence runtime items of
+The target maps the ABI to calls to the evidence runtime items of
 [`std::runtime::evidence`](cps-effects.md#handle-evidence-extension--handler-closures)
 and lower dispatch to evidence lookup and closure unpacking. Ordinary
 source-result calls become `func.call_indirect` and CPS transfers become proper-tail
 `func.tail_call_indirect`. Native dialect lowering turns them into
-`clif.call_indirect` and `clif.return_call_indirect`, and Wasm dialect lowering
-into `wasm.call_indirect` and `wasm.return_call_indirect`.
+`clif.call_indirect` and `clif.return_call_indirect`.
 
 ## Legality Precedence
 
@@ -181,22 +180,22 @@ ExitBoundary        closure storage layout, literal expansion (Bytes and
                     value integrity check, global DCE, canonicalization,
                     boundary exit verification
 ── target dialect lowering ──
-LowerTarget         Wasm or native lowering (next two sections)
+LowerTarget         native lowering (Native Lowering below)
 ```
 
 The [representation/ABI boundary](abi-boundary.md#representationabi-경계)
 spans `EnterTarget` through `ExitBoundary`; every later pass consumes only its
-exit contract. Emission (`emit_wasm`, `emit_native`) is not a stage: the
+exit contract. Emission (`emit_native`) is not a stage: the
 compiler runs it after the stage chain returns. Case pattern lowering is part
 of `ast_to_ir`, not a separate pass.
 
 ## 출력 결정성
 
 같은 compiler binary에 같은 입력(source와 `CompilationConfig`)을 주면 target의
-representation/ABI 경계 출구의 IR text, native object의 바이트, Wasm module의
-바이트가 같다. 새 database에서 compile하든, 다른 process에서 compile하든 결과는
-달라지지 않는다. Native object를 runtime library와 link한 실행 파일은 선택한
-sysroot와 linker에 따라 달라지므로 이 계약에 포함하지 않는다.
+representation/ABI 경계 출구의 IR text와 native object의 바이트가 같다. 새
+database에서 compile하든, 다른 process에서 compile하든 결과는 달라지지 않는다.
+Native object를 runtime library와 link한 실행 파일은 선택한 sysroot와 linker에
+따라 달라지므로 이 계약에 포함하지 않는다.
 
 - Pass는 시간, 메모리 주소, thread 스케줄에 기대어 결정하지 않는다. 최적화
   예산은 시간이 아니라 fuel이나 반복 횟수로 센다.
@@ -205,69 +204,6 @@ sysroot와 linker에 따라 달라지므로 이 계약에 포함하지 않는다
 - 병렬로 계산한 결과는 완료 순서가 아니라 정해진 순서로 합친다.
 
 다른 기계나 OS 사이의 재현성과 source 경로의 정규화는 이 계약에 포함하지 않는다.
-
-## Wasm Lowering
-
-The Wasm pipeline lowers target-independent dialects into `wasm.*` while using
-analysis plans for type indices, function indices, data segments, imports, and
-memory layout.
-
-After the [boundary](#pipeline-order) exit, Wasm dialect lowering runs:
-
-```text
-validate_lowerable_structured_control
-unboxed value scalarization
-heap_references_to_wasm
-convert_builtin_layouts (heap.cell and heap.box included)
-io_to_wasm
-arith_to_wasm
-scf_to_wasm
-convert_signatures
-func_to_wasm
-wasm_func_signature_conversion
-tribute_rt_to_wasm
-const_to_wasm
-adt_to_wasm
-intrinsic_to_wasm
-wasm_lowerer
-convert_struct_layouts
-verify_wasm_backend_ready
-cast legalization + wasm.ref_upcast for reference upcasts + ReconcileUnrealizedCasts
-finalize_wasm_gc_types
-verify_wasm_emission_ready
-```
-
-`wasm-backend-ready` is a partial conversion boundary after dialect lowering.
-It rejects residual `ability.*` and `effect.*` while allowing later-stage
-infrastructure such as unrealized casts. The boundary's Wasm evidence stage
-creates its own runtime helpers and lowers dispatch to ordinary or proper-tail
-indirect calls with explicit exact signatures, so Wasm dialect lowering never
-sees `effect.*`. Final GC indices are assigned only after
-cast conversion and reconciliation; final emission validation rejects any
-remaining `core.unrealized_conversion_cast` and checks the complete module
-before producing a binary.
-
-The lower-level `trunk-ir-wasm-backend` pass group handles target-independent
-dialect conversion:
-
-```text
-arith_to_wasm
-scf_to_wasm
-func_to_wasm
-```
-
-`heap` is a Tribute dialect, so its Wasm lowering belongs to `tribute-passes`,
-not to this pass group. `heap_references_to_wasm` lowers `heap.null` and
-`heap.is_null` to GC reference operations, and `heap.cast` and the boundary
-conversions to casts, and erases the `heap.boxed_layout` records.
-`convert_builtin_layouts` then turns each `heap.box` into
-the GC reference of its layout, which makes those casts identities apart from
-a closure capture cast, and each `heap.cell` into the one-field struct that
-holds its value. `adt_to_wasm` lowers the rest, including `adt` operations on
-boxed values, directly to GC object accesses.
-
-Expected boundary: backend-ready Wasm IR contains `wasm.*` plus explicitly
-allowed infrastructure operations.
 
 ## Native Lowering
 
@@ -318,8 +254,8 @@ does not invalidate its prerequisites. Invalidating all analyses rooted at one
 operation also follows reverse dependencies to other targets. Clearing a cache
 removes results, dependency metadata, and construction state.
 
-Planner-style data, such as data segments, WASI imports, memory layout, or
-native layout metadata, should be represented as immutable plans that can be
+Planner-style data, such as data segments or native layout metadata, should be
+represented as immutable plans that can be
 computed before the pass that consumes them.
 
 ## References

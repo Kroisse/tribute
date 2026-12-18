@@ -8,7 +8,7 @@
 - 외부 입출력을 ability row에서 추적한다.
 - `print`, `print_line`, `read_line`을 일반 함수 API로 제공한다.
 - 런타임 경계인 `Io`와 사용자가 처리할 수 있는 algebraic ability를 구분한다.
-- Native와 Wasm이 같은 source API와 target-independent I/O boundary를 사용한다.
+- Source API와 shared IR의 I/O boundary는 target ABI와 독립이다.
 
 사용자가 정의한 ability로 host 기능을 여는 일반 모델은
 [host-interface.md](host-interface.md)가 정한다.
@@ -102,7 +102,7 @@ fn main() ->{Io} Nil {
 }
 ```
 
-Native와 Wasm entrypoint는 target에 맞는 initial evidence를 만들어 `main`에
+Entrypoint는 target에 맞는 initial evidence를 만들어 `main`에
 전달한다. 현재 representation에서는 empty evidence로
 충분하지만 이를 source-level ABI로 고정하지 않는다. 처리되지 않은 `Throw(Error)`나
 host가 처리할 수 없는 사용자 ability가 남아 있으면 frontend가 backend lowering 전에
@@ -126,7 +126,7 @@ EOF는 runtime failure와 같은 `Throw(Error)` 채널을 사용하므로 반환
 
 ## Runtime Boundary
 
-Public API는 `extern "C"`, WASI import, `__print_line` 같은 target detail을
+Public API는 `extern "C"`, `__print_line` 같은 target detail을
 노출하지 않는다. Shared lowering은 동적 byte를 읽고 쓸 수 있는
 target-independent I/O boundary를 생성한다. Boundary는 `Bytes` 값이 아니라
 [byte 배열](types.md#bytearray)과 범위를 주고받으므로, target은 `Bytes`의 layout을
@@ -157,38 +157,8 @@ wrapper가 배열 전체를 보는 `Bytes`를 만들어
 `tribute_io.*`는 shared IR operation이며 public source symbol이 아니다. Embedded source가
 사용하는 private runtime bridge stub은 frontend lowering에서 이 operation으로 즉시 바뀌고,
 target pipeline 이전에는 제거된다. Shared contract는 target ABI를 포함하지 않으며,
-지원하는 native와 Wasm operation만 각 target boundary에서 완전히 소비된다. Wasm
-`read_line`은 해당 lowering이 구현되기 전까지 지원하지 않으며 검증에서 거부한다.
-
-- Native lowering은 `tribute-runtime`의 stdin/stdout ABI로 변환한다.
-- Wasm lowering은 현재 backend가 지원하는 WASI 또는 custom host import로 변환한다.
-- WASI preview2/component model 전환은 이 source API와 독립적인 후속 backend
-  작업이다.
-
-### Wasm Runtime Boundary
-
-Wasm backend의 `Bytes`는 WasmGC `array i8`과 범위 시작/길이를 field로 가진 표현
-struct의 값이며, 다른 사용자 struct와 같은 GC 타입을 쓴다
-([string.md](string.md#bytes-1)). WASI preview1 `fd_write`의 iovec은 linear
-memory에 있어야 하므로 GC array reference를 직접 전달할 수 없다. 첫 구현은
-instance-local linear scratch buffer를 사용한다.
-
-- 출력할 `Bytes` slice를 GC array에서 scratch buffer로 복사한다.
-- `print_line`은 payload 끝에 `\n` 하나를 붙여 하나의 연속 구간으로 쓴다.
-- iovec과 `nwritten` cell도 compiler가 예약한 linear memory에 둔다.
-- payload가 현재 scratch capacity보다 크면 checked arithmetic으로 필요한 page 수를
-  계산해 memory를 grow한다. 실패는 현재 trap으로 처리한다.
-- `fd_write`가 partial write를 반환하면 iovec의 pointer/length를 갱신하여 남은 구간을
-  다시 쓴다. interrupt는 재시도하고 다른 host failure는 source-level `Throw`로
-  노출하지 않는다.
-- scratch pointer는 동기 host call 동안만 유효하며 host가 보관해서는 안 된다.
-- buffer는 instance 안에서 재사용한다. 현재 실행 모델은 single-threaded이며 threads나
-  reentrant host callback은 별도 정책이 필요하다.
-
-이 선택은 `tribute_io.write`의 target lowering 내부에만 존재한다. 이후 WASI
-preview2/component model이나 custom host import로 교체해도 source API와 shared IR
-boundary는 바뀌지 않는다. Wasm의 public I/O 지원은 동적 출력에 한정하며 `read_line`은
-지원하지 않는다.
+target boundary에서 완전히 소비된다. Native lowering은 `tribute-runtime`의
+stdin/stdout ABI로 변환한다.
 
 ### Native Runtime ABI
 
@@ -223,8 +193,7 @@ Runtime은 Tribute enum, struct, `Bytes`를 직접 생성하지 않으며, 직�
 
 `String` 출력은 rope를 `Bytes` chunk로 순회하거나 flatten하여 처리할 수 있지만,
 source-level `Io` 계약과 target-independent boundary는 어느 표현을 선택하든
-동일해야 한다. Wasm도 문자열 literal뿐 아니라 동적으로 만든 `String`을 출력할
-수 있어야 한다.
+동일해야 한다.
 
 ## Validation
 
@@ -236,4 +205,4 @@ source-level `Io` 계약과 target-independent boundary는 어느 표현을 선�
 - `print`는 개행을 추가하지 않고 `print_line`은 정확히 하나 추가한다.
 - `read_line`은 빈 줄, 마지막 unterminated line, EOF, invalid UTF-8, system error를
   구분한다.
-- Native와 Wasm 모두 동적 `String` I/O를 처리한다.
+- 문자열 literal뿐 아니라 동적으로 만든 `String`의 I/O를 처리한다.
