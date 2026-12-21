@@ -111,7 +111,7 @@ fn generate_native_entrypoint(ctx: &mut IrContext, module: Module, sanitize: boo
 
     if !has_set_args {
         let set_args_op =
-            super::build_extern_func(ctx, loc, SET_ARGS_FN, &[i32_ty, ptr_ty], nil_ty);
+            crate::extern_decl::build_extern_func(ctx, loc, SET_ARGS_FN, &[i32_ty, ptr_ty], nil_ty);
         ctx.insert_op_before(first_block, ctx.block(first_block).ops[0], set_args_op);
     }
     if !has_tribute_init {
