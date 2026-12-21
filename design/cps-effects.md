@@ -49,7 +49,8 @@ main(ev) -> Nil
 ```
 
 `read_line`은 실패 시 `Throw(Error)`를 수행하므로 CPS 규약을 사용한다. 두 번째
-인자는 `Done<R>`과 `Dispatch<R>`를 함께 담은 `ContinuationFrame<R>`다. 논리적
+인자는 `Done<R>`과 `Dispatch<R>`를 함께 담은 `ContinuationFrame<R>`다
+([selection 층](#selection-층)의 기록도 여기에 담긴다). 논리적
 ABI에서 함수와 frame의 transfer target의 control result는 `Never`다. Physical
 lowering은 이를 empty-result callable과 proper tail transfer로 바꾸며 control carrier를
 만들지 않는다.
@@ -1456,6 +1457,7 @@ Handler와 evidence의 연결은 다음과 같다.
 | `resume`의 suffix | 그 resume의 선택을 적용한 것 |
 | 구조적 분기의 suffix | 그대로 |
 | 설치된 handle | 설치의 선택(`mask`)을 적용하고 같은 prompt로 다시 extend한 것 |
+| [Selection 층](#selection-층) | 그 층의 selection을 들어온 evidence로 instantiate한 것 |
 
 설치된 handle의 층은 그 handle이 처리하지 않은 operation이 바깥 handler로 나갔다가
 재개될 때 다시 만들어진다. 재개된 계산이 그 handle 안에 있기 때문이다. 새 층의 arm과

@@ -181,11 +181,14 @@ mod ability {
     ///   syntax of `design/tribute-dialects.md`, "Evidence 선택 속성", and is
     ///   not empty.
     /// - **Meaning:** the result completes where `frame` completes. It is a
-    ///   selection layer (`design/cps-effects.md`, "Selection 층"): when it
-    ///   is resumed, the resumed computation receives the evidence that the
-    ///   selections of every transfer since the frame beneath the layers,
-    ///   the plan of this one last, make of the evidence it is resumed with.
-    ///   The layer of `frame`, if it is one, is not part of the result.
+    ///   selection layer (`design/cps-effects.md`, "Selection 층"): a
+    ///   computation resumed through it receives the plan applied to what
+    ///   `frame` would have given it. That is the evidence the frame beneath
+    ///   the layers is resumed with when `frame` is not a layer, and
+    ///   otherwise the evidence the selection of `frame` makes of it. The
+    ///   layer of `frame`, if it is one, is not part of the result. The
+    ///   operation builds only the frame; the transfer applies the same
+    ///   plan to the evidence it passes.
     /// - **Ownership and value flow:** `frame` is an ordinary SSA use. The
     ///   result holds the completion and the dispatcher beneath the layer
     ///   of `frame`, not `frame` itself.

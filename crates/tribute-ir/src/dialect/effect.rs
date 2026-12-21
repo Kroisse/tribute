@@ -47,36 +47,55 @@ mod effect {
 
     // === Steps of an evidence plan ===
     //
-    // Each step reads on an evidence and on a selection
-    // (`design/cps-effects.md`, "Selection"): on a selection it makes the
-    // selection whose evidence, of any base, is the step applied to the
-    // evidence of its operand. The operand named `evidence` is either.
+    // The operand named `evidence` of each step is an evidence or a
+    // selection, and the step's other value operands and its result have
+    // that type.
 
     /// Remove the top handler of one ability from the evidence, exposing the
     /// handler it shadows.
+    ///
+    /// On a selection, the result is the selection that removes that
+    /// handler from the evidence its operand selects
+    /// (`design/cps-effects.md`, "Selection").
     #[flags(Pure)]
     #[asm_format(ability evidence attr_dict ":" type(result))]
     fn mask<E: Selectable>(ability: Attr<SymbolRef>, evidence: Value<E>) -> Value<E> {}
 
     /// Push a copy of the top handler of one ability onto the evidence.
+    ///
+    /// On a selection, the result is the selection that pushes that copy
+    /// onto the evidence its operand selects (`design/cps-effects.md`,
+    /// "Selection").
     #[flags(Pure)]
     #[asm_format(ability evidence attr_dict ":" type(result))]
     fn dup<E: Selectable>(ability: Attr<SymbolRef>, evidence: Value<E>) -> Value<E> {}
 
     /// The evidence of the row tail `index` of the callable that received
     /// `evidence`, or `evidence` itself when it holds no such row tail.
+    ///
+    /// On a selection, the result is the selection attached to that row
+    /// tail, or the one that follows the row tail from the operand's base;
+    /// it selects the row tail's evidence wherever the evidence the operand
+    /// selects holds that row tail (`design/cps-effects.md`, "Selection").
     #[flags(Pure)]
     #[asm_format(evidence attr_dict_bare ":" type(result))]
     fn tail<E: Selectable>(index: Attr<u32>, evidence: Value<E>) -> Value<E> {}
 
     /// Set the evidence of the row tail `index` that a callee receives with
     /// `evidence`.
+    ///
+    /// On a selection, `tail` is a selection and the result attaches it to
+    /// that row tail (`design/cps-effects.md`, "Selection").
     #[flags(Pure)]
     #[asm_format(evidence "," tail attr_dict_bare ":" type(result))]
     fn with_tail<E: Selectable>(index: Attr<u32>, evidence: Value<E>, tail: Value<E>) -> Value<E> {}
 
     /// Push the top handler that `source` holds for one ability onto
     /// `evidence`.
+    ///
+    /// On a selection, `source` is a selection and the result pushes the
+    /// top handler of the evidence `source` selects
+    /// (`design/cps-effects.md`, "Selection").
     #[flags(Pure)]
     #[asm_format(ability evidence "," source attr_dict ":" type(result))]
     fn push<E: Selectable>(
