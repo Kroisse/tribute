@@ -1,10 +1,10 @@
 //! Declarations of external C functions that passes share.
 
-use trunk_ir::OperationDataBuilder;
+use trunk_ir::attr_kind::SymbolVisibility;
 use trunk_ir::context::IrContext;
 use trunk_ir::dialect::func;
 use trunk_ir::refs::{OpRef, TypeRef};
-use trunk_ir::types::{Attribute, Location};
+use trunk_ir::types::Location;
 
 /// Build a bodyless extern `func.func` declaration with `abi = "C"`.
 ///
@@ -19,20 +19,21 @@ pub(crate) fn build_extern_func(
 ) -> OpRef {
     let func_ty = func::func_sig(ctx, params.iter().copied(), [result]).as_type_ref();
 
-    let data = OperationDataBuilder::new(loc, "func.func")
-        .attr("sym_name", Attribute::String(ctx.intern_str(name)))
-        .attr("type", Attribute::Type(func_ty))
-        .attr("abi", ctx.string_attr("C"))
-        .attr("sym_visibility", ctx.string_attr("private"))
-        .build(ctx);
-    ctx.create_op(data)
+    let function = func::Func::operands()
+        .sym_name(ctx.intern_str(name))
+        .r#type(func_ty)
+        .sym_visibility(SymbolVisibility::Private)
+        .regions(None)
+        .build(ctx, loc);
+    let abi = ctx.string_attr("C");
+    ctx.op_attrs_mut(function.op_ref()).insert("abi", abi);
+    function.op_ref()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use trunk_ir::Span;
-    use trunk_ir::attr_kind::SymbolVisibility;
     use trunk_ir::callable::{CallableBody, classify_callable_body};
     use trunk_ir::dialect::core;
     use trunk_ir::ops::{DialectOp, DialectType};
@@ -50,12 +51,9 @@ mod tests {
             Ok(CallableBody::Declaration)
         );
         assert_eq!(ctx.op_attrs(op).get_str("abi"), Some("C"));
-        assert_eq!(
-            func::Func::from_op(&ctx, op).unwrap().sym_visibility(&ctx),
-            SymbolVisibility::Private
-        );
-        let signature =
-            func::FuncSig::from_type_ref(&ctx, ctx.op_attrs(op).get_type("type").unwrap()).unwrap();
+        let function = func::Func::from_op(&ctx, op).unwrap();
+        assert_eq!(function.sym_visibility(&ctx), SymbolVisibility::Private);
+        let signature = func::FuncSig::from_type_ref(&ctx, function.r#type(&ctx)).unwrap();
         assert_eq!(signature.inputs(&ctx), &[ptr, i32]);
         assert_eq!(signature.results(&ctx), &[ptr]);
     }
