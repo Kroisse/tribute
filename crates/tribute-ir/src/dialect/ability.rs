@@ -169,6 +169,31 @@ mod ability {
     {
     }
 
+    /// Frame that a frame-passing transfer with a selection hands on in
+    /// place of `frame`.
+    ///
+    /// ```text
+    /// %g = ability.selected_frame %f {evidence_plan = [...]} : !ability.frame<R>
+    /// ```
+    ///
+    /// - **Shape:** `frame` is an `ability.frame<R>` and the result has the
+    ///   same type. `evidence_plan` is the selection of the transfer, in the
+    ///   syntax of `design/tribute-dialects.md`, "Evidence 선택 속성", and is
+    ///   not empty.
+    /// - **Meaning:** the result completes where `frame` completes. It is a
+    ///   selection layer (`design/cps-effects.md`, "Selection 층"): when it
+    ///   is resumed, the resumed computation receives the evidence that the
+    ///   selections of every transfer since the frame beneath the layers,
+    ///   the plan of this one last, make of the evidence it is resumed with.
+    ///   The layer of `frame`, if it is one, is not part of the result.
+    /// - **Ownership and value flow:** `frame` is an ordinary SSA use. The
+    ///   result holds the completion and the dispatcher beneath the layer
+    ///   of `frame`, not `frame` itself.
+    /// - **Location:** the span of the transfer the frame is built for.
+    #[verify]
+    #[asm_format(frame attr_dict_bare ":" type(result))]
+    fn selected_frame<F: Frame>(evidence_plan: Attr<[EvidenceStep]>, frame: Value<F>) -> Value<F> {}
+
     /// Deliver `value` to the frame's completion.
     ///
     /// ```text
@@ -560,6 +585,48 @@ impl trunk_ir::type_constraint::TypeConstraint for Evidence {
             exact: false,
             projections: &[],
             matches: is_evidence_shaped,
+            project: |_, _, _| None,
+            fixed: None,
+        };
+}
+
+/// Whether `ty` is a value of the runtime's selection: its layout is the
+/// nominal struct at the canonical path of
+/// [`SELECTION`](crate::runtime_items::evidence::SELECTION), which is the
+/// identity of a runtime item.
+pub fn is_selection_shaped(ctx: &IrContext, ty: TypeRef) -> bool {
+    let path = crate::runtime_items::evidence::SELECTION;
+    crate::dialect::adt::nominal_name(ctx, ty)
+        .is_some_and(|name| name.split("::").eq(path.iter().copied()))
+}
+
+/// A value of the runtime's selection type (`design/cps-effects.md`,
+/// "Selection").
+pub struct Selection;
+
+impl trunk_ir::type_constraint::TypeConstraint for Selection {
+    const DESC: &'static trunk_ir::type_constraint::ConstraintDesc =
+        &trunk_ir::type_constraint::ConstraintDesc {
+            name: "Selection",
+            exact: false,
+            projections: &[],
+            matches: is_selection_shaped,
+            project: |_, _, _| None,
+            fixed: None,
+        };
+}
+
+/// What a step of an evidence plan reads: an evidence, or a selection
+/// (`design/cps-effects.md`, "Selection").
+pub struct Selectable;
+
+impl trunk_ir::type_constraint::TypeConstraint for Selectable {
+    const DESC: &'static trunk_ir::type_constraint::ConstraintDesc =
+        &trunk_ir::type_constraint::ConstraintDesc {
+            name: "Evidence or Selection",
+            exact: false,
+            projections: &[],
+            matches: |ctx, ty| is_evidence_shaped(ctx, ty) || is_selection_shaped(ctx, ty),
             project: |_, _, _| None,
             fixed: None,
         };

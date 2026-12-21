@@ -7,7 +7,7 @@ use trunk_ir::dialect::func;
 use trunk_ir::ops::DialectType;
 use trunk_ir::refs::{TypeRef, ValueRef};
 
-use super::{Frame, Handle, SuffixFrame, is_evidence_shaped};
+use super::{Frame, Handle, SelectedFrame, SuffixFrame, is_evidence_shaped};
 use crate::dialect::tribute_control::{
     EvidencePlanSite, HandlerBinding, OperationKind, verify_evidence_plan,
 };
@@ -121,6 +121,16 @@ fn frame_result(ctx: &IrContext, ty: TypeRef) -> Option<TypeRef> {
 }
 
 impl trunk_ir::ops::Verify for SuffixFrame {
+    fn verify(&self, ctx: &IrContext) -> Result<(), trunk_ir::ops::VerificationError> {
+        Ok(verify_evidence_plan(
+            ctx,
+            self.op_ref(),
+            EvidencePlanSite::Source,
+        )?)
+    }
+}
+
+impl trunk_ir::ops::Verify for SelectedFrame {
     fn verify(&self, ctx: &IrContext) -> Result<(), trunk_ir::ops::VerificationError> {
         Ok(verify_evidence_plan(
             ctx,

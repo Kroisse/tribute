@@ -770,9 +770,9 @@ convention은 dialect contract에 포함되지 않는다.
 
 CPS legalization과 frame 펼치기 사이의 계약이다. 펼치기의 의미와 pipeline 위치는
 [cps-effects.md](cps-effects.md#abstract-continuation-frames)를 따른다. 표면은
-`ability.frame<R>` type과 `ability.suffix_frame`, `ability.exit`,
-`ability.handle`, `ability.perform`, `ability.abort`, `ability.delimit`
-operation이며, 각각의 형상은
+`ability.frame<R>` type과 `ability.suffix_frame`, `ability.selected_frame`,
+`ability.exit`, `ability.handle`, `ability.perform`, `ability.abort`,
+`ability.delimit` operation이며, 각각의 형상은
 [`ability` dialect 선언](../crates/tribute-ir/src/dialect/ability.rs)이 정한다.
 
 - **`effect.delimit`:** Frame 펼치기가 `ability.delimit`을 같은 operand와 결과를
@@ -1293,7 +1293,8 @@ Object는 두 종류다. `heap.box`가 가리키는 object는 만든 뒤 내용�
   정한다.
 - `heap.box<L>`은 null이 아니다. `nullable` 타입 속성을 가진 box만 null 값을 가지며,
   `core.ref`의 `nullable`과 같다. 소스 값은 null이 아니므로 null은 compiler가 만든
-  표현(native `List`의 빈 node)만 쓴다. `heap.null`은 nullable box의 null을 만들고
+  표현(native `List`의 빈 node, selection 층이 아닌 `ContinuationFrame<R>`의
+  `selected` 필드)만 쓴다. `heap.null`은 nullable box의 null을 만들고
   `heap.is_null`은 nullable box를 판별한다. Retain과 release는 null에 대해 아무 일도
   하지 않는다. Non-null box는 `heap.cast`로 같은 layout의 nullable box가 되며, 반대
   방향은 `heap.is_null`로 null이 아님을 판별한 뒤의 `heap.cast`다.

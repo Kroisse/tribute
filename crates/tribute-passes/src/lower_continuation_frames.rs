@@ -4,7 +4,8 @@
 //! `ability.frame<R>` becomes the nominal frame reference of `R`, and
 //! `ability.suffix_frame` and `ability.exit` expand into the done adapter,
 //! dispatch adapter factory, and frame struct, or the transfer to the frame's
-//! `Done<R>`. `ability.handle` expands into the handle layer's factories and
+//! `Done<R>`. `ability.selected_frame` expands into the frame of a selection
+//! layer and the factory of its dispatcher. `ability.handle` expands into the handle layer's factories and
 //! its `ability.handle_dispatch` delimiter, and `ability.perform` and
 //! `ability.abort` into `effect.dispatch_cps` through the frame's dispatcher.
 
@@ -33,10 +34,12 @@ use crate::tribute_control_to_cps::TributeControlToCpsError;
 
 mod handle_layer;
 mod perform;
+mod selection_layer;
 mod suffix_layer;
 
 use handle_layer::{ExpandHandles, number_handles};
 use perform::ExpandDispatches;
+use selection_layer::{ExpandSelectedFrames, build_selection_layers};
 use suffix_layer::{ExpandExits, ExpandSuffixFrames, SuffixExpansion, build_dispatch_adapters};
 
 /// Pass-manager wrapper of [`lower_continuation_frames`].
@@ -91,12 +94,17 @@ pub fn lower_continuation_frames(
             .collect(),
     );
     let adapters = build_dispatch_adapters(ctx, module, module_block, &frames)?;
+    let layers = build_selection_layers(ctx, module, module_block, &frames)?;
     let suffix_expansion = SuffixExpansion {
         frames: frames.clone(),
         adapters,
     };
     PatternApplicator::new(TypeConverter::new())
         .add_pattern(ExpandSuffixFrames(&suffix_expansion))
+        .add_pattern(ExpandSelectedFrames {
+            frames: &suffix_expansion.frames,
+            layers: &layers,
+        })
         .add_pattern(ExpandExits(&suffix_expansion))
         .add_pattern(ExpandHandles {
             frames: frames.clone(),
@@ -434,6 +442,7 @@ fn reject_abstract_frames(ctx: &IrContext, module: Module) -> Result<(), Tribute
             }
         }
         let operation = ability::SuffixFrame::matches(ctx, op)
+            || ability::SelectedFrame::matches(ctx, op)
             || ability::Exit::matches(ctx, op)
             || ability::Handle::matches(ctx, op)
             || ability::Perform::matches(ctx, op)
@@ -672,6 +681,17 @@ mod tests {
                 .count()
         };
         assert_eq!((calls(0), calls(1)), (3, 2), "{printed}");
+    }
+
+    #[test]
+    fn a_selected_frame_records_its_selection_over_the_dispatcher_beneath() {
+        let printed = lowered(
+            ", %outer: !frame",
+            r#"    %a = ability.selected_frame %outer {evidence_plan = [{mask = @State}]} : !frame
+    %b = ability.selected_frame %a {evidence_plan = [{dup = @State}]} : !frame
+    func.unreachable"#,
+        );
+        insta::assert_snapshot!(printed);
     }
 
     #[test]

@@ -70,6 +70,8 @@ pub struct SelectedLayer {
     /// The frame's `selected` field: a nullable box of `layout`, null in a
     /// frame that is not a selection layer.
     pub field: TypeRef,
+    /// The runtime's selection type, the layout's first field.
+    pub selection: TypeRef,
 }
 
 impl SelectedLayer {
@@ -93,7 +95,11 @@ impl SelectedLayer {
             .intern(ctx)
             .expect("a struct layout has a box")
             .as_type_ref();
-        Self { layout, field }
+        Self {
+            layout,
+            field,
+            selection,
+        }
     }
 
     /// Read the layer from the layout of the frame `frame`.
@@ -101,10 +107,14 @@ impl SelectedLayer {
         let field = *adt::Struct::from_type_ref(ctx, frame)?
             .fields(ctx)
             .get(field::SELECTED as usize)?;
-        let boxed = heap::Box::from_type_ref(ctx, field)?;
+        let layout = heap::Box::from_type_ref(ctx, field)?.layout(ctx);
+        let selection = *adt::Struct::from_type_ref(ctx, layout)?
+            .fields(ctx)
+            .get(Self::SELECTION as usize)?;
         Some(Self {
-            layout: boxed.layout(ctx),
+            layout,
             field,
+            selection,
         })
     }
 }

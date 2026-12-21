@@ -10,7 +10,8 @@ use trunk_ir::dialect::core::I32;
 use trunk_ir::op_flag::{Pure, Terminator};
 use trunk_ir::op_interface::CallableExit;
 
-use super::ability::{CpsClosure, Evidence};
+use super::ability::{CpsClosure, Evidence, Selectable, Selection};
+use super::tribute_control::{EvidencePlanSite, EvidenceStep, verify_evidence_plan};
 use super::tribute_rt::Anyref;
 use crate::continuation_frame::FrameRef;
 
@@ -44,39 +45,99 @@ mod effect {
     ) -> Value<E> {
     }
 
+    // === Steps of an evidence plan ===
+    //
+    // Each step reads on an evidence and on a selection
+    // (`design/cps-effects.md`, "Selection"): on a selection it makes the
+    // selection whose evidence, of any base, is the step applied to the
+    // evidence of its operand. The operand named `evidence` is either.
+
     /// Remove the top handler of one ability from the evidence, exposing the
     /// handler it shadows.
     #[flags(Pure)]
     #[asm_format(ability evidence attr_dict ":" type(result))]
-    fn mask<E: Evidence>(ability: Attr<SymbolRef>, evidence: Value<E>) -> Value<E> {}
+    fn mask<E: Selectable>(ability: Attr<SymbolRef>, evidence: Value<E>) -> Value<E> {}
 
     /// Push a copy of the top handler of one ability onto the evidence.
     #[flags(Pure)]
     #[asm_format(ability evidence attr_dict ":" type(result))]
-    fn dup<E: Evidence>(ability: Attr<SymbolRef>, evidence: Value<E>) -> Value<E> {}
+    fn dup<E: Selectable>(ability: Attr<SymbolRef>, evidence: Value<E>) -> Value<E> {}
 
     /// The evidence of the row tail `index` of the callable that received
     /// `evidence`, or `evidence` itself when it holds no such row tail.
     #[flags(Pure)]
     #[asm_format(evidence attr_dict_bare ":" type(result))]
-    fn tail<E: Evidence>(index: Attr<u32>, evidence: Value<E>) -> Value<E> {}
+    fn tail<E: Selectable>(index: Attr<u32>, evidence: Value<E>) -> Value<E> {}
 
     /// Set the evidence of the row tail `index` that a callee receives with
     /// `evidence`.
     #[flags(Pure)]
     #[asm_format(evidence "," tail attr_dict_bare ":" type(result))]
-    fn with_tail<E: Evidence>(index: Attr<u32>, evidence: Value<E>, tail: Value<E>) -> Value<E> {}
+    fn with_tail<E: Selectable>(index: Attr<u32>, evidence: Value<E>, tail: Value<E>) -> Value<E> {}
 
     /// Push the top handler that `source` holds for one ability onto
     /// `evidence`.
     #[flags(Pure)]
     #[asm_format(ability evidence "," source attr_dict ":" type(result))]
-    fn push<E: Evidence>(
+    fn push<E: Selectable>(
         ability: Attr<SymbolRef>,
         evidence: Value<E>,
         source: Value<E>,
     ) -> Value<E> {
     }
+
+    // === Selections ===
+
+    /// The selection that makes of a base evidence that evidence itself.
+    ///
+    /// ```text
+    /// %s = effect.base_selection : !Selection
+    /// ```
+    #[flags(Pure)]
+    #[asm_format(attr_dict_bare ":" type(result))]
+    fn base_selection() -> Value<impl Selection> {}
+
+    /// The selection that makes the empty evidence of any base: what a
+    /// `fresh` step starts from, read on a selection.
+    ///
+    /// ```text
+    /// %s = effect.empty_selection : !Selection
+    /// ```
+    #[flags(Pure)]
+    #[asm_format(attr_dict_bare ":" type(result))]
+    fn empty_selection() -> Value<impl Selection> {}
+
+    /// `selection` followed by the steps of `evidence_plan`.
+    ///
+    /// ```text
+    /// %t = effect.selection_after %s {evidence_plan = [{mask = @State}]} : !Selection
+    /// ```
+    ///
+    /// - **Shape:** `evidence_plan` is a selection in the syntax of
+    ///   `design/tribute-dialects.md`, "Evidence 선택 속성", and is not
+    ///   empty.
+    /// - **Meaning:** the evidence the result makes of a base evidence is
+    ///   the plan applied to the evidence `selection` makes of it.
+    /// - **Lowering:** `resolve_evidence` replaces the operation with the
+    ///   steps of the plan on `selection`, as it replaces the plan of a
+    ///   call with the steps on its evidence.
+    #[flags(Pure)]
+    #[verify]
+    #[asm_format(selection attr_dict_bare ":" type(result))]
+    fn selection_after<S: Selection>(
+        evidence_plan: Attr<[EvidenceStep]>,
+        selection: Value<S>,
+    ) -> Value<S> {
+    }
+
+    /// The evidence `selection` makes of the base evidence `evidence`.
+    ///
+    /// ```text
+    /// %selected = effect.instantiate %s, %ev : !Evidence
+    /// ```
+    #[flags(Pure)]
+    #[asm_format(selection "," evidence attr_dict_bare ":" type(result))]
+    fn instantiate<E: Evidence>(selection: Value<impl Selection>, evidence: Value<E>) -> Value<E> {}
 
     /// Dispatch a tail-resumptive `fn` ability operation.
     ///
@@ -141,6 +202,16 @@ mod effect {
     where
         C: CpsClosure<Inputs = (Evidence, F)>,
     {
+    }
+}
+
+impl trunk_ir::ops::Verify for SelectionAfter {
+    fn verify(&self, ctx: &trunk_ir::IrContext) -> Result<(), trunk_ir::ops::VerificationError> {
+        Ok(verify_evidence_plan(
+            ctx,
+            self.op_ref(),
+            EvidencePlanSite::Source,
+        )?)
     }
 }
 

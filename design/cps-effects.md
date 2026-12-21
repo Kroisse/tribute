@@ -953,6 +953,7 @@ completion과 handler arm이 어떤 closure인지, 각 transfer가 어떤 eviden
 | --- | --- |
 | `ability.frame<R>` | 답 타입이 `R`인 불투명한 `ContinuationFrame<R>` |
 | `ability.suffix_frame` | suffix completion으로 들어가는 frame. 바깥 frame을 감싼다 |
+| `ability.selected_frame` | 선택을 가진 transfer가 받은 frame 대신 넘기는 [selection 층](#selection-층)의 frame |
 | `ability.exit` | frame의 `Done<R>`로 값을 이전한다 |
 | `ability.handle` | handle 층을 설치하고 body에 그 층의 frame을 준다 |
 | `ability.perform`, `ability.abort` | frame의 dispatcher로 operation을 보낸다 |
@@ -977,10 +978,13 @@ CPS legalization은 이 표면으로 다음을 표현한다.
 펼친다. 각 operation은 자기 operand와 속성만으로 펼치며 다른 frame이나 source IR을
 다시 보지 않는다.
 
-- `ability.frame<R>`는 `Done<R>`와 `Dispatch<R>`를 담은 nominal
-  `ContinuationFrame<R>` layout이 된다. Signature, closure type, block argument,
-  타입 속성을 함께 바꾼다. Layout 이름은 module을 걷는 순서로 정하며 의미를 갖지
-  않는다.
+- `ability.frame<R>`는 `Done<R>`, `Dispatch<R>`, 그리고 [selection 층](#selection-층)의
+  기록 `Selected<R>`의 nullable box를 담은 nominal `ContinuationFrame<R>` layout이
+  된다. Signature, closure type, block argument, 타입 속성을 함께 바꾼다. Layout
+  이름은 module을 걷는 순서로 정하며 의미를 갖지 않는다. Selection 층이 아닌 frame은
+  셋째 필드가 null이다.
+- `ability.selected_frame`은 [selection 층](#selection-층)의 frame이 된다. Frame
+  타입마다 그 층의 dispatcher를 만드는 factory 하나를 둔다.
 - `ability.suffix_frame`은 [재개된 frame](#row-directed-evidence) 규칙의 suffix 층이다.
   `Done`은 frame을 만든 evidence와 바깥 frame으로 suffix를 실행한다. `Dispatch`는
   operation을 바깥 frame의 dispatcher로 넘기고, 재개되면 재개 시점의 evidence와
@@ -1561,6 +1565,61 @@ instantiate(p(σ), ev) = p(instantiate(σ, ev))
 `push`의 `source`로 읽거나 붙이지 않은 칸을 `tail`하는 것은 없는 ability를 읽는 것과
 같은 compiler bug이며 `trap_missing_ability`로 끝난다.
 
+IR에서 선택의 단계(`effect.mask`, `effect.dup`, `effect.tail`, `effect.with_tail`,
+`effect.push`)는 evidence와 selection을 모두 받는다. Selection을 받은 단계는
+selection을 내며 `source`와 `tail` operand도 selection이다. `effect.base_selection`은
+`unchanged`, `effect.empty_selection`은 `empty`, `effect.instantiate`는
+`instantiate`다. `effect.selection_after`는 selection 하나와 `evidence_plan`을 받아 그
+selection 뒤에 plan을 적용한 selection을 낸다. `resolve_evidence`는 호출의
+`evidence_plan`을 푸는 것과 같은 방법으로 이를 selection 위의 단계로 풀며, `fresh`는
+`effect.empty_selection`이 된다. Target evidence lowering은 selection 위의 단계를
+`std::runtime::evidence::Selection`의 같은 이름 함수 호출로 낮춘다.
+
+<!-- markdownlint-disable-next-line MD033 -->
+<a id="selection-층"></a>
+
+#### Selection 층
+
+Suffix 층은 자기 suffix를 가진 transfer의 선택을 재개 경로에서 다시 적용한다. 받은
+frame을 그대로 넘기는 transfer는 suffix가 없으므로 그 선택을 **selection 층**이
+맡는다. Selection 층은 completion을 더하지 않는 frame이며, 자기를 거쳐 재개되는
+계산에 줄 evidence만 바꾼다.
+
+```text
+ContinuationFrame<R> = { done: Done<R>, dispatch: Dispatch<R>, selected: Selected<R>? }
+Selected<R>          = { selection: Selection, beneath: Dispatch<R> }
+```
+
+`selected`가 null이 아닌 frame이 selection 층이다. `selection`은 층 아래의 frame이
+받는 evidence를 base로, 이 층을 거쳐 재개되는 계산이 받을 evidence를 적은 것이다.
+`beneath`는 층 아래 frame의 dispatcher다.
+
+`ability.selected_frame`은 frame `F`와 선택 `p`에서 다음 frame을 만든다.
+
+```text
+(σ, beneath) = F.selected가 null이면 (unchanged, F.dispatch)
+               아니면               (F.selected.selection, F.selected.beneath)
+σ' = p(σ)
+F' = { done: F.done, dispatch: selected_dispatch(σ', beneath), selected: { σ', beneath } }
+```
+
+`F`가 이미 selection 층이면 `F'`은 `F`를 감싸지 않고 `F`의 selection을 이어 쓴다.
+따라서 frame을 넘기는 transfer가 선택을 가지고 되풀이되어도 층은 하나이고,
+dispatcher를 거치는 단계 수가 늘지 않는다. `σ'`의 크기는
+[Selection](#selection)의 규칙을 따른다.
+
+`selected_dispatch(σ, beneath)`는 operation을 `beneath`로 넘기되 resumption을 바꿔
+넘긴다. 바꾼 resumption은 재개될 때 받은 evidence `s`와 frame `G`로 층을 다시 만들고
+원래 resumption을 부른다.
+
+```text
+G' = { done: G.done, dispatch: selected_dispatch(σ, G.dispatch), selected: { σ, G.dispatch } }
+resume(instantiate(σ, s), G', value)
+```
+
+`s`와 `G`는 층 아래의 frame이 재개되며 받은 것이므로 `σ`의 base는 `s`다. Selection
+층은 `Done`을 바꾸지 않는다. 완료는 층 아래 frame의 `Done`으로 곧바로 간다.
+
 ### `ability.handle_dispatch`
 
 `ability.handle_dispatch`는 `lower_continuation_frames`가 `ability.handle`과 handle
@@ -1617,10 +1676,17 @@ Operations:
 - `effect.dispatch_tail(evidence, payload) { ability, op_name } -> result`
 - `effect.dispatch_cps(evidence, dispatch, resume, payload)
   { ability, op_name, answer_type } -> ()`
+- `effect.base_selection() -> selection`, `effect.empty_selection() -> selection`
+- `effect.selection_after(selection) { evidence_plan } -> selection`
+- `effect.instantiate(selection, evidence) -> evidence`
 
 Rules:
 
-- Every `evidence`, `outer`, `tail`, and `source` operand has the evidence
+- The `evidence`, `tail`, and `source` operands of `effect.mask`,
+  `effect.dup`, `effect.tail`, `effect.with_tail`, and `effect.push` are
+  either all evidence or all [selections](#selection), and the result has
+  the type of the `evidence` operand.
+- Every other `evidence`, `outer`, `tail`, and `source` operand has the evidence
   type, and an evidence result has the type of its `evidence` operand.
   `prompt_tag` is `core.i32`, and each dispatch `payload` and the
   `effect.dispatch_tail` result are `tribute_rt.anyref`. The operation schemas
@@ -1655,7 +1721,9 @@ WasmGC도 같은 shared middle-end와 evidence lowering을 사용한다. Evidenc
 lowering(`evidence_lowering`)은 target과 무관한 pass로, representation/ABI 경계
 안에서 두 target의 `effect.*`를 같은 구조로 낮춘다.
 `effect.extend`, `effect.mask`, `effect.dup`, `effect.tail`,
-`effect.with_tail`, `effect.push`는 각각 같은 이름의 runtime 항목 호출이 되고,
+`effect.with_tail`, `effect.push`는 각각 같은 이름의 runtime 항목 호출이 되고
+([selection](#selection) 위의 단계와 selection operation은
+`std::runtime::evidence::Selection`의 항목 호출이 된다),
 `effect.dispatch_tail` / `effect.dispatch_cps`는 `lookup_tr` / `lookup` 호출, closure
 field 접근, `func.call_indirect` 또는 proper-tail `func.tail_call_indirect`가 된다.
 Wasm dialect lowering이 이를 `wasm.call_indirect` /

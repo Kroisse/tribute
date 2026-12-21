@@ -6,6 +6,7 @@
 //! runs on the native and Wasm targets.
 
 use crate::common::assert_output_on_both_targets;
+use crate::selection_layer::assert_output_with_selection_layers;
 
 const PRELUDE: &str = r#"use std::io::{Io, print_line}
 
@@ -27,8 +28,12 @@ fn show(n: Int) ->{Io} Nil {
 }
 "#;
 
+/// Each program also runs with the selection of every suffix frame moved to
+/// a selection layer, which must not change what it prints.
 fn assert_program(name: &str, body: &str, expected: &str) {
-    assert_output_on_both_targets(name, &format!("{PRELUDE}{body}"), expected);
+    let code = format!("{PRELUDE}{body}");
+    assert_output_on_both_targets(name, &code, expected);
+    assert_output_with_selection_layers(name, &code, expected);
 }
 
 /// A handler installed by an effect-polymorphic function does not handle the

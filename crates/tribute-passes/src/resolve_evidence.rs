@@ -5,7 +5,8 @@
 //! replaces each delimiter body evidence argument with its extended evidence.
 //! It also turns each `evidence_plan` selection into `effect.mask`,
 //! `effect.dup`, `effect.tail`, `effect.push`, or
-//! `effect.with_tail` on the evidence the operation passes.
+//! `effect.with_tail` on the evidence the operation passes, and the plan of
+//! each `effect.selection_after` into the same steps on its selection.
 
 use itertools::Itertools;
 use std::error::Error;
@@ -224,7 +225,8 @@ fn take_evidence_plan(
 /// Apply a selection to `evidence` before `op`, returning the selected evidence.
 ///
 /// `push` and the plans of `tails` read the evidence the selection starts
-/// from.
+/// from. `evidence` is an evidence or a selection, and every step is built
+/// on the same kind.
 fn apply_evidence_plan(
     ctx: &mut IrContext,
     block: BlockRef,
@@ -259,10 +261,18 @@ fn apply_evidence_plan(
                 stack_op(ctx, (tail.op_ref(), tail.result(ctx)))
             }
             EvidenceStep::Fresh => {
-                let fresh = effect::InitialEvidence::operands()
-                    .results(ctx.value_ty(evidence))
-                    .build(ctx, location);
-                stack_op(ctx, (fresh.op_ref(), fresh.result(ctx)))
+                let ty = ctx.value_ty(evidence);
+                if ability::is_selection_shaped(ctx, ty) {
+                    let fresh = effect::EmptySelection::operands()
+                        .results(ty)
+                        .build(ctx, location);
+                    stack_op(ctx, (fresh.op_ref(), fresh.result(ctx)))
+                } else {
+                    let fresh = effect::InitialEvidence::operands()
+                        .results(ty)
+                        .build(ctx, location);
+                    stack_op(ctx, (fresh.op_ref(), fresh.result(ctx)))
+                }
             }
             EvidenceStep::Push(instance) => {
                 let push = effect::Push::operands(selected, evidence)
@@ -375,6 +385,13 @@ fn resolve_delimiters(
                 }
 
                 ctx.replace_all_uses(shape.body_evidence, current_ev);
+            } else if let Ok(after) = effect::SelectionAfter::from_op(ctx, op) {
+                let (selection, result) = (after.selection(ctx), after.result(ctx));
+                let plan = take_evidence_plan(ctx, op)?;
+                let selected = apply_evidence_plan(ctx, block, op, selection, &plan);
+                ctx.replace_all_uses(result, selected);
+                erase_op(ctx, op);
+                continue;
             } else {
                 resolve_call_selection(ctx, module, block, op)?;
             }
@@ -610,6 +627,36 @@ mod tests {
                 r#"%8 = effect.with_tail %6, %7 {index = 1} : !evidence"#,
                 r#"%9 = func.call @callee(%8, %1) attributes {tribute.calling_convention = "evidence_direct"} : (!evidence, core.i32) -> core.i32"#,
                 r#"func.tail_call_indirect %2(%0, %9) attributes {tribute.calling_convention = "cps"} : (!evidence, core.i32) -> core.never"#,
+            ],
+            "{body:#?}"
+        );
+    }
+
+    #[test]
+    fn a_plan_after_a_selection_becomes_steps_on_selections() {
+        let input = final_dispatch_fixture(
+            r#"%base = effect.base_selection : adt.struct<"std::runtime::evidence::Selection">
+    %after = effect.selection_after %base {evidence_plan = [{select = 1}, {push = @State}, {tails = [[{fresh = unit}, {mask = @State}]]}]} : adt.struct<"std::runtime::evidence::Selection">
+    %selected = effect.instantiate %after, %ev : !evidence
+    func.tail_call_indirect %tr(%selected, %prompt) attributes {tribute.calling_convention = "cps"} : (!evidence, core.i32) -> core.never"#,
+        );
+        let mut ctx = IrContext::new();
+        let module = parse_with_evidence_marker(&mut ctx, &input);
+
+        resolve_evidence_dispatch(&mut ctx, module).unwrap();
+
+        let body = test_body(&ctx, module);
+        assert_eq!(
+            body,
+            [
+                r#"%4 = effect.base_selection : !"std::runtime::evidence::Selection""#,
+                r#"%5 = effect.tail %4 {index = 1} : !"std::runtime::evidence::Selection""#,
+                r#"%6 = effect.push @State %5, %4 : !"std::runtime::evidence::Selection""#,
+                r#"%7 = effect.empty_selection : !"std::runtime::evidence::Selection""#,
+                r#"%8 = effect.mask @State %7 : !"std::runtime::evidence::Selection""#,
+                r#"%9 = effect.with_tail %6, %8 {index = 0} : !"std::runtime::evidence::Selection""#,
+                r#"%10 = effect.instantiate %9, %0 : !evidence"#,
+                r#"func.tail_call_indirect %2(%10, %1) attributes {tribute.calling_convention = "cps"} : (!evidence, core.i32) -> core.never"#,
             ],
             "{body:#?}"
         );

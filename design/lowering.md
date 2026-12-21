@@ -160,9 +160,9 @@ Specialize          unreferenced source function elimination (reachable
                     convention class specialization (tribute_cps),
                     unreferenced source function elimination again
 CheckFnArms         reject fn-arm calls that reach a Cps callee
-LegalizeCps         tribute_control_to_cps, lower_continuation_frames,
-                    lower_closure_lambda, intrinsic/List/slots/I/O
-                    intrinsic lowering
+LegalizeCps         tribute_control_to_cps
+ExpandFrames        lower_continuation_frames, lower_closure_lambda,
+                    intrinsic/List/slots/I/O intrinsic lowering
 LowerEffects        lower_ability_call, resolve_evidence,
                     lower_handle_dispatch
 CheckArity          call arity check

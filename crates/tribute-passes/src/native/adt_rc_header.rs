@@ -32,7 +32,7 @@ use trunk_ir::SymbolPath;
 use trunk_ir::context::IrContext;
 use trunk_ir::dialect::clif;
 use trunk_ir::dialect::core;
-use trunk_ir::ops::{DialectOp, VariadicResults};
+use trunk_ir::ops::{DialectOp, DialectType, VariadicResults};
 use trunk_ir::refs::{OpRef, TypeRef, ValueRef};
 use trunk_ir::rewrite::rewriter::PatternRewriter;
 use trunk_ir::rewrite::type_converter::TypeConverter;
@@ -67,6 +67,40 @@ impl<Op: DialectOp> OpRewritePattern for SamePointerPattern<Op> {
     }
 }
 
+/// Lowers `heap.cast` to its operand, the same pointer.
+///
+/// A cast to a nullable box keeps its result type through a
+/// `core.unrealized_conversion_cast`: `heap.is_null`, which a later pass
+/// lowers, still declares a box, and the operand may already be the pointer
+/// of an allocation this pass lowered.
+struct CastPattern;
+
+impl OpRewritePattern for CastPattern {
+    type Op = heap::Cast;
+
+    fn match_and_rewrite(
+        &self,
+        ctx: &mut IrContext,
+        cast: Self::Op,
+        rewriter: &mut PatternRewriter<'_>,
+    ) -> Option<()> {
+        let operand = cast.r#ref(ctx);
+        let result_ty = cast.result_ty(ctx);
+        let nullable =
+            heap::Box::from_type_ref(ctx, result_ty).is_some_and(|boxed| boxed.nullable(ctx));
+        if nullable {
+            let location = ctx.op(cast.op_ref()).location;
+            let retyped = core::UnrealizedConversionCast::operands(operand)
+                .results(result_ty)
+                .build(ctx, location);
+            rewriter.replace_op(retyped.op_ref());
+        } else {
+            rewriter.erase_op(vec![operand]);
+        }
+        Some(())
+    }
+}
+
 /// Lower `adt.struct_new` and `adt.variant_new` operations with RC headers,
 /// and the array operations through [`super::array_to_clif`].
 ///
@@ -84,7 +118,7 @@ fn lower(
     let arrays = super::array_to_clif::prepare(ctx, module, &type_converter);
 
     let applicator = PatternApplicator::new(type_converter)
-        .add_pattern(SamePointerPattern::<heap::Cast>(PhantomData))
+        .add_pattern(CastPattern)
         .add_pattern(SamePointerPattern::<heap::BoxValue>(PhantomData))
         .add_pattern(SamePointerPattern::<heap::UnboxValue>(PhantomData))
         .add_pattern(StructNewPattern {
@@ -507,10 +541,10 @@ mod tests {
             &mut ctx,
             r#"core.module @test {
   !S = adt.struct<"S", (core.i32)>
-  func.func @test_fn(%0: heap.box<!S>) -> heap.box<nullable !S> {
-    %1 = heap.unbox_value %0 : !S
-    %2 = heap.box_value %1 : heap.box<!S>
-    %3 = heap.cast %2 : heap.box<!S> to heap.box<nullable !S>
+  func.func @test_fn(%0: heap.box<nullable !S>) -> heap.box<!S> {
+    %1 = heap.cast %0 : heap.box<nullable !S> to heap.box<!S>
+    %2 = heap.unbox_value %1 : !S
+    %3 = heap.box_value %2 : heap.box<!S>
     func.return %3
   }
 }"#,
@@ -518,9 +552,51 @@ mod tests {
 
         lower(&mut ctx, module, TypeConverter::new()).expect("the views lower");
 
-        let output = module.op().display(&ctx).to_string();
-        assert!(!output.contains("= heap."), "{output}");
-        assert!(output.contains("func.return %0"), "{output}");
+        assert_eq!(
+            module.op().display(&ctx).to_string(),
+            r#"core.module @test {
+  !S = adt.struct<"S", (core.i32)>
+  !S_nbox = heap.box<nullable !S>
+
+  func.func @test_fn(%0: !S_nbox) -> heap.box<!S> {
+      func.return %0
+  }
+}
+"#
+        );
+    }
+
+    #[test]
+    fn a_cast_to_a_nullable_box_keeps_its_type_for_a_null_check() {
+        let mut ctx = IrContext::new();
+        let module = trunk_ir::parser::parse_test_module(
+            &mut ctx,
+            r#"core.module @test {
+  !S = adt.struct<"S", (core.i32)>
+  func.func @test_fn(%0: heap.box<!S>) -> core.i1 {
+    %1 = heap.cast %0 : heap.box<!S> to heap.box<nullable !S>
+    %2 = heap.is_null %1 : heap.box<nullable !S>
+    func.return %2
+  }
+}"#,
+        );
+
+        lower(&mut ctx, module, TypeConverter::new()).expect("the cast lowers");
+
+        assert_eq!(
+            module.op().display(&ctx).to_string(),
+            r#"core.module @test {
+  !S = adt.struct<"S", (core.i32)>
+  !S_nbox = heap.box<nullable !S>
+
+  func.func @test_fn(%0: heap.box<!S>) -> core.i1 {
+      %1 = core.unrealized_conversion_cast %0 : heap.box<!S> to !S_nbox
+      %2 = heap.is_null %1 : !S_nbox
+      func.return %2
+  }
+}
+"#
+        );
     }
 
     fn test_ctx() -> (IrContext, Location) {

@@ -49,8 +49,11 @@
 //!     │   check_fn_arm_calls (calls in `fn` arms that reach a `Cps` callee)
 //!     │                                    ◄── compile_with_diagnostics
 //!     ▼ LegalizeCps
-//!     │   tribute_control_to_cps → lower_continuation_frames →
-//!     │   lower_closure_lambda → intrinsic/list/io lowering
+//!     │   tribute_control_to_cps (the abstract frame surface)
+//!     │                                    ◄── run_to_cps_legalization
+//!     ▼ ExpandFrames
+//!     │   lower_continuation_frames → lower_closure_lambda →
+//!     │   intrinsic/list/io lowering
 //!     │                                    ◄── run_through_cps_lowering
 //!     ▼ LowerEffects
 //!     │   lower_ability_call → resolve_evidence → lower_handle_dispatch
@@ -205,8 +208,11 @@ enum Stage {
     /// source diagnostic, where diagnostics-only compilation stops.
     CheckFnArms,
     /// Legalize source-logical callable/control IR into CPS with explicit
-    /// evidence, and lower the intrinsics it leaves.
+    /// evidence, over the abstract continuation frame surface.
     LegalizeCps,
+    /// Expand the abstract frames, lower the closures CPS legalization
+    /// built, and lower the intrinsics it leaves.
+    ExpandFrames,
     /// Lower ability calls, resolve handler evidence, and lower handle
     /// dispatch: the shared middle-end output.
     LowerEffects,
@@ -316,13 +322,16 @@ fn stage_passes(mut config: StageConfig, stages: RangeInclusive<Stage>) -> PassM
         pm.add_pass(
             tribute_passes::tribute_control_to_cps::TributeControlToCps::new()
                 .with_compiler_intrinsics(std::mem::take(&mut config.compiler_intrinsics)),
-        )
-        .add_pass(tribute_passes::lower_continuation_frames::LowerContinuationFrames)
-        .add_pass(tribute_passes::lower_closure_lambda::LowerClosureLambda)
-        .add_pass(tribute_passes::intrinsic_to_arith::LowerIntrinsicToArith)
-        .add_pass(tribute_passes::list_intrinsics::LowerListIntrinsics)
-        .add_pass(tribute_passes::slots_intrinsics::LowerSlotsIntrinsics)
-        .add_pass(tribute_passes::io_lowering::LowerIoIntrinsics);
+        );
+    }
+
+    if stages.contains(&Stage::ExpandFrames) {
+        pm.add_pass(tribute_passes::lower_continuation_frames::LowerContinuationFrames)
+            .add_pass(tribute_passes::lower_closure_lambda::LowerClosureLambda)
+            .add_pass(tribute_passes::intrinsic_to_arith::LowerIntrinsicToArith)
+            .add_pass(tribute_passes::list_intrinsics::LowerListIntrinsics)
+            .add_pass(tribute_passes::slots_intrinsics::LowerSlotsIntrinsics)
+            .add_pass(tribute_passes::io_lowering::LowerIoIntrinsics);
     }
 
     if stages.contains(&Stage::LowerEffects) {
@@ -629,10 +638,36 @@ pub fn run_through_cps_lowering(
         db,
         source,
         StageConfig::shared(SourceFunctions::All),
-        Stage::Specialize..=Stage::LegalizeCps,
+        Stage::Specialize..=Stage::ExpandFrames,
     )
     .map(StagedCompilation::into_result)
     .transpose()
+}
+
+/// Run the shared middle-end on a frontend result up to CPS legalization
+/// (for testing): the module is over the abstract continuation frame
+/// surface, and [`run_shared_middle_end_from_cps_legalization`] runs the
+/// rest.
+pub fn run_to_cps_legalization(frontend: FrontendCompilation) -> PassResult<(IrContext, Module)> {
+    run_stages_from_frontend(
+        frontend,
+        StageConfig::shared(SourceFunctions::Reachable),
+        Stage::Specialize..=Stage::LegalizeCps,
+    )
+    .into_result()
+}
+
+/// Run the shared middle-end after CPS legalization, on a module from
+/// [`run_to_cps_legalization`].
+///
+/// The result is ready for [`run_target_to_boundary_exit`].
+pub fn run_shared_middle_end_from_cps_legalization(ctx: &mut IrContext, m: Module) -> PassResult {
+    run_stages(
+        ctx,
+        m,
+        StageConfig::shared(SourceFunctions::Reachable),
+        Stage::ExpandFrames..=Stage::LowerEffects,
+    )
 }
 
 /// Run the shared middle-end on a frontend result.

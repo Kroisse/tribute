@@ -51,6 +51,20 @@ pub mod evidence {
     /// written without that base.
     pub const SELECTION: &[&str] = &["std", "runtime", "evidence", "Selection"];
 
+    /// The steps of an evidence plan read on a selection, and the
+    /// selection's own functions.
+    pub mod selection {
+        pub const UNCHANGED: &[&str] = &["std", "runtime", "evidence", "Selection", "unchanged"];
+        pub const EMPTY: &[&str] = &["std", "runtime", "evidence", "Selection", "empty"];
+        pub const MASK: &[&str] = &["std", "runtime", "evidence", "Selection", "mask"];
+        pub const DUP: &[&str] = &["std", "runtime", "evidence", "Selection", "dup"];
+        pub const TAIL: &[&str] = &["std", "runtime", "evidence", "Selection", "tail"];
+        pub const WITH_TAIL: &[&str] = &["std", "runtime", "evidence", "Selection", "with_tail"];
+        pub const PUSH: &[&str] = &["std", "runtime", "evidence", "Selection", "push"];
+        pub const INSTANTIATE: &[&str] =
+            &["std", "runtime", "evidence", "Selection", "instantiate"];
+    }
+
     /// The evidence functions.
     pub const FUNCTIONS: [&[&str]; 8] =
         [LOOKUP, LOOKUP_TR, EXTEND, MASK, DUP, TAIL, WITH_TAIL, PUSH];
@@ -81,6 +95,14 @@ pub const RUNTIME_ITEMS: &[RuntimeItem] = &[
     function(evidence::TAIL),
     function(evidence::WITH_TAIL),
     function(evidence::PUSH),
+    function(evidence::selection::UNCHANGED),
+    function(evidence::selection::EMPTY),
+    function(evidence::selection::MASK),
+    function(evidence::selection::DUP),
+    function(evidence::selection::TAIL),
+    function(evidence::selection::WITH_TAIL),
+    function(evidence::selection::PUSH),
+    function(evidence::selection::INSTANTIATE),
 ];
 
 /// The compiler intrinsic identities of the runtime array `Slots(a)`
