@@ -729,6 +729,7 @@ mod tests {
             let array = __tribute_env_arg(at as u32);
             assert_eq!(unsafe { bytes_contents(array) }, expected.as_bytes());
             assert_eq!(header(array).refcount.load(Ordering::Relaxed), 1);
+            unsafe { dealloc_test_bytes(array) };
         }
 
         unsafe { __tribute_env_set_args(-1, argv.as_ptr()) };
