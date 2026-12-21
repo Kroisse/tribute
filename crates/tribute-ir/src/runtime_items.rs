@@ -47,6 +47,9 @@ pub mod evidence {
     pub const TAIL: &[&str] = &["std", "runtime", "evidence", "tail"];
     pub const WITH_TAIL: &[&str] = &["std", "runtime", "evidence", "with_tail"];
     pub const PUSH: &[&str] = &["std", "runtime", "evidence", "push"];
+    /// A selection: the evidence some steps make of a base evidence,
+    /// written without that base.
+    pub const SELECTION: &[&str] = &["std", "runtime", "evidence", "Selection"];
 
     /// The evidence functions.
     pub const FUNCTIONS: [&[&str]; 8] =
@@ -64,6 +67,10 @@ const fn function(path: &'static [&'static str]) -> RuntimeItem {
 pub const RUNTIME_ITEMS: &[RuntimeItem] = &[
     RuntimeItem {
         path: evidence::MARKER,
+        kind: RuntimeItemKind::Struct,
+    },
+    RuntimeItem {
+        path: evidence::SELECTION,
         kind: RuntimeItemKind::Struct,
     },
     function(evidence::LOOKUP),

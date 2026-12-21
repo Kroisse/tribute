@@ -69,7 +69,9 @@ fn source_logical_cps_root_module(body: &str) -> (IrContext, Module) {
             !Done = closure.closure<func.func_sig<(core.nil) -> core.never>>
             !Resume = closure.closure<func.func_sig<(!Evidence, !Frame, tribute_rt.anyref) -> core.never>>
             !Dispatch = closure.closure<func.func_sig<(!Evidence, !Resume, core.i32, core.i32, core.i32, tribute_rt.anyref) -> core.never>>
-            !__tribute_continuation_frame_root_nil = adt.struct<"__tribute_continuation_frame_root_nil", (!Done, !Dispatch), {tribute.cps_continuation_frame_result = core.nil}>
+            !Selection = adt.struct<"std::runtime::evidence::Selection", (core.i32)>
+            !Selected = adt.struct<"__tribute_selected_layer_root_nil", (!Selection, !Dispatch)>
+            !__tribute_continuation_frame_root_nil = adt.struct<"__tribute_continuation_frame_root_nil", (!Done, !Dispatch, heap.box<nullable !Selected>), {tribute.cps_continuation_frame_result = core.nil}>
             !Payload = adt.struct<()>
             func.func @main(%evidence: !Evidence, %frame: !Frame) -> core.never attributes {tribute.calling_convention = "cps"} {
                 BODY

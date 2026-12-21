@@ -55,8 +55,8 @@ pub(crate) fn lower_closure_lambda(ctx: &mut IrContext, module: Module) {
         return;
     }
     let mut namer = LambdaNamer::new();
-    let evidence = tribute_ir::dialect::ability::evidence_type(ctx, module);
-    let mut tables = ConventionTables::new(ExpandedFrames { evidence });
+    let runtime = crate::lower_continuation_frames::FrameRuntime::of(ctx, module);
+    let mut tables = ConventionTables::new(ExpandedFrames { runtime });
 
     // Iterate until no more closure.lambda ops remain.
     // Multiple iterations handle nested lambdas: the first pass converts
