@@ -575,45 +575,32 @@ impl<'db> TypeChecker<'db> {
             };
             self.report_type_error(site, message.to_owned());
         }
+        let substitute_operation = |operation: crate::typeck::InstantiatedOperation<'db>| {
+            crate::typeck::InstantiatedOperation {
+                ability: operation.ability,
+                ability_args: operation
+                    .ability_args
+                    .into_iter()
+                    .map(|ty| substitution.apply(ty))
+                    .collect(),
+                kind: operation.kind,
+                params: operation
+                    .params
+                    .into_iter()
+                    .map(|ty| substitution.apply(ty))
+                    .collect(),
+                result: substitution.apply(operation.result),
+            }
+        };
         for (arm_id, operation) in func_handler_operations {
-            checked.handler_operations.insert(
-                arm_id,
-                crate::typeck::InstantiatedHandlerOperation {
-                    ability: operation.ability,
-                    ability_args: operation
-                        .ability_args
-                        .into_iter()
-                        .map(|ty| substitution.apply(ty))
-                        .collect(),
-                    kind: operation.kind,
-                    params: operation
-                        .params
-                        .into_iter()
-                        .map(|ty| substitution.apply(ty))
-                        .collect(),
-                    result: substitution.apply(operation.result),
-                },
-            );
+            checked
+                .handler_operations
+                .insert(arm_id, substitute_operation(operation));
         }
         for (call_id, operation) in func_perform_operations {
-            checked.perform_operations.insert(
-                call_id,
-                crate::typeck::InstantiatedPerformOperation {
-                    ability: operation.ability,
-                    ability_args: operation
-                        .ability_args
-                        .into_iter()
-                        .map(|ty| substitution.apply(ty))
-                        .collect(),
-                    kind: operation.kind,
-                    params: operation
-                        .params
-                        .into_iter()
-                        .map(|ty| substitution.apply(ty))
-                        .collect(),
-                    result: substitution.apply(operation.result),
-                },
-            );
+            checked
+                .perform_operations
+                .insert(call_id, substitute_operation(operation));
         }
         for (lambda_id, signature) in func_lambda_signatures {
             let function_type = substitution.apply(signature.function_type);

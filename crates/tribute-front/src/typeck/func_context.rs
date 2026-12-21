@@ -18,7 +18,7 @@ use trunk_ir::Symbol;
 #[cfg(test)]
 use crate::ast::AbilityInstance;
 
-use super::{InstantiatedHandlerOperation, InstantiatedPerformOperation, LambdaSignature};
+use super::{InstantiatedOperation, LambdaSignature};
 
 use crate::ast::{
     AbilityRow, CtorId, Expr, FuncDefId, LocalId, NodeId, RowVar, Type, TypeKind, TypeScheme,
@@ -216,10 +216,10 @@ struct InferenceResults<'db> {
     local_instances: HashMap<NodeId, super::LocalCallableInstance<'db>>,
 
     /// Fully instantiated operation metadata for handler arms.
-    handler_operations: HashMap<NodeId, InstantiatedHandlerOperation<'db>>,
+    handler_operations: HashMap<NodeId, InstantiatedOperation<'db>>,
 
     /// Exact instantiated metadata for ability-operation call expressions.
-    perform_operations: HashMap<NodeId, InstantiatedPerformOperation<'db>>,
+    perform_operations: HashMap<NodeId, InstantiatedOperation<'db>>,
 
     /// Source-logical callable signatures for lambda nodes.
     lambda_signatures: HashMap<NodeId, LambdaSignature<'db>>,
@@ -843,25 +843,19 @@ impl<'a, 'db> FunctionInferenceContext<'a, 'db> {
     }
 
     /// Record the exact semantic operation selected for a handler arm.
-    pub fn record_handler_operation(
-        &mut self,
-        arm: NodeId,
-        operation: InstantiatedHandlerOperation<'db>,
-    ) {
+    pub fn record_handler_operation(&mut self, arm: NodeId, operation: InstantiatedOperation<'db>) {
         self.results.handler_operations.insert(arm, operation);
     }
 
     /// Take handler operation metadata collected for this function.
-    pub fn take_handler_operations(
-        &mut self,
-    ) -> HashMap<NodeId, InstantiatedHandlerOperation<'db>> {
+    pub fn take_handler_operations(&mut self) -> HashMap<NodeId, InstantiatedOperation<'db>> {
         std::mem::take(&mut self.results.handler_operations)
     }
 
     pub fn record_perform_operation(
         &mut self,
         call: NodeId,
-        operation: InstantiatedPerformOperation<'db>,
+        operation: InstantiatedOperation<'db>,
     ) {
         self.results
             .perform_operations
@@ -869,9 +863,7 @@ impl<'a, 'db> FunctionInferenceContext<'a, 'db> {
             .or_insert(operation);
     }
 
-    pub fn take_perform_operations(
-        &mut self,
-    ) -> HashMap<NodeId, InstantiatedPerformOperation<'db>> {
+    pub fn take_perform_operations(&mut self) -> HashMap<NodeId, InstantiatedOperation<'db>> {
         std::mem::take(&mut self.results.perform_operations)
     }
 

@@ -1133,6 +1133,29 @@ impl IrContext {
         self.ops[op].parent_block = Some(block);
     }
 
+    /// Insert an operation after `after` in the given block.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the operation already belongs to a block, or if `after`
+    /// is not found in the block.
+    pub fn insert_op_after(&mut self, block: BlockRef, after: OpRef, op: OpRef) {
+        assert!(
+            self.ops[op].parent_block.is_none(),
+            "insert_op_after: operation {op} already belongs to block {:?}; \
+             remove it from the old block first",
+            self.ops[op].parent_block.unwrap(),
+        );
+        let pos = self.blocks[block]
+            .ops
+            .iter()
+            .position(|&o| o == after)
+            .expect("insert_op_after: `after` op not found in block");
+        self.bump_revision();
+        self.blocks[block].ops.insert(pos + 1, op);
+        self.ops[op].parent_block = Some(block);
+    }
+
     /// Remove an operation from a block (does not destroy the operation).
     ///
     /// Only clears the operation's `parent_block` if it matches the given block.

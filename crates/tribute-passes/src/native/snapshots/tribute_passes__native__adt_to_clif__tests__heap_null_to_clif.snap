@@ -5,7 +5,8 @@ expression: result
 core.module @test {
   !S = adt.struct<"S", (core.i32)>
 
-  func.func @test_fn(%0: tribute_rt.anyref) -> !S {
+  func.func @test_fn() -> heap.box<nullable !S> {
+      %0 = clif.iconst 0 : core.ptr
       func.return %0
   }
 }

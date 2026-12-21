@@ -2,6 +2,7 @@
 
 use crate::attr_kind::Bytes;
 use crate::attr_kind::SymbolRef;
+use crate::attr_kind::SymbolVisibility;
 use crate::dialect::arith;
 use crate::dialect::core::{I8, I32, IntegerLike};
 use crate::op_flag::{IsolatedFromAbove, NoTerminator, Terminator};
@@ -78,10 +79,35 @@ impl From<arith::CmpfPredicate> for FloatCond {
 
 #[trunk_ir::dialect]
 mod clif {
-    // Module
-    #[asm_format(symbol(sym_name) signature(r#type, body) attr_dict region(body))]
+    /// A native function `sym_name` of signature `type`, or its declaration
+    /// when it has no body.
+    ///
+    /// ```text
+    /// clif.func private @f(%a: core.i32) -> core.i32, {call_conv = "tail"} {
+    ///     clif.return %a
+    /// }
+    /// ```
+    ///
+    /// - **Shape:** the attributes `sym_name` and `type`, a
+    ///   `clif.func_sig`, the keyword attribute `sym_visibility` (`public`
+    ///   or `private`, `public` by default), and the optional region
+    ///   `body`. The visibility is written before the name, and `public`
+    ///   is not written.
+    /// - **Verification:** a declaration is `private`.
+    /// - **Symbol:** a `public` definition is exported under its link name,
+    ///   `link_name` or else `sym_name`, and a `private` one has local
+    ///   linkage. A declaration is an external binding linked by its link
+    ///   name (`design/cranelift-backend.md`, "Bodyless 선언의 바인딩").
+    /// - **Convention:** the machine calling convention is the signature's
+    ///   `call_conv`, whatever the visibility (`design/ir.md`,
+    ///   "`clif.func_sig` 네이티브 호출 계약").
+    #[asm_format(sym_visibility symbol(sym_name) signature(r#type, body) attr_dict region(body))]
     #[flags(IsolatedFromAbove)]
-    fn func<S: FuncSig>(sym_name: Attr<String>, r#type: Attr<TypeOf<S>>) {
+    fn func<S: FuncSig>(
+        sym_name: Attr<String>,
+        r#type: Attr<TypeOf<S>>,
+        #[default(SymbolVisibility::Public)] sym_visibility: Attr<SymbolVisibility>,
+    ) {
         #[region(body?)]
         {}
     }
@@ -927,6 +953,25 @@ mod tests {
     use crate::parser::parse_test_module;
     use crate::rewrite::{PatternApplicator, TypeConverter};
     use crate::transforms::canonicalize::{FoldDispatchPattern, fold_ops_for_dialect};
+
+    #[test]
+    fn function_visibility_round_trips() {
+        let input = r#"core.module @test {
+  clif.func private @local() -> core.i32, {call_conv = "tail"} {
+      %0 = clif.iconst 1 : core.i32
+      clif.return %0
+  }
+  clif.func @exported() -> core.i32 {
+      %0 = clif.iconst 1 : core.i32
+      clif.return %0
+  }
+  clif.func private @declared(%arg0: core.i32) -> core.i32
+}
+"#;
+        let mut ctx = crate::IrContext::new();
+        let module = parse_test_module(&mut ctx, input);
+        assert_eq!(module.op().display(&ctx).to_string(), input);
+    }
 
     #[test]
     fn integer_folds_materialize_clif_constants() {

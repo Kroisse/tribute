@@ -6,7 +6,7 @@
 //! - `tribute_rt.box_nat` -> `wasm.ref_i31` (i32 -> i31ref)
 //! - `tribute_rt.unbox_nat` -> `wasm.ref_cast` (i31ref) + `wasm.i31_get_u`
 //! - `tribute_rt.box_float` -> `adt.struct_new` (f64 -> BoxedF64 struct)
-//! - `tribute_rt.unbox_float` -> `adt.ref_cast` (BoxedF64) + `adt.struct_get`
+//! - `tribute_rt.unbox_float` -> `wasm.ref_cast` (BoxedF64) + `adt.struct_get`
 //! - `tribute_rt.box_bool` -> `wasm.ref_i31` (i32 -> i31ref)
 //! - `tribute_rt.unbox_bool` -> `wasm.ref_cast` (i31ref) + `wasm.i31_get_u`
 //! - `tribute_rt.convention_table` -> `wasm.i32_const` of the table's first
@@ -416,7 +416,7 @@ impl OpRewritePattern for BoxFloatPattern {
     }
 }
 
-/// Pattern for `tribute_rt.unbox_float` -> `adt.ref_cast(BoxedF64)` + `adt.struct_get`
+/// Pattern for `tribute_rt.unbox_float` -> `wasm.ref_cast(BoxedF64)` + `adt.struct_get`
 ///
 /// Unboxing extracts the f64 from a BoxedF64 struct.
 struct UnboxFloatPattern;

@@ -1,6 +1,6 @@
 //! Arena-based func dialect.
 
-use crate::attr_kind::SymbolRef;
+use crate::attr_kind::{SymbolRef, SymbolVisibility};
 use crate::op_flag::{IsolatedFromAbove, Pure, Terminator};
 use crate::op_interface::{
     self, CallLike, CallableExit, CallableOwner, Callee, ControlFlowInterfaceError,
@@ -23,17 +23,35 @@ mod func {
     /// func.func @f(%a: core.i32) -> core.i32 {
     ///     func.return %a
     /// }
+    ///
+    /// func.func private @g(%a: core.i32) -> core.i32
     /// ```
     ///
     /// - **Shape:** the attributes `sym_name` and `type`, a
-    ///   `func.func_sig`, and the optional region `body`.
+    ///   `func.func_sig`, the keyword attribute `sym_visibility` (`public`
+    ///   or `private`, `public` by default), and the optional region
+    ///   `body`. The visibility is written before the name, and `public`
+    ///   is not written.
     /// - **Verification:** a body has an entry block whose arguments have
-    ///   the signature's input types, in order.
+    ///   the signature's input types, in order. A declaration is `private`.
+    /// - **Symbol:** a `SymbolDefinition`. A `public` definition can be
+    ///   referenced from outside the module and is not discardable; a
+    ///   `private` one is removed once nothing live uses it. A declaration
+    ///   is an import: its link name, `link_name` or else `sym_name`, names
+    ///   the definition outside the module (`design/ir.md`, "Core
+    ///   Invariants").
+    /// - **Convention:** the signature carries no machine calling
+    ///   convention. A backend chooses one from the visibility and the body
+    ///   (`design/ir.md`, "`clif.func_sig` 네이티브 호출 계약").
     #[verify]
-    #[asm_format(symbol(sym_name) signature(r#type, body) attr_dict region(body))]
+    #[asm_format(sym_visibility symbol(sym_name) signature(r#type, body) attr_dict region(body))]
     #[implements(CallableOwner, op_interface::SymbolDefinition)]
     #[flags(IsolatedFromAbove)]
-    fn func<S: FuncSig>(sym_name: Attr<String>, r#type: Attr<TypeOf<S>>) {
+    fn func<S: FuncSig>(
+        sym_name: Attr<String>,
+        r#type: Attr<TypeOf<S>>,
+        #[default(SymbolVisibility::Public)] sym_visibility: Attr<SymbolVisibility>,
+    ) {
         #[region(body?)]
         {}
     }
@@ -954,6 +972,75 @@ mod tests {
             signature_layout("wasm.func_sig<() -> (core.i32, core.i64)>");
         assert_eq!(params.len(), 2);
         assert_eq!((inputs, results), (0, 2));
+    }
+
+    #[test]
+    fn visibility_is_a_keyword_before_the_name_and_public_is_not_written() {
+        let input = r#"core.module @test {
+  func.func private @helper(%0: core.i32) -> core.i32 {
+    func.return %0
+  }
+  func.func public @exported() -> core.nil {
+    func.unreachable
+  }
+  func.func private @declared(%0: core.i32) -> core.i32
+  "func.func"() {sym_name = "generic", sym_visibility = "private", type = func.func_sig<() -> ()>}
+  "func.func"() {sym_name = "generic_public", sym_visibility = "public", type = func.func_sig<() -> ()>}
+}"#;
+        let mut ctx = crate::IrContext::new();
+        let module = parse_test_module(&mut ctx, input);
+
+        let visibilities: Vec<_> = module
+            .ops(&ctx)
+            .iter()
+            .map(|&op| {
+                Func::from_op(&ctx, op)
+                    .expect("a function")
+                    .sym_visibility(&ctx)
+            })
+            .collect();
+        assert_eq!(
+            visibilities,
+            [
+                SymbolVisibility::Private,
+                SymbolVisibility::Public,
+                SymbolVisibility::Private,
+                SymbolVisibility::Private,
+                SymbolVisibility::Public,
+            ]
+        );
+
+        assert_eq!(
+            module.op().display(&ctx).to_string(),
+            r#"core.module @test {
+  func.func private @helper(%0: core.i32) -> core.i32 {
+      func.return %0
+  }
+  func.func @exported() -> core.nil {
+      func.unreachable
+  }
+  func.func private @declared(%arg0: core.i32) -> core.i32
+  func.func private @generic()
+  func.func @generic_public()
+}
+"#
+        );
+    }
+
+    #[test]
+    fn visibility_keyword_rejects_another_word() {
+        let mut ctx = crate::IrContext::new();
+        let error = crate::parser::parse_module(
+            &mut ctx,
+            "core.module @test {\n  func.func nested @f() -> core.nil\n}",
+        )
+        .expect_err("`nested` is not a visibility");
+        assert!(
+            error
+                .to_string()
+                .contains("expected keyword, found `nested`"),
+            "{error}"
+        );
     }
 
     #[test]

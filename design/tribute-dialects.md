@@ -609,6 +609,22 @@ transfer로 취급한다. `C` 이외의 bodyless declaration은 이 trusted FFI 
 얻지 않는다. `extern "C"`는 compiler intrinsic directive가 아니다. Intrinsic
 lowering은 계속 supported identity와 complete signature를 요구한다.
 
+외부 함수의 ABI(`C`, `intrinsic`)는 Tribute 언어의 개념이며 language-agnostic
+dialect는 이를 알지 못한다. Source-logical callable(`tribute_control.func`,
+`tribute_cps.func`)이 선언된 keyword 속성 `abi`로 가지며, 값은 `c`와 `intrinsic`
+둘이고 그 밖의 값은 parser와 verifier가 거부한다. Trusted FFI policy처럼 ABI에 따라
+달라지는 source-logical 규칙은 이 속성을 읽는다. 외부 함수는 항상 본문 없는
+선언이며, 본문을 가진 정의는 이 속성을 갖지 않는다. Source-logical callable은 symbol
+visibility를 선언하지 않고 쓰이지 않으면 지울 수 있다. Root `main`은 DCE의 진입점
+설정이 남긴다.
+
+CPS legalization은 `func.func`를 만들 때 `abi`를 옮기지 않는다. 외부 함수 선언은
+본문 없는 `private` 선언이 되고([symbol visibility](ir.md#core-invariants)), 이후
+단계는 본문 유무, visibility, 링크 이름, compiler intrinsic identity만 읽는다.
+Intrinsic lowering이 identity를 소비한 뒤에는 남은 선언이 어느 ABI에서 왔는지
+구별하지 않으며, native ownership 계획은 본문 없는 선언 모두에 위의 borrowed/fresh
+owned 계약을 적용한다.
+
 Frontend는 해석된 canonical declaration과 specialization을 qualified
 symbol에 대응시킨다. 정의, 직접 호출, 함수 참조와 intrinsic declaration
 metadata는 같은 대응을 사용한다. Import alias나 prelude의 짧은 이름은 이
@@ -1338,11 +1354,17 @@ cell을 다루며, 참조 operation은 box 참조를 판별하고 바꾼다. Obj
 않고 값 operation으로 다룬다. 함수 밖으로 나가지 않는 box를 필드 값으로 바꾸는 일은
 `heap.unbox_value`와 `heap.box_value`가 마주 놓인 쌍을 지우는 일이 된다.
 
-- Boxed 타입의 `adt` 값은 `adt` operation이나 `heap.unbox_value`의 결과로만 나오고,
-  `adt` operation과 `heap.box_value`의 operand로만 쓰인다. Block 인자, region 결과,
-  호출 인자와 결과, 다른 object의 필드, `tribute_rt.anyref`로 지워지는 자리는 box가
-  지난다. `adt.array_const`도 그렇다.
-- 표현 선택은 boxed로 고른 struct 타입을 module에 기록한다. Enum, 배열, closure,
+- Boxed 타입의 `adt` 값은 그 값을 만드는 operation이나 `heap.unbox_value`의 결과로만
+  나오고, 그 값을 읽는 operation과 `heap.box_value`의 operand로만 쓰인다. 값을 만들고
+  읽는 operation은 `adt` operation과, `tribute_io.write`처럼 `adt` 값을 값으로 읽는
+  다른 dialect의 operation이다. 어느 operand를 값으로 읽고 결과가 새 값인지는 각
+  operation이 `adt::ValueAccess` interface로 밝힌다. 필드나 원소로 저장하거나 읽는
+  값은 그 필드의 저장 표현이다. Block 인자, region 결과, 호출 인자와 결과, 다른
+  object의 필드, `tribute_rt.anyref`로 지워지는 자리는 box가 지난다.
+  `adt.array_const`도 그렇다.
+- 표현 선택은 boxed로 고른 struct 타입마다 module 최상위에 `heap.boxed_layout` 선언
+  하나를 둔다. 선택은 operation 속성이 아니라 선언된 operation으로 다음 단계에
+  전한다. Enum, 배열, closure,
   continuation frame 타입과 재귀하는 struct 타입은 언제나 boxed다. Ownership 계획의
   분류와 operand 역할, 그리고 target lowering이 `adt` operation을 object 접근으로
   내릴지 leaf 선택으로 내릴지가 이 기록에 기댄다.
@@ -1502,7 +1524,7 @@ entry를 다른 type-bearing attribute와 같은 방식으로 변환한다.
 
 출력한 IR을 파싱하면 `tribute.types`가 보수적으로 빠진다. Entry가 필요한
 lowering은 모두 fail closed다. Entry가 없으면 compiler 오류를 보고하며, type
-이름이나 layout에서 type을 재구성하지 않는다. Backend는 byte constant를 여전히
+이름이나 layout에서 type을 재구성하지 않는다. Literal 펼치기는 byte constant를 여전히
 처리할 수 있지만, `std::String` entry가 없으면 `adt.string_const`를 거부해야
 한다. Evidence type을 만들거나 `effect.*`를 lowering하는 pass는
 `std::runtime::evidence::Marker` entry가 없으면 module을 거부해야 한다.

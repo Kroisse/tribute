@@ -330,7 +330,8 @@ fn build_aliases(
                 continue;
             }
             // Every operation whose result is its operand as another type,
-            // such as `adt.ref_cast`, `heap.cast`, and an unrealized cast.
+            // such as `heap.cast`, a boundary conversion of a boxed value,
+            // and an unrealized cast.
             if tribute_ir::dialect::tribute_rtti::DynOperandOwnership::role(ctx, op, 0)
                 != Some(OperandRole::Forward)
             {
@@ -358,19 +359,6 @@ fn build_aliases(
                     ctx.value_ty(*input),
                     ctx.value_ty(*output)
                 )));
-            }
-            if adt::RefCast::matches(ctx, op) {
-                let target = ctx.value_ty(*output);
-                if !input_managed
-                    || !output_managed
-                    || (!is_anyref_type(ctx, ctx.value_ty(*input))
-                        && !is_anyref_type(ctx, target)
-                        && !nominal_types_compatible(ctx, ctx.value_ty(*input), target))
-                {
-                    return Err(OwnershipPlanError::new(
-                        "adt.ref_cast does not preserve a compatible managed reference",
-                    ));
-                }
             }
             // A compiler-generated conversion of a managed closure value to
             // its exact callable representation keeps the source ownership

@@ -672,7 +672,7 @@ into control flow and atomic operations by RC lowering.
   후보가 되려면 정의가 caller의 동기적 lifetime 보장을 가져야 한다.
 
   - Recursive SCC에 속한 정의의 매개변수는 후보가 아니다.
-  - `abi`를 가진 정의의 매개변수는 후보가 아니다. 그 caller는 호출 동안 owning
+  - `public` 정의의 매개변수는 후보가 아니다. 그 caller는 호출 동안 owning
     frame을 유지한다는 계약을 주지 않는다.
   - [`consumed`](#proper-tail-ownership-transfer)로 표시된 매개변수는 후보가
     아니다. Proper tail transfer의 target은 caller frame보다 오래 살 수 있다.
@@ -761,8 +761,8 @@ Each RC-managed physical parameter has one exact entry mode:
 
 Module 내부의 모든 physical callable은 호출 규약과 무관하게 매개변수에 `consumed`를
 쓴다. 어떤 내부 callable이든 proper tail transfer의 target이 될 수 있기 때문이다
-([cranelift-backend.md](cranelift-backend.md#꼬리-호출-규약)). Platform `abi`를 가진
-callable은 platform 계약을 유지하며 표시를 받지 않는다.
+([cranelift-backend.md](cranelift-backend.md#꼬리-호출-규약)). 본문 없는 선언과
+`public` 정의는 platform 계약을 유지하며 표시를 받지 않는다.
 
 The representation/ABI boundary records this in the exact physical signature as
 the per-parameter attribute `tribute.ownership = "consumed"` on every input,

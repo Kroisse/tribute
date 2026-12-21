@@ -330,6 +330,7 @@ fn define(
     let function = func::Func::operands()
         .sym_name(ctx.intern_symbol_text(name))
         .r#type(signature)
+        .sym_visibility(trunk_ir::attr_kind::SymbolVisibility::Private)
         .regions(body)
         .build(ctx, location);
     function.set_calling_convention(ctx, convention);

@@ -7,8 +7,8 @@ use trunk_ir::{OpRef, TypeRef};
 
 use super::layout::get_struct_fields;
 use super::{
-    Array, ArrayGet, ArrayLen, ArrayNew, ArrayOf, ArraySet, ArraySplice, Enum, RefCast, RefIsNull,
-    StructGet, StructNew, StructSet, VariantGet, VariantIs, VariantNew, VariantTag,
+    Array, ArrayGet, ArrayLen, ArrayNew, ArrayOf, ArraySet, ArraySplice, Enum, StructGet,
+    StructNew, StructSet, VariantGet, VariantIs, VariantNew, VariantTag,
 };
 use crate::dialect::tribute_rtti::{OperandOwnership, OperandOwnershipError, OperandRole};
 
@@ -187,17 +187,5 @@ impl OperandOwnership for VariantTag {
 impl OperandOwnership for ArrayLen {
     fn operand_roles(&self, ctx: &IrContext) -> Result<Vec<OperandRole>> {
         borrow_all(ctx, self.op_ref())
-    }
-}
-
-impl OperandOwnership for RefIsNull {
-    fn operand_roles(&self, ctx: &IrContext) -> Result<Vec<OperandRole>> {
-        borrow_all(ctx, self.op_ref())
-    }
-}
-
-impl OperandOwnership for RefCast {
-    fn operand_roles(&self, _ctx: &IrContext) -> Result<Vec<OperandRole>> {
-        Ok(vec![OperandRole::Forward])
     }
 }

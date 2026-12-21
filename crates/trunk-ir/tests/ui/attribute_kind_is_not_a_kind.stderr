@@ -15,9 +15,9 @@ help: the trait `AttrKind` is not implemented for `NotAKind`
             Dense
             FloatCond
             IntCond
+            SymbolVisibility
             [K]
             bool
-            f32
           and $N others
   = note: this error originates in the attribute macro `trunk_ir::dialect` (in Nightly builds, run with -Z macro-backtrace for more info)
 
@@ -38,7 +38,7 @@ help: the trait `AttrKind` is not implemented for `NotAKind`
             Dense
             FloatCond
             IntCond
+            SymbolVisibility
             [K]
             bool
-            f32
           and $N others

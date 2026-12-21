@@ -71,6 +71,7 @@ fn temporary_borrow_options(temporary_borrows: TemporaryBorrowPolicy) -> Optimiz
 /// The `@name` of a `clif.func` line, `clif.func @name(..) -> ..`.
 fn clif_func_symbol(line: &str) -> Option<String> {
     line.strip_prefix("clif.func ")
+        .map(|rest| rest.strip_prefix("private ").unwrap_or(rest))
         .and_then(|rest| rest.split('(').next())
         .map(str::to_owned)
 }
@@ -486,7 +487,7 @@ fn field_moves_from_shared_and_unique_owners_use_moving_releases(db: &salsa::Dat
     // pair keeps two more references, and `pair.right.name` moves out of
     // the unique pair and then out of its holder.
     let (_, main) = ir
-        .split_once("clif.func @__tribute_main(")
+        .split_once("clif.func private @__tribute_main(")
         .expect("main in the module");
     let main = main.split("clif.func ").next().unwrap();
     assert!(
@@ -615,7 +616,7 @@ fn assert_source_allocation_field_releases(ir: &str) {
     use std::ops::ControlFlow;
     use tribute_ir::dialect::tribute_rt;
     use trunk_ir::dialect::{clif, core};
-    use trunk_ir::ops::DialectOp;
+    use trunk_ir::ops::{DialectOp, DialectType};
     use trunk_ir::walk::{WalkAction, walk_op};
     use trunk_ir::{IrContext, ValueDef};
 
@@ -632,7 +633,11 @@ fn assert_source_allocation_field_releases(ir: &str) {
         let Ok(retain) = tribute_rt::Retain::from_op(&ctx, op) else {
             continue;
         };
-        let ty = ctx.get_type(ctx.value_ty(retain.result(&ctx)));
+        // A retained closure or frame is a box of its layout.
+        let retained = ctx.value_ty(retain.result(&ctx));
+        let retained = tribute_ir::dialect::heap::Box::from_type_ref(&ctx, retained)
+            .map_or(retained, |boxed| boxed.layout(&ctx));
+        let ty = ctx.get_type(retained);
         let kind = if ty
             .attrs
             .view(&ctx)

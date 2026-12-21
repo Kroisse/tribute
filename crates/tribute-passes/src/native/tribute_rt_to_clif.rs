@@ -12,46 +12,41 @@
 //!
 //! ## Allocation Strategy
 //!
-//! Each boxed value is heap-allocated via `__tribute_alloc(size)` and the
-//! primitive value is stored at offset 0. Phase 3 (RC) will prepend an 8-byte
-//! header (refcount + rtti_idx) before the payload.
+//! Each boxed value is heap-allocated via `__tribute_alloc(size)` behind an
+//! 8-byte RC header (refcount + rtti_idx), and the primitive value is stored
+//! at payload offset 0.
 
 use tribute_ir::dialect::tribute_rt;
-use tribute_ir::dialect::tribute_rt::{RC_HEADER_SIZE, REFCOUNT_OFFSET, RTTI_IDX_OFFSET};
-use trunk_ir::SymbolPath;
+use tribute_ir::dialect::tribute_rt::RC_HEADER_SIZE;
+use trunk_ir::OpName;
 use trunk_ir::context::IrContext;
 use trunk_ir::dialect::clif;
 use trunk_ir::dialect::core;
-use trunk_ir::ops::VariadicResults;
+use trunk_ir::ops::DialectOp;
 use trunk_ir::refs::{OpRef, TypeRef, ValueRef};
 use trunk_ir::rewrite::rewriter::PatternRewriter;
 use trunk_ir::rewrite::type_converter::TypeConverter;
 use trunk_ir::rewrite::{
-    ConversionError, ConversionTarget, Module, OpRewritePattern, PatternApplicator,
+    ConversionError, ConversionTarget, Module, OpRewritePattern, PatternApplicator, RewritePattern,
 };
 use trunk_ir::types::{Location, TypeDataBuilder};
 
-/// Name of the runtime allocation function.
-const ALLOC_FN: &str = "__tribute_alloc";
+use super::adt_rc_header::rc_allocation;
+use super::rtti::{RTTI_BOOL, RTTI_FLOAT, RTTI_INT, RTTI_NAT};
 
 /// Generate boxing operations: allocate + store RC header + store value.
 ///
 /// Returns a list of OpRefs where the last op produces the payload pointer result.
-#[allow(clippy::too_many_arguments)]
 fn box_value(
     ctx: &mut IrContext,
     loc: Location,
     value: ValueRef,
     payload_size: u64,
     rtti_idx: u32,
-    ptr_ty: TypeRef,
-    i64_ty: TypeRef,
-    i32_ty: TypeRef,
-    result_ty: TypeRef,
 ) -> Vec<OpRef> {
-    let mut ops = Vec::new();
+    let ptr_ty = core::Ptr::params().intern(ctx).as_type_ref();
+    let i64_ty = core::I64::type_ref(ctx);
 
-    // 1. Allocation size (payload + RC header)
     let alloc_size = payload_size
         .checked_add(RC_HEADER_SIZE)
         .expect("allocation size overflow: payload_size + RC_HEADER_SIZE exceeds u64::MAX");
@@ -60,71 +55,23 @@ fn box_value(
         .value(alloc_size_i64)
         .results(i64_ty)
         .build(ctx, loc);
-    let size_val = size_op.result(ctx);
-    ops.push(size_op.op_ref());
+    let mut ops = vec![size_op.op_ref()];
+    let payload_ptr = rc_allocation(ctx, loc, size_op.result(ctx), rtti_idx, &mut ops);
 
-    // 2. Allocate heap memory
-    let call_op = clif::Call::operands([size_val])
-        .callee(SymbolPath::new([ALLOC_FN]))
-        .results([ptr_ty])
-        .build(ctx, loc);
-    let raw_ptr = call_op.result(ctx);
-    ops.push(call_op.op_ref());
-
-    // 3. Store refcount = 1
-    let rc_one = clif::Iconst::operands()
-        .value(1)
-        .results(i32_ty)
-        .build(ctx, loc);
-    let rc_one_val = rc_one.result(ctx);
-    ops.push(rc_one.op_ref());
-    let store_rc = clif::Store::operands(rc_one_val, raw_ptr)
-        .offset(REFCOUNT_OFFSET as i32)
-        .build(ctx, loc);
-    ops.push(store_rc.op_ref());
-
-    // 4. Store rtti_idx
-    let rtti_val = clif::Iconst::operands()
-        .value(rtti_idx as i64)
-        .results(i32_ty)
-        .build(ctx, loc);
-    let rtti_val_v = rtti_val.result(ctx);
-    ops.push(rtti_val.op_ref());
-    let store_rtti = clif::Store::operands(rtti_val_v, raw_ptr)
-        .offset(RTTI_IDX_OFFSET as i32)
-        .build(ctx, loc);
-    ops.push(store_rtti.op_ref());
-
-    // 5. Compute payload pointer = raw_ptr + 8
-    let hdr_size = clif::Iconst::operands()
-        .value(RC_HEADER_SIZE as i64)
-        .results(i64_ty)
-        .build(ctx, loc);
-    let hdr_size_val = hdr_size.result(ctx);
-    ops.push(hdr_size.op_ref());
-    let payload_ptr = clif::Iadd::operands(raw_ptr, hdr_size_val)
-        .results(ptr_ty)
-        .build(ctx, loc);
-    let payload_ptr_val = payload_ptr.result(ctx);
-    ops.push(payload_ptr.op_ref());
-
-    // 6. Store value at payload offset 0
-    let store_val = clif::Store::operands(value, payload_ptr_val)
+    let store_val = clif::Store::operands(value, payload_ptr)
         .offset(0)
         .build(ctx, loc);
     ops.push(store_val.op_ref());
 
-    // 7. Identity pass-through so the last op produces the result with the desired type.
-    //    Cranelift will optimize away iadd(ptr, 0).
+    // Identity pass-through so the last op produces the result.
+    // Cranelift will optimize away iadd(ptr, 0).
     let zero_op = clif::Iconst::operands()
         .value(0)
         .results(ptr_ty)
         .build(ctx, loc);
-    let zero_val = zero_op.result(ctx);
     ops.push(zero_op.op_ref());
-
-    let identity_op = clif::Iadd::operands(payload_ptr_val, zero_val)
-        .results(result_ty)
+    let identity_op = clif::Iadd::operands(payload_ptr, zero_op.result(ctx))
+        .results(ptr_ty)
         .build(ctx, loc);
     ops.push(identity_op.op_ref());
 
@@ -141,35 +88,14 @@ fn lower(
     type_converter: TypeConverter,
 ) -> Result<(), ConversionError> {
     // Pre-intern types for patterns
-    let ptr_ty = core::Ptr::params().intern(ctx).as_type_ref();
-    let i64_ty = TypeDataBuilder::new("core.i64").intern(ctx);
     let i32_ty = TypeDataBuilder::new("core.i32").intern(ctx);
     let f64_ty = TypeDataBuilder::new("core.f64").intern(ctx);
 
     let applicator = PatternApplicator::new(type_converter)
-        .add_pattern(BoxIntPattern {
-            ptr_ty,
-            i64_ty,
-            i32_ty,
-        })
+        .add_pattern(BoxPattern::new())
         .add_pattern(UnboxIntPattern { i32_ty })
-        .add_pattern(BoxNatPattern {
-            ptr_ty,
-            i64_ty,
-            i32_ty,
-        })
         .add_pattern(UnboxNatPattern { i32_ty })
-        .add_pattern(BoxFloatPattern {
-            ptr_ty,
-            i64_ty,
-            i32_ty,
-        })
         .add_pattern(UnboxFloatPattern { f64_ty })
-        .add_pattern(BoxBoolPattern {
-            ptr_ty,
-            i64_ty,
-            i32_ty,
-        })
         .add_pattern(UnboxBoolPattern { i32_ty });
 
     let target = tribute_rt_to_clif_target();
@@ -191,149 +117,42 @@ fn tribute_rt_to_clif_target() -> ConversionTarget {
 // Boxing Patterns (primitive → heap pointer)
 // =============================================================================
 
-struct BoxIntPattern {
-    ptr_ty: TypeRef,
-    i64_ty: TypeRef,
-    i32_ty: TypeRef,
+/// Each boxing operation with its payload size in bytes and its RTTI index.
+const BOXES: [(OpName, u64, u32); 4] = [
+    (tribute_rt::BoxInt::NAME, 4, RTTI_INT),
+    (tribute_rt::BoxNat::NAME, 4, RTTI_NAT),
+    (tribute_rt::BoxBool::NAME, 4, RTTI_BOOL),
+    (tribute_rt::BoxFloat::NAME, 8, RTTI_FLOAT),
+];
+
+/// Lowers each operation of [`BOXES`] through [`box_value`].
+struct BoxPattern {
+    roots: Vec<OpName>,
 }
 
-impl OpRewritePattern for BoxIntPattern {
-    type Op = tribute_rt::BoxInt;
-
-    fn match_and_rewrite(
-        &self,
-        ctx: &mut IrContext,
-        box_op: Self::Op,
-        rewriter: &mut PatternRewriter<'_>,
-    ) -> Option<()> {
-        let op = box_op.op_ref();
-        let loc = ctx.op(op).location;
-        let value = box_op.value(ctx);
-        let mut ops = box_value(
-            ctx,
-            loc,
-            value,
-            4,
-            super::rtti::RTTI_INT,
-            self.ptr_ty,
-            self.i64_ty,
-            self.i32_ty,
-            self.ptr_ty,
-        );
-        let last = ops.pop().unwrap();
-        for o in ops {
-            rewriter.insert_op(o);
-        }
-        rewriter.replace_op(last);
-        Some(())
+impl BoxPattern {
+    fn new() -> Self {
+        let roots = BOXES.iter().map(|&(name, ..)| name).collect();
+        Self { roots }
     }
 }
 
-struct BoxNatPattern {
-    ptr_ty: TypeRef,
-    i64_ty: TypeRef,
-    i32_ty: TypeRef,
-}
-
-impl OpRewritePattern for BoxNatPattern {
-    type Op = tribute_rt::BoxNat;
-
-    fn match_and_rewrite(
-        &self,
-        ctx: &mut IrContext,
-        box_op: Self::Op,
-        rewriter: &mut PatternRewriter<'_>,
-    ) -> Option<()> {
-        let op = box_op.op_ref();
-        let loc = ctx.op(op).location;
-        let value = box_op.value(ctx);
-        let mut ops = box_value(
-            ctx,
-            loc,
-            value,
-            4,
-            super::rtti::RTTI_NAT,
-            self.ptr_ty,
-            self.i64_ty,
-            self.i32_ty,
-            self.ptr_ty,
-        );
-        let last = ops.pop().unwrap();
-        for o in ops {
-            rewriter.insert_op(o);
-        }
-        rewriter.replace_op(last);
-        Some(())
+impl RewritePattern for BoxPattern {
+    fn roots(&self) -> Option<&[OpName]> {
+        Some(&self.roots)
     }
-}
-
-struct BoxBoolPattern {
-    ptr_ty: TypeRef,
-    i64_ty: TypeRef,
-    i32_ty: TypeRef,
-}
-
-impl OpRewritePattern for BoxBoolPattern {
-    type Op = tribute_rt::BoxBool;
 
     fn match_and_rewrite(
         &self,
         ctx: &mut IrContext,
-        box_op: Self::Op,
+        op: OpRef,
         rewriter: &mut PatternRewriter<'_>,
     ) -> Option<()> {
-        let op = box_op.op_ref();
+        let name = ctx.op(op).name;
+        let &(_, payload_size, rtti_idx) = BOXES.iter().find(|&&(from, ..)| from == name)?;
         let loc = ctx.op(op).location;
-        let value = box_op.value(ctx);
-        let mut ops = box_value(
-            ctx,
-            loc,
-            value,
-            4,
-            super::rtti::RTTI_BOOL,
-            self.ptr_ty,
-            self.i64_ty,
-            self.i32_ty,
-            self.ptr_ty,
-        );
-        let last = ops.pop().unwrap();
-        for o in ops {
-            rewriter.insert_op(o);
-        }
-        rewriter.replace_op(last);
-        Some(())
-    }
-}
-
-struct BoxFloatPattern {
-    ptr_ty: TypeRef,
-    i64_ty: TypeRef,
-    i32_ty: TypeRef,
-}
-
-impl OpRewritePattern for BoxFloatPattern {
-    type Op = tribute_rt::BoxFloat;
-
-    fn match_and_rewrite(
-        &self,
-        ctx: &mut IrContext,
-        box_op: Self::Op,
-        rewriter: &mut PatternRewriter<'_>,
-    ) -> Option<()> {
-        let op = box_op.op_ref();
-        let loc = ctx.op(op).location;
-        let value = box_op.value(ctx);
-        let mut ops = box_value(
-            ctx,
-            loc,
-            value,
-            8,
-            super::rtti::RTTI_FLOAT,
-            self.ptr_ty,
-            self.i64_ty,
-            self.i32_ty,
-            self.ptr_ty,
-        );
+        let value = ctx.op_operands(op)[0];
+        let mut ops = box_value(ctx, loc, value, payload_size, rtti_idx);
         let last = ops.pop().unwrap();
         for o in ops {
             rewriter.insert_op(o);

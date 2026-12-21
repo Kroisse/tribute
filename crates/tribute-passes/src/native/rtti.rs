@@ -484,6 +484,7 @@ fn generate_deep_release_function(ctx: &mut IrContext, loc: Location) -> OpRef {
     clif::Func::operands()
         .sym_name(DEEP_RELEASE_FN)
         .r#type(func_ty)
+        .sym_visibility(trunk_ir::attr_kind::SymbolVisibility::Private)
         .regions(body)
         .build(ctx, loc)
         .op_ref()
@@ -562,6 +563,7 @@ fn generate_fixed_release_function(
     clif::Func::operands()
         .sym_name(format!("{RELEASE_FN_PREFIX}{rtti_idx}"))
         .r#type(func_ty)
+        .sym_visibility(trunk_ir::attr_kind::SymbolVisibility::Private)
         .regions(body)
         .build(ctx, loc)
         .op_ref()
@@ -707,6 +709,7 @@ fn generate_release_function(
         let func_op = clif::Func::operands()
             .sym_name(func_name)
             .r#type(func_ty)
+            .sym_visibility(trunk_ir::attr_kind::SymbolVisibility::Private)
             .regions(body)
             .build(ctx, loc);
         return func_op.op_ref();
@@ -776,6 +779,7 @@ fn generate_release_function(
     let func_op = clif::Func::operands()
         .sym_name(func_name)
         .r#type(func_ty)
+        .sym_visibility(trunk_ir::attr_kind::SymbolVisibility::Private)
         .regions(body)
         .build(ctx, loc);
     func_op.op_ref()
@@ -903,6 +907,7 @@ fn generate_reference_array_release_function(
     clif::Func::operands()
         .sym_name(format!("{RELEASE_FN_PREFIX}{rtti_idx}"))
         .r#type(func_ty)
+        .sym_visibility(trunk_ir::attr_kind::SymbolVisibility::Private)
         .regions(region)
         .build(ctx, loc)
         .op_ref()
@@ -1185,13 +1190,13 @@ mod tests {
 
         let output = module.op().display(&ctx).to_string();
         let int_release = output
-            .split("clif.func @__tribute_release_3(")
+            .split("clif.func private @__tribute_release_3(")
             .nth(1)
             .expect("boxed Int must have a reserved RTTI release entry");
         assert!(int_release.contains("clif.iconst 12 :"));
         assert!(int_release.contains("call @__tribute_dealloc("));
         let float_release = output
-            .split("clif.func @__tribute_release_4(")
+            .split("clif.func private @__tribute_release_4(")
             .nth(1)
             .expect("boxed Float must have a reserved RTTI release entry");
         assert!(float_release.contains("clif.iconst 16 :"));
@@ -1344,7 +1349,7 @@ mod tests {
         let output = module.op().display(&ctx).to_string();
         let release_function = |index: u32| {
             let start = output
-                .find(&format!("clif.func @{RELEASE_FN_PREFIX}{index}("))
+                .find(&format!("clif.func private @{RELEASE_FN_PREFIX}{index}("))
                 .unwrap_or_else(|| panic!("no release function {index}"));
             let rest = &output[start + 1..];
             let end = ["clif.func ", "clif.data "]
@@ -1502,7 +1507,7 @@ mod tests {
         // func_ptr.
         let index = tribute_rtti::Layout::declared_indices(&ctx, module)[&(closure_ty, None)];
         let (_, release_fn) = output
-            .split_once(&format!("clif.func @__tribute_release_{index}("))
+            .split_once(&format!("clif.func private @__tribute_release_{index}("))
             .expect("closure release function");
         let release_fn = release_fn.split("clif.func").next().unwrap();
         let release_count = release_fn.matches("tribute_rt.release").count();

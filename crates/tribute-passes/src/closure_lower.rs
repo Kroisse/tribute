@@ -915,8 +915,10 @@ impl<'a, F: FnMut(&mut IrContext, TypeRef) -> Option<TypeRef>> TypeSubstitution<
             return converted;
         }
         if let Some(replacement) = (self.substitute)(self.ctx, ty) {
+            // A replacement converts as any other type would, so a nominal
+            // layout takes the new key its conversion fixed.
             let replacement = if self.expand_replacements {
-                self.convert_structure(replacement)
+                self.convert_type(replacement)
             } else {
                 replacement
             };

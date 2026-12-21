@@ -3,7 +3,7 @@
 use tribute_ir::dialect::adt;
 use trunk_ir::context::IrContext;
 use trunk_ir::dialect::{arith, core, func, mem, scf};
-use trunk_ir::ops::{DialectOp, VariadicResults};
+use trunk_ir::ops::{DialectOp, DialectType, VariadicResults};
 use trunk_ir::refs::{OpRef, RegionRef, TypeRef, ValueRef};
 use trunk_ir::rewrite::{
     ConversionError, ConversionTarget, Module, OpRewritePattern, PatternApplicator,
@@ -11,7 +11,7 @@ use trunk_ir::rewrite::{
 };
 use trunk_ir::types::{Attribute, Location};
 
-use tribute_ir::dialect::{tribute_io, tribute_rt};
+use tribute_ir::dialect::{heap, tribute_io, tribute_rt};
 use trunk_ir::SymbolPath;
 
 const WRITE_FN: &str = "__tribute_io_write";
@@ -166,7 +166,15 @@ impl OpRewritePattern for NativeReadLinePattern {
         let loc = ctx.op(op).location;
         let result_ty = ctx.op_result_types(op)[0];
         let ptr_ty = core::Ptr::params().intern(ctx).as_type_ref();
-        let bytes_ty = tribute_ir::runtime_layout::byte_array(ctx);
+        // The byte arrays take their fields' storage representation, a box
+        // after representation selection.
+        let field_ty = |variant: u32, field: usize| {
+            adt::layout::get_enum_variants(ctx, enum_ty)
+                .and_then(|variants| variants.get(variant as usize)?.get(field).copied())
+        };
+        let line_ty = rewriter.require(field_ty(variants.line, 0), "ReadLine holds no line")?;
+        let message_ty =
+            rewriter.require(field_ty(variants.system, 1), "ReadSystem holds no message")?;
         let i32_ty = core::I32::type_ref(ctx);
         let nil_ty = core::Nil::params().intern(ctx).as_type_ref();
 
@@ -191,14 +199,14 @@ impl OpRewritePattern for NativeReadLinePattern {
             .results(ptr_ty)
             .build(ctx, loc);
         let bytes = tribute_rt::FromRaw::operands(bytes_ptr.result(ctx))
-            .results(bytes_ty)
+            .results(line_ty)
             .build(ctx, loc);
         let message_ptr = mem::Load::operands(descriptor_value)
             .offset(MESSAGE_OFFSET)
             .results(ptr_ty)
             .build(ctx, loc);
         let message = tribute_rt::FromRaw::operands(message_ptr.result(ctx))
-            .results(bytes_ty)
+            .results(message_ty)
             .build(ctx, loc);
         let dealloc = func::Call::operands([descriptor_value])
             .callee(SymbolPath::new([DEALLOC_RESULT_FN]))
@@ -294,20 +302,25 @@ fn variant_region<const N: usize>(
     tag: u32,
     fields: [ValueRef; N],
 ) -> RegionRef {
-    // The variant is of the enum's type, cast to the operation's result type.
+    // The variant is of the enum's type, in the box that is the operation's
+    // result type after representation selection, and cast to it otherwise.
     let variant = adt::VariantNew::operands(fields)
         .tag(u64::from(tag))
         .results(enum_ty)
         .build(ctx, loc);
-    let cast = core::UnrealizedConversionCast::operands(variant.result(ctx))
-        .results(result_ty)
-        .build(ctx, loc);
-    ops_region(
-        ctx,
-        loc,
-        &[variant.op_ref(), cast.op_ref()],
-        cast.result(ctx),
-    )
+    let cast = if heap::Box::matches(ctx, result_ty) {
+        heap::BoxValue::operands(variant.result(ctx))
+            .results(result_ty)
+            .build(ctx, loc)
+            .op_ref()
+    } else {
+        core::UnrealizedConversionCast::operands(variant.result(ctx))
+            .results(result_ty)
+            .build(ctx, loc)
+            .op_ref()
+    };
+    let value = ctx.op_result(cast, 0);
+    ops_region(ctx, loc, &[variant.op_ref(), cast], value)
 }
 
 fn op_region(ctx: &mut IrContext, loc: Location, op: OpRef, result: ValueRef) -> RegionRef {
