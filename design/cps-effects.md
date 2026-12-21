@@ -1582,10 +1582,11 @@ selection 뒤에 plan을 적용한 selection을 낸다. `resolve_evidence`는 �
 
 #### Selection 층
 
-Suffix 층은 자기 suffix를 가진 transfer의 선택을 재개 경로에서 다시 적용한다. 받은
-frame을 그대로 넘기는 transfer는 suffix가 없으므로 그 선택을 **selection 층**이
-맡는다. Selection 층은 completion을 더하지 않는 frame이며, 자기를 거쳐 재개되는
-계산에 줄 evidence만 바꾼다.
+Suffix 층은 자기 suffix를 가진 transfer의 선택을 재개 경로에서 다시 적용한다.
+**Selection 층**은 suffix 없이 선택만 다시 적용하는 층이다. Completion을 더하지 않는
+frame이며, 자기를 거쳐 재개되는 계산에 줄 evidence만 바꾼다. 어떤 transfer가 frame을
+넘기고 어떤 transfer가 선택을 갖는지는
+[frame을 그대로 넘기는 자리](#frame을-그대로-넘기는-자리)가 정한다.
 
 ```text
 ContinuationFrame<R> = { done: Done<R>, dispatch: Dispatch<R>, selected: Selected<R>? }

@@ -101,22 +101,6 @@ impl SelectedLayer {
             selection,
         }
     }
-
-    /// Read the layer from the layout of the frame `frame`.
-    pub fn of_frame(ctx: &IrContext, frame: TypeRef) -> Option<Self> {
-        let field = *adt::Struct::from_type_ref(ctx, frame)?
-            .fields(ctx)
-            .get(field::SELECTED as usize)?;
-        let layout = heap::Box::from_type_ref(ctx, field)?.layout(ctx);
-        let selection = *adt::Struct::from_type_ref(ctx, layout)?
-            .fields(ctx)
-            .get(Self::SELECTION as usize)?;
-        Some(Self {
-            layout,
-            field,
-            selection,
-        })
-    }
 }
 
 /// A frame reference that carries its result type: the frame of a CPS
@@ -174,9 +158,7 @@ mod tests {
                 .fields(&ctx),
             [done, dispatch, selected.field]
         );
-        // The layer is read back from the frame, and holds a selection and
-        // the dispatcher beneath it.
-        assert_eq!(SelectedLayer::of_frame(&ctx, frame), Some(selected));
+        // The layer holds a selection and the dispatcher beneath it.
         assert_eq!(
             adt::Struct::from_type_ref(&ctx, selected.layout)
                 .unwrap()

@@ -708,8 +708,8 @@ Source `become`인 `tail_call`과 `tail_call_indirect`는 caller의 evidence를 
   만든 evidence-taking `func.call`, `func.tail_call`, `func.call_indirect`,
   `func.tail_call_indirect`와 그 suffix의 `ability.suffix_frame`에, `handle`의 선택은
   `ability.handle`에 같은 이름의 속성으로 둔다. Evidence를 받지 않는 callee로 가는
-  호출에는 옮기지 않는다. 받은 frame을 넘기는 transfer의 선택은
-  `ability.selected_frame`이 가진다. Frame 펼치기는 frame operation의 선택을 층을
+  호출에는 옮기지 않는다. `ability.selected_frame`은 자기 층의 선택을 가진다.
+  Frame 펼치기는 frame operation의 선택을 층을
   다시 만드는 transfer와 `ability.handle_dispatch`에 옮기고,
   `ability.selected_frame`의 선택은 selection 위의 `effect.selection_after`에 옮긴다.
   `resolve_evidence`가 이를 `effect.mask`/`effect.dup`와

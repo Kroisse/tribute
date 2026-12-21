@@ -357,6 +357,37 @@ mod tests {
     }
 
     #[test]
+    fn a_selected_frame_round_trips_and_rejects_a_malformed_plan() {
+        let selected = |plan: &str| {
+            module(
+                "",
+                &format!(
+                    "    %frame = ability.selected_frame %exit {{evidence_plan = {plan}}} : !frame_i32\n    func.unreachable"
+                ),
+            )
+        };
+
+        let text = selected("[{select = 0}, {push = @State}]");
+        let (ctx, module) = parse(&text);
+        let result = validate_operation_verifiers(&ctx, module);
+        assert!(result.is_ok(), "{result}");
+        let printed = module.op().display(&ctx).to_string();
+        let (reparsed, reparsed_module) = parse(&printed);
+        assert_eq!(printed, reparsed_module.op().display(&reparsed).to_string());
+
+        for (plan, expected) in [
+            ("[]", "evidence_plan must not be empty"),
+            (
+                "[{mask = @State}, {select = 0}]",
+                "select must be the first step",
+            ),
+        ] {
+            let message = errors(&selected(plan));
+            assert!(message.contains(expected), "{plan}: {message}");
+        }
+    }
+
+    #[test]
     fn frame_operations_round_trip_and_verify() {
         let text = module(
             ", %k: !completion, %arg: core.i32",
