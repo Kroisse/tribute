@@ -1378,6 +1378,67 @@ fn a_field_move_needs_the_owner_to_end_before_the_moved_uses() {
     // use, so neither level moves.
 }
 
+/// An owner whose field moves keeps its unit for the moving release, so its
+/// last use, in a call or a store, acquires one instead of taking it.
+#[test]
+fn an_owner_whose_field_moves_keeps_its_unit_at_its_last_use() {
+    let (ctx, _module, plan) = build(
+        r#"core.module @test {
+  !Name = adt.struct<"Name",(core.i32)>
+  !NameRef = adt.struct<"Name">
+  !Held = adt.struct<"Held",(!NameRef)>
+  !HeldRef = adt.struct<"Held">
+  !Pair = adt.struct<"Pair",(!HeldRef)>
+  !PairRef = adt.struct<"Pair">
+  func.func @consume(%held: !HeldRef {tribute.ownership = "consumed"}) -> !HeldRef {
+    func.return %held
+  }
+  func.func @call_last(%held: !HeldRef {tribute.ownership = "consumed"}) -> !NameRef {
+    %name = adt.struct_get %held {field = 0, type = !Held} : !NameRef
+    %rest = func.call @consume(%held) : (!HeldRef) -> !HeldRef
+    func.return %name
+  }
+  func.func @store_last(%held: !HeldRef {tribute.ownership = "consumed"}) -> !NameRef {
+    %name = adt.struct_get %held {field = 0, type = !Held} : !NameRef
+    %pair = adt.struct_new(%held) : (!HeldRef) -> !PairRef
+    func.return %name
+  }
+}"#,
+    );
+    for (name, acquire, transfer) in [
+        (
+            "call_last",
+            ActionKind::CallAcquire,
+            ActionKind::CallTransfer,
+        ),
+        (
+            "store_last",
+            ActionKind::StoreAcquire,
+            ActionKind::StoreTransfer,
+        ),
+    ] {
+        let function = plan.function(&SymbolPath::new([name])).unwrap();
+        let get = entry_op(&ctx, &plan, name, 0);
+        let last_use = entry_op(&ctx, &plan, name, 1);
+        let held = ctx.op_operands(get)[0];
+        let field = ctx.op_result(get, 0);
+        assert!(
+            has_action(function, acquire, held, ActionAnchor::Before(last_use)),
+            "{name}"
+        );
+        assert_eq!(count(function, transfer), 0, "{name}");
+        for (kind, value) in [
+            (ActionKind::ReleaseMoving, held),
+            (ActionKind::FieldMove, field),
+        ] {
+            assert!(
+                has_action(function, kind, value, ActionAnchor::After(last_use)),
+                "{name}: {kind:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn an_owned_root_returned_twice_acquires_a_unit_per_extra_position() {
     let ir = r#"core.module @test {
