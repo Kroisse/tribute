@@ -21,7 +21,7 @@ env:
 jobs:
   lint:
     name: Lint
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
@@ -121,19 +121,32 @@ jobs:
       - name: Run tests
         run: cargo nextest run $TEST_PACKAGES
 
+      # Use the compiler the test build produced; `cargo run` would rebuild it
+      # without the dev-dependency features. Only Cargo sets TRIBUTE_SYSROOT
+      # from .cargo/config.toml, so name the sysroot here.
+      - name: Compile canonical native example
+        run: |
+          ./target/debug/tribute compile lang-examples/native_effects.trb \
+            --sysroot target/sysroot \
+            -o target/native-effects-example
+
+      - name: Execute canonical native example
+        run: |
+          ./target/native-effects-example \
+            > target/native-effects-example.stdout
+
+      - name: Check canonical native output
+        run: |
+          diff -u \
+            tests/expected/native_effects.stdout \
+            target/native-effects-example.stdout
+
+  # The Test job covers the same example and calculator contracts on macOS.
   canonical-native:
-    name: Canonical native example (${{ matrix.platform }})
+    name: Canonical native example
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: macOS
-            runner: macos-latest
-          - platform: Ubuntu
-            runner: ubuntu-latest
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
@@ -171,7 +184,6 @@ jobs:
             canonical_calculator_cli_matches_all_input_contracts -- --exact
 
       - name: Run canonical calculator AddressSanitizer contract
-        if: matrix.platform == 'Ubuntu'
         run: |
           cargo test --locked --test canonical_calculator \
             canonical_calculator_asan_matches_scripted_contract -- --exact
