@@ -3,6 +3,8 @@ error[E0080]: evaluation panicked: type constraint projection is a type list but
   |
 4 |     #[trunk_ir::dialect]
   |     ^^^^^^^^^^^^^^^^^^^^ evaluation of `d::__PROBE_DEF::I` failed inside this call
+...
+7 |         fn probe<S: FuncSig<Inputs = T>, T>(sig: Value<S>) {}
   |
 note: inside `projection_in`
  --> src/type_constraint.rs
