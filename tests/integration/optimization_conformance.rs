@@ -469,6 +469,142 @@ fn field_moves_from_shared_and_unique_owners_preserve_native_execution() {
     }
 }
 
+/// Each function reads a field, gives its owner away at the owner's last
+/// use, and then uses the field.
+const FIELD_MOVES_FROM_OWNERS_GIVEN_AWAY: &str = r#"
+use std::io::{Io, print_line}
+
+ability State(s) {
+    op get() -> s
+    op set(value: s) -> Nil
+}
+
+struct Held { name: String }
+struct Outer { held: Held, count: Nat }
+struct Box { held: Held }
+
+fn direct(held: Held, k: Nat) -> String {
+    case k == 0 {
+        True -> "."
+        False -> {
+            let name = held.name
+            let rest = direct(held, k - 1)
+            name <> rest
+        }
+    }
+}
+
+fn pattern(held: Held, k: Nat) -> String {
+    case k == 0 {
+        True -> "."
+        False -> {
+            let Held { name: name } = held
+            let rest = pattern(held, k - 1)
+            name <> rest
+        }
+    }
+}
+
+fn tuple(pair: #(String, String), k: Nat) -> String {
+    case k == 0 {
+        True -> "."
+        False -> case pair {
+            #(left, right) -> {
+                let rest = tuple(pair, k - 1)
+                left <> right <> rest
+            }
+        }
+    }
+}
+
+fn nested(outer: Outer, k: Nat) -> String {
+    case k == 0 {
+        True -> "."
+        False -> {
+            let held = outer.held
+            let rest = nested(outer, k - 1)
+            let name = held.name
+            let more = direct(held, 1)
+            name <> more <> rest
+        }
+    }
+}
+
+// Recursion keeps the box opaque, so its construction is not forwarded.
+fn unbox(box: Box, k: Nat) -> String {
+    case k == 0 {
+        True -> box.held.name
+        False -> unbox(box, k - 1)
+    }
+}
+
+fn stored(held: Held, k: Nat) -> String {
+    case k == 0 {
+        True -> stored(held, k + 1)
+        False -> {
+            let name = held.name
+            let box = Box { held: held }
+            let rest = unbox(box, k)
+            name <> rest
+        }
+    }
+}
+
+fn with_state(comp: fn() ->{e, State(s)} a, state: s) ->{e} a {
+    handle comp() {
+        do result { result }
+        op State::get() { become with_state(fn() { resume state }, state) }
+        op State::set(value) { become with_state(fn() { resume Nil }, value) }
+    }
+}
+
+fn stateful(k: Nat) ->{State(Held)} String {
+    case k == 0 {
+        True -> "."
+        False -> {
+            let held = State::get()
+            let name = held.name
+            State::set(held)
+            let rest = stateful(k - 1)
+            name <> rest
+        }
+    }
+}
+
+fn main() ->{Io} Nil {
+    print_line(direct(Held { name: "A" <> "1" }, 3))
+    print_line(pattern(Held { name: "B" <> "2" }, 3))
+    print_line(tuple(#("C" <> "3", "D" <> "4"), 2))
+    print_line(nested(Outer { held: Held { name: "E" <> "5" }, count: 1 }, 2))
+    print_line(stored(Held { name: "F" <> "6" }, 2))
+    print_line(with_state(fn() { stateful(3) }, Held { name: "G" <> "7" }))
+}
+"#;
+
+#[test]
+fn field_moves_from_owners_given_away_preserve_native_execution() {
+    for sanitize_address in [false, true] {
+        for policy in [FieldMovePolicy::Acquire, FieldMovePolicy::Move] {
+            let output = compile_and_run_native_with_field_moves(
+                "field_moves_from_owners_given_away.trb",
+                FIELD_MOVES_FROM_OWNERS_GIVEN_AWAY,
+                policy,
+                sanitize_address,
+            );
+            assert!(
+                output.status.success(),
+                "{policy:?} failed with sanitize_address={sanitize_address}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                "A1A1A1.\nB2B2B2.\nC3D4C3D4.\nE5E5.E5E5..\nF6F6\nG7G7G7.\n",
+                "{policy:?}"
+            );
+        }
+    }
+}
+
 #[salsa_test]
 fn field_moves_from_shared_and_unique_owners_use_moving_releases(db: &salsa::DatabaseImpl) {
     let source = SourceCst::from_source_str(
