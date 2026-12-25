@@ -460,7 +460,7 @@ Native **native-run**, WasmGC **not-yet-verified**.
   `tests/canonical_calculator.rs`, which also executes NUL-leading valid UTF-8
   malformed input and invalid UTF-8 and requires a clean exit with exactly one
   input-failure line. The scripted session runs under AddressSanitizer locally
-  and in the Ubuntu `canonical-native` CI matrix.
+  and in the Ubuntu `canonical-native` CI job.
 - Its source opens with empty LSP diagnostics and has `Int::parse` hover plus
   imported `Io` completion protocol evidence in `src/lsp/server.rs`.
 - No Wasm calculator execution claim is made.
