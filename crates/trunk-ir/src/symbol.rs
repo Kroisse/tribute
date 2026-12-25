@@ -427,6 +427,39 @@ where
     }
 }
 
+// ============================================================================
+// Block Identity
+// ============================================================================
+
+/// Global counter for generating unique block IDs.
+static NEXT_BLOCK_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Stable block identifier that survives block recreation.
+///
+/// Unlike `Block` (which is a Salsa tracked struct with identity tied to creation),
+/// `BlockId` is a simple u64 that can be preserved when a block is recreated
+/// during IR transformations. This allows block arguments to maintain stable
+/// identity across rewrites.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct BlockId(pub u64);
+
+impl BlockId {
+    /// Generate a fresh unique block ID.
+    pub fn fresh() -> Self {
+        BlockId(NEXT_BLOCK_ID.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+// ============================================================================
+// Small vector type aliases
+// ============================================================================
+
+/// Small vector for values tracked by Salsa framework.
+pub type IdVec<T> = SmallVec<[T; 2]>;
+
+/// Small vector for symbols.
+pub type SymbolVec = SmallVec<[Symbol; 4]>;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -583,36 +616,3 @@ mod tests {
         assert!(!long.is_static_or_inline());
     }
 }
-
-// ============================================================================
-// Block Identity
-// ============================================================================
-
-/// Global counter for generating unique block IDs.
-static NEXT_BLOCK_ID: AtomicU64 = AtomicU64::new(1);
-
-/// Stable block identifier that survives block recreation.
-///
-/// Unlike `Block` (which is a Salsa tracked struct with identity tied to creation),
-/// `BlockId` is a simple u64 that can be preserved when a block is recreated
-/// during IR transformations. This allows block arguments to maintain stable
-/// identity across rewrites.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct BlockId(pub u64);
-
-impl BlockId {
-    /// Generate a fresh unique block ID.
-    pub fn fresh() -> Self {
-        BlockId(NEXT_BLOCK_ID.fetch_add(1, Ordering::Relaxed))
-    }
-}
-
-// ============================================================================
-// Small vector type aliases
-// ============================================================================
-
-/// Small vector for values tracked by Salsa framework.
-pub type IdVec<T> = SmallVec<[T; 2]>;
-
-/// Small vector for symbols.
-pub type SymbolVec = SmallVec<[Symbol; 4]>;
