@@ -561,6 +561,13 @@ extern "C" fn __tribute_byte_array_range_equal(
     len: Nat,
 ) -> Bool
 
+// The command-line arguments (`design/io.md`): their number, the program
+// name included, and the valid UTF-8 bytes of the argument at `at` as a new
+// array. `__tribute_env_arg` ends the execution when `at` is not less than
+// that number.
+extern "C" fn __tribute_env_arg_count() -> Nat
+extern "C" fn __tribute_env_arg(at: Nat) -> runtime::ByteArray
+
 // =============================================================================
 // Bytes
 // =============================================================================
@@ -793,6 +800,32 @@ pub mod io {
                 })
             )
         }
+    }
+}
+
+// =============================================================================
+// Process Environment
+// =============================================================================
+
+pub mod env {
+    use super::{String, Bytes, Nat, __tribute_env_arg_count, __tribute_env_arg}
+    use pkg::collections::List
+
+    // The arguments before `end`, in order, followed by `rest`.
+    fn collect(end: Nat, rest: List(String)) -> List(String) {
+        case end {
+            0 -> rest
+            _ -> {
+                let arg = String::from_bytes(Bytes::from_array(__tribute_env_arg(end - 1)))
+                become collect(end - 1, List::prepend(arg, rest))
+            }
+        }
+    }
+
+    /// The command-line arguments: the name the program was called by, then
+    /// the arguments the host passed, in order.
+    pub fn args() ->{pkg::io::Io} List(String) {
+        collect(__tribute_env_arg_count(), [])
     }
 }
 

@@ -180,7 +180,8 @@ compiler가 값마다 표현을 고른다. 표현 선택은 값 의미론인 [`a
   [runtime layout 식별자](ir.md#runtime-layout-식별자)로 구별한다. Struct 이름, field
   모양, `arrayref` 같은 erased heap 형상을 provenance로 쓰지 않는다.
 - **진입점:** 출구의 root `main`은 bridge 합성이 만든 wrapper다. Hidden 매개변수가
-  없고 결과는 `Nil`이며 `public` 정의다. Body는 root worker 호출 하나로 끝나고,
+  없고 결과는 source `main`의 결과인 `Nil`이나 `Int`(`core.i32`)이며 `public`
+  정의다. Body는 root worker 호출 하나로 끝나고,
   모듈 안에서 이 `main`을 참조하는 곳은 없다. 원래 source `main`은 모든 calling
   convention에서 root worker가 되고, 모듈 안의 참조도 worker로 옮겨 간다. 초기
   evidence와 값 delimiter처럼 source calling convention에 따라 달라지는 부분은
@@ -251,7 +252,8 @@ signature, 함수 참조의 타입은 모든 입력에 `tribute.ownership = "con
 추론하지 않는다. Module 경계도 검사한다. 본문 없는 선언이나 `public` 정의를 가리키는
 함수 참조, 이들을 대상으로 하거나 `public` 정의 안에 있는 `func.tail_call`, root
 `main`이 아닌 `public` 정의는 위반이다. Root `main`이 있으면 그것이 매개변수가 없고
-결과가 `Nil`인 `public` 정의인지도 검사한다. 위반이 하나라도 있으면
+결과가 `Nil`이나 `core.i32`인 `public` 정의인지도 검사한다. Wasm target에서는 결과가
+`Nil`이어야 한다([종료 코드](io.md#entrypoint)). 위반이 하나라도 있으면
 target dialect lowering에 들어가기 전에 컴파일이 실패한다. 이 검증은 build 구성과 관계없이 항상 수행한다.
 
 ### Unrealized cast

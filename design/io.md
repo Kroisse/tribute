@@ -93,7 +93,7 @@ module export와 virtual `Io` binding은 resolver의 동일한 `std::io` namespa
 ## Entrypoint
 
 `main`은 command 형태의 host가 부르는 [entrypoint](host-interface.md#entrypoint)이며
-`Nil`을 반환해야 한다. 모든 residual effect는 오류이지만 builtin `std::io::Io`와
+`Nil`이나 `Int`를 반환해야 한다. 모든 residual effect는 오류이지만 builtin `std::io::Io`와
 [host가 처리하는 ability](host-interface.md#host가-처리하는-ability)는 예외적으로 허용한다.
 
 ```rust
@@ -101,6 +101,43 @@ fn main() ->{Io} Nil {
     print_line("Hello")
 }
 ```
+
+`main`의 결과는 프로그램의 종료 코드를 정한다.
+
+- `Nil`을 반환하는 `main`은 종료 코드 0으로 끝난다.
+- `Int`를 반환하는 `main`은 그 값을 종료 코드로 삼는다. Host가 종료 코드로 나타낼 수
+  있는 범위는 host가 정한다. POSIX host는 값의 하위 8 bit만 전한다.
+- 종료 코드는 `main`이 정상 반환할 때만 정해진다. 실행 도중에 프로그램을 끝내는
+  source API는 없으므로, 종료 코드를 정하는 프로그램은 그 값을 `main`까지 돌려준다.
+
+```rust
+fn main() ->{Io} Int {
+    case run() {
+        True -> +0
+        False -> +1
+    }
+}
+```
+
+`Int`를 반환하는 `main`은 native target만 지원한다. Wasm target은
+representation/ABI 경계의 출구 검증에서 거부한다.
+
+## Command-line Arguments
+
+`std::env` module은 host가 프로그램에 넘긴 명령줄 인자를 노출한다.
+
+```rust
+pub fn args() ->{Io} List(String)
+```
+
+- 결과의 첫 원소는 프로그램을 부른 이름이고, 나머지는 host가 넘긴 순서의 인자다.
+  Host가 프로그램 이름을 넘기지 않으면 빈 list다.
+- 인자는 host가 정하므로 `args`는 `Io`를 요구한다. 한 실행 동안 결과는 바뀌지 않는다.
+- 유효한 UTF-8이 아닌 인자는 유효하지 않은 byte sequence마다 U+FFFD로 바꾼
+  `String`이 된다. `args`는 실패하지 않는다.
+
+`args`는 native target만 지원한다. Wasm target은 `args`를 쓰는 프로그램을 검증에서
+거부한다.
 
 Native와 Wasm entrypoint는 target에 맞는 initial evidence를 만들어 `main`에
 전달한다. 현재 representation에서는 empty evidence로
@@ -160,6 +197,13 @@ target pipeline 이전에는 제거된다. Shared contract는 target ABI를 포�
 지원하는 native와 Wasm operation만 각 target boundary에서 완전히 소비된다. Wasm
 `read_line`은 해당 lowering이 구현되기 전까지 지원하지 않으며 검증에서 거부한다.
 
+명령줄 인자는 shared IR operation을 거치지 않는다. Embedded `std::env` source가 runtime
+library의 C 선언 두 개를 직접 부른다. 하나는 프로그램 이름을 포함한 인자의 수를
+돌려주고, 다른 하나는 주어진 위치 인자의 byte를 새 byte 배열로 돌려준다. Runtime은 그
+byte가 유효한 UTF-8임을 보장하며, 유효하지 않은 sequence는 U+FFFD로 바꾼다. Source는
+인자의 수만큼 배열을 받아 `List(String)`을 만든다. 이 선언을 바인딩하지 않는 target은
+그 선언을 참조하는 프로그램을 representation/ABI 경계의 출구 검증에서 거부한다.
+
 - Native lowering은 `tribute-runtime`의 stdin/stdout ABI로 변환한다.
 - Wasm lowering은 현재 backend가 지원하는 WASI 또는 custom host import로 변환한다.
 - WASI preview2/component model 전환은 이 source API와 독립적인 후속 backend
@@ -199,6 +243,9 @@ Native lowering은 다음 private C ABI를 사용한다. 이 ABI는 source API�
 __tribute_io_write(data: *const ByteArray, start: usize, len: usize, newline: u32) -> void
 __tribute_io_read_line() -> *mut NativeReadLineResult
 __tribute_io_read_line_result_dealloc(result: *mut NativeReadLineResult) -> void
+__tribute_env_set_args(argc: i32, argv: *const *const u8) -> void
+__tribute_env_arg_count() -> u32
+__tribute_env_arg(at: u32) -> *mut ByteArray
 
 NativeReadLineResult = repr(C) {
     tag: u32,                  // 0 Line, 1 EOF, 2 InvalidEncoding, 3 System
@@ -218,6 +265,12 @@ Runtime은 Tribute enum, struct, `Bytes`를 직접 생성하지 않으며, 직�
 `message`는 unit 하나를 가진 byte 배열이며, 해당 variant로 소유권이 이전된다.
 사용하지 않는 pointer field는 null이다.
 
+Native 진입점 `main`은 C의 `argc`와 `argv`를 받아, 다른 runtime 호출보다 먼저
+`__tribute_env_set_args`로 넘긴다. Runtime은 `argv`를 복사하지 않고 process가 끝날
+때까지 유효하다고 가정한다. `__tribute_env_arg`는 unit 하나를 가진 새 byte 배열을
+돌려주고 그 소유권을 호출자에게 넘긴다. `at`이 `argc` 이상이면 실행을 끝낸다. 진입점은
+root wrapper의 결과가 `Int`이면 그 값을, `Nil`이면 0을 C `main`의 결과로 돌려준다.
+
 `newline`은 native ABI에서 `u32` 0/1로 전달한다. Runtime은 byte 범위를 먼저 모두
 쓰고, 값이 1일 때만 `\n` 하나를 추가한다.
 
@@ -232,6 +285,8 @@ source-level `Io` 계약과 target-independent boundary는 어느 표현을 선�
 - `{Io}` 함수는 evidence를 받지만 중단되지 않는다.
 - `{Io, Throw(Error)}` 함수는 중단될 수 있다.
 - `main ->{Io} Nil`은 허용되고 다른 residual ability는 거부된다.
+- `main`의 결과는 `Nil`과 `Int`만 허용되고, `Int` 결과가 종료 코드가 된다.
+- `args`는 프로그램 이름과 host가 넘긴 인자를 순서대로 돌려준다.
 - 사용자가 정의한 같은 이름의 ability는 ambient로 취급되지 않는다.
 - `print`는 개행을 추가하지 않고 `print_line`은 정확히 하나 추가한다.
 - `read_line`은 빈 줄, 마지막 unterminated line, EOF, invalid UTF-8, system error를

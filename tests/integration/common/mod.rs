@@ -340,6 +340,19 @@ impl NativeTestBinary {
     pub fn run_with_stdin(&self, input: &[u8]) -> Output {
         self.run(NativeStdin::Bytes(input))
     }
+    /// Run the binary with `args` as its command-line arguments.
+    #[allow(dead_code)]
+    pub fn run_with_args<I>(&self, args: I) -> Output
+    where
+        I: IntoIterator,
+        I::Item: AsRef<std::ffi::OsStr>,
+    {
+        Command::new(self.temp_dir.path().join("tribute_test_bin"))
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap_or_else(|e| panic!("Failed to execute native binary: {e}"))
+    }
     /// Run the binary with its virtual address space limited to `bytes`.
     #[cfg(target_os = "linux")]
     pub fn run_with_address_space_limit(&self, bytes: u64) -> Output {

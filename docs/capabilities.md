@@ -451,6 +451,19 @@ Native **native-run**, WasmGC **unsupported**.
 - Wasm I/O lowering has only a `WritePattern` and rejects residual
   `tribute_io` operations in `crates/tribute-passes/src/wasm/io.rs`.
 
+### `std::env::args` and the exit code of `main`
+
+Native **native-run**, WasmGC **unsupported**.
+
+- Native: `main` may return `Int`, which the C `main` returns as the exit
+  code, and `std::env::args` returns the command line; both in the
+  `test_native_main_*` and `test_native_env_args_*` tests in `e2e_native.rs`.
+  The entrypoint is adapted in
+  `crates/tribute-passes/src/native/entrypoint.rs`.
+- Wasm: the representation/ABI boundary exit rejects a root `main` that
+  returns `Int` and a program that references the runtime's argument
+  functions, in `wasm_compilation.rs`.
+
 ### Canonical calculator REPL
 
 Native **native-run**, WasmGC **not-yet-verified**.

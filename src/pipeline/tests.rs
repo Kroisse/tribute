@@ -61,6 +61,11 @@ fn declaration_with_name<'a, 'db>(
 }
 
 fn source_logical_cps_root_module(body: &str) -> (IrContext, Module) {
+    source_logical_cps_root_module_returning("core.nil", body)
+}
+
+/// A Cps root `main` whose source result is `result`.
+fn source_logical_cps_root_module_returning(result: &str, body: &str) -> (IrContext, Module) {
     let mut ctx = IrContext::new();
     let source = r#"core.module @test {tribute.entry = @main, tribute.types = {"std::runtime::evidence::Marker" = adt.struct<"std::runtime::evidence::Marker">}} {
             !"std::runtime::evidence::Marker" = adt.struct<"std::runtime::evidence::Marker", (core.i32, core.i32)>
@@ -77,9 +82,58 @@ fn source_logical_cps_root_module(body: &str) -> (IrContext, Module) {
             func.func @"std::runtime::evidence::lookup"(%ev: !Evidence, %id: core.i32) -> core.i32 {
                 func.return %id
             }
-        }"#.replace("BODY", body);
+        }"#
+    .replace(
+        "tribute.cps_continuation_frame_result = core.nil",
+        &format!("tribute.cps_continuation_frame_result = {result}"),
+    )
+    .replace(
+        "func.func_sig<(core.nil) -> core.never>",
+        &format!("func.func_sig<({result}) -> core.never>"),
+    )
+    .replace("BODY", body);
     let module = trunk_ir::parser::parse_test_module(&mut ctx, &source);
     (ctx, module)
+}
+
+/// A Cps root `main` that returns `Int` hands its exit code to the root
+/// delimiter's `Done`, and the entrypoint exits with it.
+#[test]
+fn int_result_cps_root_exits_with_the_value_given_to_done() {
+    let (mut ctx, module) = source_logical_cps_root_module_returning(
+        "core.i32",
+        r#"
+            %done = adt.struct_get %frame {field = 0, type = !__tribute_continuation_frame_root_nil} : !Done
+            %code = arith.constant 9 : core.i32
+            func.tail_call_indirect %done(%code) attributes {tribute.calling_convention = "cps"} : (core.i32) -> core.never
+        "#,
+    );
+
+    run_target_to_boundary_exit(
+        &mut ctx,
+        module,
+        tribute_passes::abi_boundary::TargetKind::Native,
+    )
+    .expect("logical CPS root crosses native boundary");
+    let object = lower_and_emit_native(
+        &mut ctx,
+        module,
+        false,
+        NativeOptimizationOptions::production(),
+    )
+    .expect("Int-result root emits native code");
+    let temp = tempfile::tempdir().unwrap();
+    let executable = temp.path().join("int-result-cps-root");
+    link_native_binary(&object, &executable, None).expect("Int-result root links");
+    let output = std::process::Command::new(executable)
+        .output()
+        .expect("Int-result root starts");
+    assert_eq!(
+        output.status.code(),
+        Some(9),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[test]
@@ -2738,18 +2792,30 @@ fn test_main_returns_nil_ok(db: &salsa::DatabaseImpl) {
 }
 
 #[salsa_test]
-fn test_main_returns_int_error(db: &salsa::DatabaseImpl) {
-    let source = source_from_str("test.trb", "fn main() -> Int { 42 }");
+fn test_main_returns_int_ok(db: &salsa::DatabaseImpl) {
+    let source = source_from_str("test.trb", "fn main() -> Int { +42 }");
+
+    let result = compile_with_diagnostics(db, source);
+    assert!(
+        result.diagnostics.is_empty(),
+        "main() returning an Int exit code should not produce an error, got: {:?}",
+        result.diagnostics
+    );
+}
+
+#[salsa_test]
+fn test_main_returns_nat_error(db: &salsa::DatabaseImpl) {
+    let source = source_from_str("test.trb", "fn main() -> Nat { 42 }");
 
     let result = compile_with_diagnostics(db, source);
     let has_main_error = result.diagnostics.iter().any(|d| {
-        d.message.contains("must return Nil")
+        d.message.contains("must return Nil or Int")
             && d.severity == DiagnosticSeverity::Error
             && d.phase == CompilationPhase::TypeChecking
     });
     assert!(
         has_main_error,
-        "main() returning Int should produce 'must return Nil' error, got: {:?}",
+        "main() returning Nat should produce 'must return Nil or Int' error, got: {:?}",
         result.diagnostics
     );
 }

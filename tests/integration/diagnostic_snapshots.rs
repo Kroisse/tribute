@@ -305,8 +305,8 @@ fn test(thing: Thing) -> Nat {
 }
 
 #[salsa_test]
-fn diag_main_must_return_nil(db: &salsa::DatabaseImpl) {
-    let source = SourceCst::from_source_str(db, "test.trb", "fn main() -> Int { 42 }");
+fn diag_main_must_return_nil_or_int(db: &salsa::DatabaseImpl) {
+    let source = SourceCst::from_source_str(db, "test.trb", "fn main() -> Nat { 42 }");
     let result = compile_with_diagnostics(db, source);
     assert!(!result.diagnostics.is_empty());
     insta::assert_yaml_snapshot!(result.diagnostics);
