@@ -1,0 +1,76 @@
+---
+source: crates/tribute-passes/src/lower_continuation_frames.rs
+expression: printed
+---
+core.module @m {tribute.types = {"std::runtime::evidence::Marker" = adt.struct<"std::runtime::evidence::Marker", ()>, "std::runtime::evidence::Selection" = adt.struct<"std::runtime::evidence::Selection", ()>}} {
+  !marker = adt.struct<"std::runtime::evidence::Marker", ()>
+  !ev = adt.array<!marker>
+  !__tribute_continuation_frame_0 = adt.struct<"__tribute_continuation_frame_0", (closure.closure<func.func_sig<(core.i32) -> core.never>>, closure.closure<func.func_sig<(!ev, closure.closure<func.func_sig<(!ev, adt.struct<"__tribute_continuation_frame_0", {tribute.cps_continuation_frame_result = core.i32}>, tribute_rt.anyref) -> core.never>>, core.i32, core.i32, core.i32, tribute_rt.anyref) -> core.never>>, heap.box<nullable adt.struct<"__tribute_selected_layer_0">>), {tribute.cps_continuation_frame_result = core.i32}>
+  !frame = adt.struct<"__tribute_continuation_frame_0", (closure.closure<func.func_sig<(core.i32) -> core.never>>, closure.closure<func.func_sig<(!ev, closure.closure<func.func_sig<(!ev, adt.struct<"__tribute_continuation_frame_0", {tribute.cps_continuation_frame_result = core.i32}>, tribute_rt.anyref) -> core.never>>, core.i32, core.i32, core.i32, tribute_rt.anyref) -> core.never>>, heap.box<nullable adt.struct<"__tribute_selected_layer_0">>), {tribute.cps_continuation_frame_result = core.i32}>
+  !resume = closure.closure<func.func_sig<(!ev, !__tribute_continuation_frame_0, core.i32) -> core.never>>
+  !__tribute_continuation_frame_1 = adt.struct<"__tribute_continuation_frame_1", (closure.closure<func.func_sig<(!resume) -> core.never>>, closure.closure<func.func_sig<(!ev, closure.closure<func.func_sig<(!ev, adt.struct<"__tribute_continuation_frame_1", {tribute.cps_continuation_frame_result = !resume}>, tribute_rt.anyref) -> core.never>>, core.i32, core.i32, core.i32, tribute_rt.anyref) -> core.never>>, heap.box<nullable adt.struct<"__tribute_selected_layer_1">>), {tribute.cps_continuation_frame_result = !resume}>
+  !nested = adt.struct<"__tribute_continuation_frame_1", (closure.closure<func.func_sig<(!resume) -> core.never>>, closure.closure<func.func_sig<(!ev, closure.closure<func.func_sig<(!ev, adt.struct<"__tribute_continuation_frame_1", {tribute.cps_continuation_frame_result = !resume}>, tribute_rt.anyref) -> core.never>>, core.i32, core.i32, core.i32, tribute_rt.anyref) -> core.never>>, heap.box<nullable adt.struct<"__tribute_selected_layer_1">>), {tribute.cps_continuation_frame_result = !resume}>
+  !"std::runtime::evidence::Selection" = adt.struct<"std::runtime::evidence::Selection", ()>
+  !t1 = closure.closure<func.func_sig<(core.i32) -> core.never>>
+  !t2 = closure.closure<func.func_sig<(!ev, !__tribute_continuation_frame_0, tribute_rt.anyref) -> core.never>>
+  !t0 = closure.closure<func.func_sig<(!ev, !t2, core.i32, core.i32, core.i32, tribute_rt.anyref) -> core.never>>
+  !__tribute_selected_layer_0 = adt.struct<"__tribute_selected_layer_0", (adt.struct<"std::runtime::evidence::Selection">, !t0)>
+  !__tribute_selected_layer_0_nbox = heap.box<nullable !__tribute_selected_layer_0>
+  !__tribute_selected_layer_1 = adt.struct<"__tribute_selected_layer_1", (adt.struct<"std::runtime::evidence::Selection">, closure.closure<func.func_sig<(!ev, closure.closure<func.func_sig<(!ev, adt.struct<"__tribute_continuation_frame_1", {tribute.cps_continuation_frame_result = !resume}>, tribute_rt.anyref) -> core.never>>, core.i32, core.i32, core.i32, tribute_rt.anyref) -> core.never>>)>
+
+  func.func @run(%0: !ev, %1: !__tribute_continuation_frame_0) -> core.never {
+      %2 = adt.struct_get %1 {field = 2, type = !__tribute_continuation_frame_0} : !__tribute_selected_layer_0_nbox
+      %3 = heap.is_null %2 : !__tribute_selected_layer_0_nbox
+      %4, %5 = scf.if %3 -> (!"std::runtime::evidence::Selection", !t0) {
+          %6 = effect.base_selection : !"std::runtime::evidence::Selection"
+          %7 = adt.struct_get %1 {field = 1, type = !__tribute_continuation_frame_0} : !t0
+          scf.yield %6, %7
+      } else {
+          %8 = core.unrealized_conversion_cast %2 : !__tribute_selected_layer_0_nbox to !__tribute_selected_layer_0
+          %9 = adt.struct_get %8 {field = 0, type = !__tribute_selected_layer_0} : !"std::runtime::evidence::Selection"
+          %10 = adt.struct_get %8 {field = 1, type = !__tribute_selected_layer_0} : !t0
+          scf.yield %9, %10
+      }
+      %11 = effect.selection_after %4 {evidence_plan = [{mask = @State}]} : !"std::runtime::evidence::Selection"
+      %12 = adt.struct_get %1 {field = 0, type = !__tribute_continuation_frame_0} : !t1
+      %13 = func.call @__tribute_make_selected_dispatch_0(%11, %5) attributes {tribute.calling_convention = "direct"} : (!"std::runtime::evidence::Selection", !t0) -> !t0
+      %14 = adt.struct_new(%11, %5) : (!"std::runtime::evidence::Selection", !t0) -> !__tribute_selected_layer_0
+      %15 = core.unrealized_conversion_cast %14 : !__tribute_selected_layer_0 to !__tribute_selected_layer_0_nbox
+      %16 = adt.struct_new(%12, %13, %15) : (!t1, !t0, !__tribute_selected_layer_0_nbox) -> !__tribute_continuation_frame_0
+      %17 = adt.struct_get %16 {field = 2, type = !__tribute_continuation_frame_0} : !__tribute_selected_layer_0_nbox
+      %18 = heap.is_null %17 : !__tribute_selected_layer_0_nbox
+      %19, %20 = scf.if %18 -> (!"std::runtime::evidence::Selection", !t0) {
+          %21 = effect.base_selection : !"std::runtime::evidence::Selection"
+          %22 = adt.struct_get %16 {field = 1, type = !__tribute_continuation_frame_0} : !t0
+          scf.yield %21, %22
+      } else {
+          %23 = core.unrealized_conversion_cast %17 : !__tribute_selected_layer_0_nbox to !__tribute_selected_layer_0
+          %24 = adt.struct_get %23 {field = 0, type = !__tribute_selected_layer_0} : !"std::runtime::evidence::Selection"
+          %25 = adt.struct_get %23 {field = 1, type = !__tribute_selected_layer_0} : !t0
+          scf.yield %24, %25
+      }
+      %26 = effect.selection_after %19 {evidence_plan = [{dup = @State}]} : !"std::runtime::evidence::Selection"
+      %27 = adt.struct_get %16 {field = 0, type = !__tribute_continuation_frame_0} : !t1
+      %28 = func.call @__tribute_make_selected_dispatch_0(%26, %20) attributes {tribute.calling_convention = "direct"} : (!"std::runtime::evidence::Selection", !t0) -> !t0
+      %29 = adt.struct_new(%26, %20) : (!"std::runtime::evidence::Selection", !t0) -> !__tribute_selected_layer_0
+      %30 = core.unrealized_conversion_cast %29 : !__tribute_selected_layer_0 to !__tribute_selected_layer_0_nbox
+      %31 = adt.struct_new(%27, %28, %30) : (!t1, !t0, !__tribute_selected_layer_0_nbox) -> !__tribute_continuation_frame_0
+      func.unreachable
+  }
+  func.func private @__tribute_make_selected_dispatch_0(%0: !"std::runtime::evidence::Selection", %1: !t0) -> !t0 attributes {tribute.calling_convention = "direct"} {
+      %2 = closure.lambda [%0, %1] cps(%3: !ev, %4: !t2, %5: core.i32, %6: core.i32, %7: core.i32, %8: tribute_rt.anyref) -> core.never {
+          %9 = closure.lambda [%0, %4] cps(%10: !ev, %11: !__tribute_continuation_frame_0, %12: tribute_rt.anyref) -> core.never {
+              %13 = adt.struct_get %11 {field = 0, type = !__tribute_continuation_frame_0} : !t1
+              %14 = adt.struct_get %11 {field = 1, type = !__tribute_continuation_frame_0} : !t0
+              %15 = func.call @__tribute_make_selected_dispatch_0(%0, %14) attributes {tribute.calling_convention = "direct"} : (!"std::runtime::evidence::Selection", !t0) -> !t0
+              %16 = adt.struct_new(%0, %14) : (!"std::runtime::evidence::Selection", !t0) -> !__tribute_selected_layer_0
+              %17 = core.unrealized_conversion_cast %16 : !__tribute_selected_layer_0 to !__tribute_selected_layer_0_nbox
+              %18 = adt.struct_new(%13, %15, %17) : (!t1, !t0, !__tribute_selected_layer_0_nbox) -> !__tribute_continuation_frame_0
+              %19 = effect.instantiate %0, %10 : !ev
+              func.tail_call_indirect %4(%19, %18, %12) attributes {tribute.calling_convention = "cps"} : (!ev, !__tribute_continuation_frame_0, tribute_rt.anyref) -> core.never
+          }
+          func.tail_call_indirect %1(%3, %9, %5, %6, %7, %8) attributes {tribute.calling_convention = "cps"} : (!ev, !t2, core.i32, core.i32, core.i32, tribute_rt.anyref) -> core.never
+      }
+      func.return %2
+  }
+}

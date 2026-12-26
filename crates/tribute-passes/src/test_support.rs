@@ -2,19 +2,22 @@
 
 use trunk_ir::{IrContext, Module, TypeRef};
 
-/// Publish a field-less evidence marker in `module`'s `tribute.types`, as
-/// the frontend publishes the prelude's, and return the evidence type.
+/// Publish a field-less evidence marker and selection in `module`'s
+/// `tribute.types`, as the frontend publishes the prelude's, and return the
+/// evidence type.
 pub(crate) fn publish_evidence_marker(ctx: &mut IrContext, module: Module) -> TypeRef {
-    let path =
-        tribute_ir::runtime_items::runtime_symbol(tribute_ir::runtime_items::evidence::MARKER);
-    let marker = tribute_ir::dialect::adt::Struct::from_fields(
-        ctx,
-        path.to_string(),
-        [],
-        trunk_ir::types::AttributeMap::new(),
-    )
-    .as_type_ref();
-    tribute_ir::metadata::publish_prelude_type(ctx, module.op(), path.as_str(), marker);
+    use tribute_ir::runtime_items::evidence;
+    for path in [evidence::MARKER, evidence::SELECTION] {
+        let path = tribute_ir::runtime_items::runtime_symbol(path);
+        let layout = tribute_ir::dialect::adt::Struct::from_fields(
+            ctx,
+            path.to_string(),
+            [],
+            trunk_ir::types::AttributeMap::new(),
+        )
+        .as_type_ref();
+        tribute_ir::metadata::publish_prelude_type(ctx, module.op(), path.as_str(), layout);
+    }
     tribute_ir::dialect::ability::evidence_type(ctx, module)
 }
 

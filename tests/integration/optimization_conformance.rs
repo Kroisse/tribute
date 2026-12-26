@@ -873,7 +873,7 @@ fn assert_source_allocation_field_releases(ir: &str) {
         } else {
             assert_eq!(
                 offsets,
-                vec![0, 8],
+                vec![0, 8, 16],
                 "{kind} must release exactly its managed fields"
             );
         }

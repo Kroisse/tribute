@@ -31,17 +31,52 @@ use trunk_ir::walk::{WalkAction, walk_op};
 
 use crate::effect_dispatch;
 
+/// One entry for each step of an evidence plan.
+#[derive(Clone, Copy, Debug, Default)]
+struct Steps<T> {
+    mask: T,
+    dup: T,
+    tail: T,
+    with_tail: T,
+    push: T,
+}
+
+/// What the steps of an evidence plan read: an evidence or a selection.
+/// `T` is for the kind of the value `evidence` of a step operation.
+#[derive(Clone, Copy, Debug, Default)]
+struct StepKinds<T> {
+    evidence: Steps<T>,
+    selection: Steps<T>,
+}
+
+impl<T> StepKinds<T> {
+    fn of_mut(&mut self, ctx: &IrContext, value: ValueRef) -> &mut Steps<T> {
+        if ability::is_selection_shaped(ctx, ctx.value_ty(value)) {
+            &mut self.selection
+        } else {
+            &mut self.evidence
+        }
+    }
+
+    fn of(&self, ctx: &IrContext, value: ValueRef) -> &Steps<T> {
+        if ability::is_selection_shaped(ctx, ctx.value_ty(value)) {
+            &self.selection
+        } else {
+            &self.evidence
+        }
+    }
+}
+
 /// The evidence runtime functions the module's `effect.*` operations call.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct EvidenceRuntime {
     lookup: Option<RuntimeFunction>,
     lookup_tr: Option<RuntimeFunction>,
     extend: Option<RuntimeFunction>,
-    mask: Option<RuntimeFunction>,
-    dup: Option<RuntimeFunction>,
-    tail: Option<RuntimeFunction>,
-    with_tail: Option<RuntimeFunction>,
-    push: Option<RuntimeFunction>,
+    steps: StepKinds<Option<RuntimeFunction>>,
+    base_selection: Option<RuntimeFunction>,
+    empty_selection: Option<RuntimeFunction>,
+    instantiate: Option<RuntimeFunction>,
     /// The position of `Some` in the `Option(Dispatch)` that `extend` takes.
     some: Option<u32>,
     /// The evidence marker the module publishes, if any.
@@ -65,7 +100,7 @@ pub(crate) fn prepare_evidence_runtime(
     module: Module,
 ) -> Result<EvidenceRuntime, RuntimeFunctionError> {
     let needs = evidence_runtime_requirements(ctx, module);
-    let find = |needed: bool, path| {
+    let find = |needed: bool, path: &'static [&'static str]| {
         needed
             .then(|| RuntimeFunction::lookup(ctx, module, path))
             .transpose()
@@ -80,15 +115,44 @@ pub(crate) fn prepare_evidence_runtime(
             .variant_position(ctx, option, "Some")
             .expect("the prelude declares Option's `Some`")
     });
+    let steps = |needs: Steps<bool>, paths: Steps<&'static [&'static str]>| {
+        Ok(Steps {
+            mask: find(needs.mask, paths.mask)?,
+            dup: find(needs.dup, paths.dup)?,
+            tail: find(needs.tail, paths.tail)?,
+            with_tail: find(needs.with_tail, paths.with_tail)?,
+            push: find(needs.push, paths.push)?,
+        })
+    };
     Ok(EvidenceRuntime {
         lookup: find(needs.lookup, evidence::LOOKUP)?,
         lookup_tr: find(needs.lookup_tr, evidence::LOOKUP_TR)?,
         extend,
-        mask: find(needs.mask, evidence::MASK)?,
-        dup: find(needs.dup, evidence::DUP)?,
-        tail: find(needs.tail, evidence::TAIL)?,
-        with_tail: find(needs.with_tail, evidence::WITH_TAIL)?,
-        push: find(needs.push, evidence::PUSH)?,
+        steps: StepKinds {
+            evidence: steps(
+                needs.steps.evidence,
+                Steps {
+                    mask: evidence::MASK,
+                    dup: evidence::DUP,
+                    tail: evidence::TAIL,
+                    with_tail: evidence::WITH_TAIL,
+                    push: evidence::PUSH,
+                },
+            )?,
+            selection: steps(
+                needs.steps.selection,
+                Steps {
+                    mask: evidence::selection::MASK,
+                    dup: evidence::selection::DUP,
+                    tail: evidence::selection::TAIL,
+                    with_tail: evidence::selection::WITH_TAIL,
+                    push: evidence::selection::PUSH,
+                },
+            )?,
+        },
+        base_selection: find(needs.base_selection, evidence::selection::UNCHANGED)?,
+        empty_selection: find(needs.empty_selection, evidence::selection::EMPTY)?,
+        instantiate: find(needs.instantiate, evidence::selection::INSTANTIATE)?,
         some,
         marker: tribute_ir::runtime_items::runtime_type(ctx, module, evidence::MARKER),
     })
@@ -106,6 +170,7 @@ pub(crate) fn lower_evidence_func(
         .add_pattern(LowerEffectExtend { runtime })
         .add_pattern(LowerEffectStackOp { runtime })
         .add_pattern(LowerEffectTailOp { runtime })
+        .add_pattern(LowerEffectSelectionOp { runtime })
         .add_pattern(LowerEffectDispatchTail { runtime })
         .add_pattern(LowerEffectDispatchCps { runtime })
         .apply_partial_conversion(ctx, func_op, "evidence-effect-abi")?;
@@ -157,6 +222,10 @@ fn effect_abi_target() -> ConversionTarget {
         .illegal_op("effect.tail")
         .illegal_op("effect.with_tail")
         .illegal_op("effect.push")
+        .illegal_op("effect.base_selection")
+        .illegal_op("effect.empty_selection")
+        .illegal_op("effect.selection_after")
+        .illegal_op("effect.instantiate")
         .illegal_op("effect.dispatch_tail")
         .illegal_op("effect.dispatch_cps")
 }
@@ -167,11 +236,10 @@ struct RuntimeRequirements {
     lookup: bool,
     lookup_tr: bool,
     extend: bool,
-    mask: bool,
-    dup: bool,
-    tail: bool,
-    with_tail: bool,
-    push: bool,
+    steps: StepKinds<bool>,
+    base_selection: bool,
+    empty_selection: bool,
+    instantiate: bool,
 }
 
 fn evidence_runtime_requirements(ctx: &IrContext, module: Module) -> RuntimeRequirements {
@@ -181,11 +249,20 @@ fn evidence_runtime_requirements(ctx: &IrContext, module: Module) -> RuntimeRequ
                 needs.lookup |= effect::DispatchCps::matches(ctx, op);
                 needs.lookup_tr |= effect::DispatchTail::matches(ctx, op);
                 needs.extend |= effect::Extend::matches(ctx, op);
-                needs.mask |= effect::Mask::matches(ctx, op);
-                needs.dup |= effect::Dup::matches(ctx, op);
-                needs.tail |= effect::Tail::matches(ctx, op);
-                needs.with_tail |= effect::WithTail::matches(ctx, op);
-                needs.push |= effect::Push::matches(ctx, op);
+                if let Ok(mask) = effect::Mask::from_op(ctx, op) {
+                    needs.steps.of_mut(ctx, mask.evidence(ctx)).mask = true;
+                } else if let Ok(dup) = effect::Dup::from_op(ctx, op) {
+                    needs.steps.of_mut(ctx, dup.evidence(ctx)).dup = true;
+                } else if let Ok(tail) = effect::Tail::from_op(ctx, op) {
+                    needs.steps.of_mut(ctx, tail.evidence(ctx)).tail = true;
+                } else if let Ok(with_tail) = effect::WithTail::from_op(ctx, op) {
+                    needs.steps.of_mut(ctx, with_tail.evidence(ctx)).with_tail = true;
+                } else if let Ok(push) = effect::Push::from_op(ctx, op) {
+                    needs.steps.of_mut(ctx, push.evidence(ctx)).push = true;
+                }
+                needs.base_selection |= effect::BaseSelection::matches(ctx, op);
+                needs.empty_selection |= effect::EmptySelection::matches(ctx, op);
+                needs.instantiate |= effect::Instantiate::matches(ctx, op);
                 for nested in ctx.op_regions(op) {
                     visit(ctx, nested, needs);
                 }
@@ -310,9 +387,13 @@ impl RewritePattern for LowerEffectStackOp<'_> {
     ) -> Option<()> {
         let runtime = self.runtime;
         let (function, ability, evidence) = if let Ok(mask) = effect::Mask::from_op(ctx, op) {
-            (runtime.mask, mask.ability(ctx).clone(), mask.evidence(ctx))
+            let evidence = mask.evidence(ctx);
+            let steps = runtime.steps.of(ctx, evidence);
+            (steps.mask, mask.ability(ctx).clone(), evidence)
         } else if let Ok(dup) = effect::Dup::from_op(ctx, op) {
-            (runtime.dup, dup.ability(ctx).clone(), dup.evidence(ctx))
+            let evidence = dup.evidence(ctx);
+            let steps = runtime.steps.of(ctx, evidence);
+            (steps.dup, dup.ability(ctx).clone(), evidence)
         } else {
             return None;
         };
@@ -357,21 +438,64 @@ impl RewritePattern for LowerEffectTailOp<'_> {
         };
         let (function, args) = if let Ok(tail) = effect::Tail::from_op(ctx, op) {
             let slot = slot(ctx, tail.index(ctx));
-            (runtime.tail, vec![tail.evidence(ctx), slot])
+            let evidence = tail.evidence(ctx);
+            (runtime.steps.of(ctx, evidence).tail, vec![evidence, slot])
         } else if let Ok(with_tail) = effect::WithTail::from_op(ctx, op) {
             let slot = slot(ctx, with_tail.index(ctx));
+            let evidence = with_tail.evidence(ctx);
             (
-                runtime.with_tail,
-                vec![with_tail.evidence(ctx), slot, with_tail.tail(ctx)],
+                runtime.steps.of(ctx, evidence).with_tail,
+                vec![evidence, slot, with_tail.tail(ctx)],
             )
         } else if let Ok(push) = effect::Push::from_op(ctx, op) {
             let ability_id = {
                 let ability = push.ability(ctx).clone();
                 effect_dispatch::insert_ability_id(ctx, loc, &ability, rewriter)
             };
+            let evidence = push.evidence(ctx);
             (
-                runtime.push,
-                vec![push.evidence(ctx), push.source(ctx), ability_id],
+                runtime.steps.of(ctx, evidence).push,
+                vec![evidence, push.source(ctx), ability_id],
+            )
+        } else {
+            return None;
+        };
+        replace_with_call(ctx, op, function, args, rewriter);
+        Some(())
+    }
+}
+
+/// `effect.base_selection` / `effect.empty_selection` /
+/// `effect.instantiate` → `unchanged`, `empty`, and `instantiate` of
+/// `std::runtime::evidence::Selection`.
+struct LowerEffectSelectionOp<'a> {
+    runtime: &'a EvidenceRuntime,
+}
+
+impl RewritePattern for LowerEffectSelectionOp<'_> {
+    fn roots(&self) -> Option<&[OpName]> {
+        Some(&[
+            effect::BaseSelection::NAME,
+            effect::EmptySelection::NAME,
+            effect::Instantiate::NAME,
+        ])
+    }
+
+    fn match_and_rewrite(
+        &self,
+        ctx: &mut IrContext,
+        op: OpRef,
+        rewriter: &mut PatternRewriter<'_>,
+    ) -> Option<()> {
+        let runtime = self.runtime;
+        let (function, args) = if effect::BaseSelection::matches(ctx, op) {
+            (runtime.base_selection, vec![])
+        } else if effect::EmptySelection::matches(ctx, op) {
+            (runtime.empty_selection, vec![])
+        } else if let Ok(instantiate) = effect::Instantiate::from_op(ctx, op) {
+            (
+                runtime.instantiate,
+                vec![instantiate.selection(ctx), instantiate.evidence(ctx)],
             )
         } else {
             return None;
@@ -565,6 +689,70 @@ mod tests {
         assert_eq!(
             calls(&ctx, module),
             [(runtime_callee("mask"), 2), (runtime_callee("dup"), 2)],
+            "{printed}"
+        );
+    }
+
+    /// Stand-ins for the runtime's selection functions, with `!Selection`
+    /// for the selection type.
+    const SELECTION_RUNTIME: &str = r#"  func.func @"std::runtime::evidence::Selection::unchanged"() -> !Selection {
+    func.unreachable
+  }
+  func.func @"std::runtime::evidence::Selection::empty"() -> !Selection {
+    func.unreachable
+  }
+  func.func @"std::runtime::evidence::Selection::mask"(%sel: !Selection, %id: core.i32) -> !Selection {
+    func.return %sel
+  }
+  func.func @"std::runtime::evidence::Selection::tail"(%sel: !Selection, %slot: core.i32) -> !Selection {
+    func.return %sel
+  }
+  func.func @"std::runtime::evidence::Selection::with_tail"(%sel: !Selection, %slot: core.i32, %tail: !Selection) -> !Selection {
+    func.return %sel
+  }
+  func.func @"std::runtime::evidence::Selection::push"(%sel: !Selection, %source: !Selection, %id: core.i32) -> !Selection {
+    func.return %sel
+  }
+  func.func @"std::runtime::evidence::Selection::instantiate"(%sel: !Selection, %ev: !Evidence) -> !Evidence {
+    func.return %ev
+  }
+  func.func @select(%ev: !Evidence) -> !Evidence {
+    %base = effect.base_selection : !Selection
+    %tail = effect.tail %base {index = 1} : !Selection
+    %pushed = effect.push @State %tail, %base : !Selection
+    %empty = effect.empty_selection : !Selection
+    %masked = effect.mask @State %empty : !Selection
+    %attached = effect.with_tail %pushed, %masked {index = 0} : !Selection
+    %selected = effect.instantiate %attached, %ev : !Evidence
+    %own = effect.mask @State %selected : !Evidence
+    func.return %own
+  }"#;
+
+    #[test]
+    fn steps_on_a_selection_call_the_selection_runtime() {
+        let mut ctx = IrContext::new();
+        let body = SELECTION_RUNTIME.replace(
+            "!Selection",
+            r#"adt.struct<"std::runtime::evidence::Selection">"#,
+        );
+        let module = parse_with_evidence_marker(&mut ctx, &module_text(&body));
+        lower(&mut ctx, module).unwrap();
+        let printed = module.op().display(&ctx).to_string();
+
+        assert_shared_dialect_only(&printed);
+        let selection = |name: &str| runtime_callee(&format!("Selection::{name}"));
+        assert_eq!(
+            calls(&ctx, module),
+            [
+                (selection("unchanged"), 0),
+                (selection("tail"), 2),
+                (selection("push"), 3),
+                (selection("empty"), 0),
+                (selection("mask"), 2),
+                (selection("with_tail"), 3),
+                (selection("instantiate"), 2),
+                (runtime_callee("mask"), 2),
+            ],
             "{printed}"
         );
     }

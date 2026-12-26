@@ -15,7 +15,7 @@ use trunk_ir::types::{AttributeMap, Location};
 use trunk_ir::{Symbol, SymbolPath};
 
 use crate::cps_builders::{helper_symbol, make_block, single_block_region};
-use crate::lower_continuation_frames::frame_reference;
+use crate::lower_continuation_frames::{FrameRuntime, frame_reference};
 
 const TRAP_ENTRY: &str = "trap_entry";
 const ENTRY_ADAPTER: &str = "entry_adapter";
@@ -52,9 +52,10 @@ impl EntryLayout for AbstractFrames {
 }
 
 /// Logical entries after frame expansion, whose `Cps` entry takes the frame
-/// reference of its answer, with `evidence` as an evidence parameter's type.
+/// reference of its answer, over the evidence and selection types of
+/// `runtime`.
 pub(crate) struct ExpandedFrames {
-    pub(crate) evidence: TypeRef,
+    pub(crate) runtime: FrameRuntime,
 }
 
 impl EntryLayout for ExpandedFrames {
@@ -64,10 +65,14 @@ impl EntryLayout for ExpandedFrames {
         closure_ty: TypeRef,
         convention: CallingConvention,
     ) -> TypeRef {
-        let evidence = self.evidence;
-        logical_entry_signature(ctx, closure_ty, convention, evidence, |ctx, answer| {
-            frame_reference(ctx, evidence, answer)
-        })
+        let runtime = self.runtime;
+        logical_entry_signature(
+            ctx,
+            closure_ty,
+            convention,
+            runtime.evidence,
+            |ctx, answer| frame_reference(ctx, runtime, answer),
+        )
     }
 }
 

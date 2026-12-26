@@ -708,12 +708,15 @@ Source `become`인 `tail_call`과 `tail_call_indirect`는 caller의 evidence를 
   만든 evidence-taking `func.call`, `func.tail_call`, `func.call_indirect`,
   `func.tail_call_indirect`와 그 suffix의 `ability.suffix_frame`에, `handle`의 선택은
   `ability.handle`에 같은 이름의 속성으로 둔다. Evidence를 받지 않는 callee로 가는
-  호출에는 옮기지 않는다. Frame 펼치기는 frame operation의 선택을 층을 다시 만드는
-  transfer와 `ability.handle_dispatch`에 옮긴다.
+  호출에는 옮기지 않는다. `ability.selected_frame`은 자기 층의 선택을 가진다.
+  Frame 펼치기는 frame operation의 선택을 층을
+  다시 만드는 transfer와 `ability.handle_dispatch`에 옮기고,
+  `ability.selected_frame`의 선택은 selection 위의 `effect.selection_after`에 옮긴다.
   `resolve_evidence`가 이를 `effect.mask`/`effect.dup`와
-  `effect.tail`/`effect.push`/`effect.with_tail`로, `fresh`를
-  `effect.initial_evidence`로 만든다
-  ([cps-effects.md](cps-effects.md#row-directed-evidence)).
+  `effect.tail`/`effect.push`/`effect.with_tail`로, `fresh`를 evidence 위에서는
+  `effect.initial_evidence`로, selection 위에서는 `effect.empty_selection`으로 만든다
+  ([cps-effects.md](cps-effects.md#row-directed-evidence),
+  [selection 층](cps-effects.md#selection-층)).
 
 Callable operation의 physical lowering은
 [cps-effects.md](cps-effects.md#pre-cps-callable-shape)에만 정의한다.
@@ -770,9 +773,9 @@ convention은 dialect contract에 포함되지 않는다.
 
 CPS legalization과 frame 펼치기 사이의 계약이다. 펼치기의 의미와 pipeline 위치는
 [cps-effects.md](cps-effects.md#abstract-continuation-frames)를 따른다. 표면은
-`ability.frame<R>` type과 `ability.suffix_frame`, `ability.exit`,
-`ability.handle`, `ability.perform`, `ability.abort`, `ability.delimit`
-operation이며, 각각의 형상은
+`ability.frame<R>` type과 `ability.suffix_frame`, `ability.selected_frame`,
+`ability.exit`, `ability.handle`, `ability.perform`, `ability.abort`,
+`ability.delimit` operation이며, 각각의 형상은
 [`ability` dialect 선언](../crates/tribute-ir/src/dialect/ability.rs)이 정한다.
 
 - **`effect.delimit`:** Frame 펼치기가 `ability.delimit`을 같은 operand와 결과를
@@ -1293,7 +1296,8 @@ Object는 두 종류다. `heap.box`가 가리키는 object는 만든 뒤 내용�
   정한다.
 - `heap.box<L>`은 null이 아니다. `nullable` 타입 속성을 가진 box만 null 값을 가지며,
   `core.ref`의 `nullable`과 같다. 소스 값은 null이 아니므로 null은 compiler가 만든
-  표현(native `List`의 빈 node)만 쓴다. `heap.null`은 nullable box의 null을 만들고
+  표현(native `List`의 빈 node, selection 층이 아닌 `ContinuationFrame<R>`의
+  `selected` 필드)만 쓴다. `heap.null`은 nullable box의 null을 만들고
   `heap.is_null`은 nullable box를 판별한다. Retain과 release는 null에 대해 아무 일도
   하지 않는다. Non-null box는 `heap.cast`로 같은 layout의 nullable box가 되며, 반대
   방향은 `heap.is_null`로 null이 아님을 판별한 뒤의 `heap.cast`다.

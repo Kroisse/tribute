@@ -96,6 +96,8 @@ struct RootFrameContract {
     reference: TypeRef,
     done: TypeRef,
     dispatch: TypeRef,
+    /// The frame's `selected` field, a nullable box.
+    selected: TypeRef,
 }
 
 /// Physicalize exact CPS callables without selecting target instructions.
@@ -936,7 +938,12 @@ impl TerminalFunctions {
         let dispatch_entries = &table(ctx, &self.dispatch, self.frame.dispatch);
         let done = member(ctx, done_entries, &[cell_new.result(ctx)], self.frame.done);
         let dispatch = member(ctx, dispatch_entries, &[], self.frame.dispatch);
-        let frame = adt::StructNew::operands([done, dispatch])
+        // The terminal frame is not a selection layer.
+        let unselected = heap::Null::operands()
+            .results(self.frame.selected)
+            .build(ctx, location);
+        ops.push(unselected.op_ref());
+        let frame = adt::StructNew::operands([done, dispatch, unselected.result(ctx)])
             .results(self.frame.reference)
             .build(ctx, location);
         ops.push(frame.op_ref());
@@ -1126,18 +1133,25 @@ fn validate_root_continuation_frame(
             "target root bridge: worker frame must have an exact nominal layout",
         ));
     }
-    // `continuation_frame::layout_type` places Done then Dispatch.
-    let [done, dispatch] = layout_struct.fields(ctx) else {
+    // `continuation_frame::layout_type` places Done, Dispatch, then the
+    // selection layer's record.
+    let [done, dispatch, selected] = layout_struct.fields(ctx) else {
         return Err(TargetAbiError::new(
-            "target root bridge: worker frame layout must contain done then dispatch",
+            "target root bridge: worker frame layout must contain done, dispatch, then selected",
         ));
     };
+    if !heap::Box::from_type_ref(ctx, *selected).is_some_and(|boxed| boxed.nullable(ctx)) {
+        return Err(TargetAbiError::new(
+            "target root bridge: frame selected must be a nullable box",
+        ));
+    }
     validate_root_done_type(ctx, *done, source_result, physical_results)?;
     validate_root_dispatch_type(ctx, *dispatch, frame, evidence, physical_results)?;
     Ok(RootFrameContract {
         reference: frame,
         done: *done,
         dispatch: *dispatch,
+        selected: *selected,
     })
 }
 
@@ -1941,6 +1955,36 @@ mod tests {
     use tribute_ir::calling_convention::CALLING_CONVENTION_ATTR;
     use trunk_ir::types::TypeDataBuilder;
 
+    /// The layout of the frame named `name`, as frame expansion binds it.
+    fn frame_layout(
+        ctx: &mut IrContext,
+        module: Module,
+        name: &'static str,
+        answer: TypeRef,
+        [done, dispatch]: [TypeRef; 2],
+    ) -> TypeRef {
+        let selection = tribute_ir::runtime_items::runtime_type(
+            ctx,
+            module,
+            tribute_ir::runtime_items::evidence::SELECTION,
+        )
+        .expect("the fixture publishes the selection");
+        let selected = tribute_ir::continuation_frame::SelectedLayer::new(
+            ctx,
+            format!("{name}_selected"),
+            selection,
+            dispatch,
+        );
+        tribute_ir::continuation_frame::layout_type(
+            ctx,
+            name,
+            answer,
+            done,
+            dispatch,
+            selected.field,
+        )
+    }
+
     fn function(ctx: &IrContext, module: Module, name: &str) -> func::Func {
         module
             .ops(ctx)
@@ -1969,7 +2013,8 @@ mod tests {
             !Done = closure.closure<func.func_sig<(!Answer) -> core.never>>
             !Resume = closure.closure<func.func_sig<(!Evidence, !Frame, tribute_rt.anyref) -> core.never>>
             !Dispatch = closure.closure<func.func_sig<(!Evidence, !Resume, core.i32, core.i32, core.i32, tribute_rt.anyref) -> core.never>>
-            !{frame_name} = adt.struct<"{frame_name}", (!Done, !Dispatch), {{tribute.cps_continuation_frame_result = !Answer}}>
+            !Selected = adt.struct<"{frame_name}_selected", (adt.struct<"std::runtime::evidence::Selection">, !Dispatch)>
+            !{frame_name} = adt.struct<"{frame_name}", (!Done, !Dispatch, heap.box<nullable !Selected>), {{tribute.cps_continuation_frame_result = !Answer}}>
             func.func @run(%ev: !Evidence, %dispatch: !Dispatch, %resume: !Resume, %payload: tribute_rt.anyref) -> core.never attributes {{tribute.calling_convention = "cps"}} {{
                 effect.dispatch_cps @State @get(%payload) [%ev, %dispatch, %resume] -> !Answer
             }}
@@ -2295,8 +2340,7 @@ mod tests {
         let dispatch = tribute_ir::calling_convention::cps_dispatch_type(
             &mut ctx, evidence, frame, anyref, i32_ty,
         );
-        let layout =
-            tribute_ir::continuation_frame::layout_type(&mut ctx, frame_name, nil, done, dispatch);
+        let layout = frame_layout(&mut ctx, module, frame_name, nil, [done, dispatch]);
         ctx.register_type_alias(Symbol::new(frame_name), layout);
         let worker = func::func_sig(&mut ctx, [evidence, frame], [never]).as_type_ref();
         ctx.op_attrs_mut(main.op_ref())
@@ -2357,8 +2401,8 @@ mod tests {
             .filter(|layout| layout.is_nominal(&ctx))
             .expect("worker frame must be its exact nominal layout")
             .fields(&ctx);
-        let [done_ty, dispatch_ty] = fields else {
-            panic!("frame must have distinct Done and Dispatch fields");
+        let [done_ty, dispatch_ty, selected_ty] = fields else {
+            panic!("frame must have Done, Dispatch, and the selection layer's record");
         };
         assert_ne!(*worker_frame, *done_ty);
         assert_ne!(*done_ty, *dispatch_ty);
@@ -2370,7 +2414,7 @@ mod tests {
                     .iter()
                     .map(|value| ctx.value_ty(*value))
                     .collect::<Vec<_>>()
-                    == vec![*done_ty, *dispatch_ty]
+                    == vec![*done_ty, *dispatch_ty, *selected_ty]
         }));
         assert!(
             wrapper_ops
@@ -2624,7 +2668,7 @@ mod tests {
                 "result provenance differs from root source result",
             ),
             (true, false, "must have an exact nominal layout"),
-            (true, true, "must contain done then dispatch"),
+            (true, true, "must contain done, dispatch, then selected"),
         ] {
             let mut ctx = IrContext::new();
             let module = parse_with_evidence_marker(
@@ -2694,8 +2738,7 @@ mod tests {
             anyref,
             parameterized_i32,
         );
-        let layout =
-            tribute_ir::continuation_frame::layout_type(&mut ctx, frame_name, nil, done, dispatch);
+        let layout = frame_layout(&mut ctx, module, frame_name, nil, [done, dispatch]);
         ctx.register_type_alias(Symbol::new(frame_name), layout);
         let worker = func::func_sig(&mut ctx, [evidence, frame], [never]).as_type_ref();
         ctx.op_attrs_mut(main.op_ref())

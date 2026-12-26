@@ -7,7 +7,8 @@ use std::ops::ControlFlow;
 use rustc_hash::FxHashMap as HashMap;
 use tribute_ir::calling_convention::{CallingConvention, ConventionBearing};
 use tribute_ir::calling_convention::{cps_completion_type, cps_done_type, cps_resume_type};
-use tribute_ir::dialect::{ability, adt, tribute_control, tribute_rt};
+use tribute_ir::continuation_frame;
+use tribute_ir::dialect::{ability, adt, heap, tribute_control, tribute_rt};
 use trunk_ir::Symbol;
 use trunk_ir::context::IrContext;
 use trunk_ir::dialect::{core, func};
@@ -55,7 +56,7 @@ pub(super) fn frame_done(
         ctx,
         block,
         location,
-        (frame.layout, 0, frame.done),
+        (frame.layout, continuation_frame::field::DONE, frame.done),
         frame_value,
     )
 }
@@ -72,12 +73,16 @@ pub(super) fn frame_dispatch(
         ctx,
         block,
         location,
-        (frame.layout, 1, frame.dispatch),
+        (
+            frame.layout,
+            continuation_frame::field::DISPATCH,
+            frame.dispatch,
+        ),
         frame_value,
     )
 }
 
-fn frame_field(
+pub(super) fn frame_field(
     ctx: &mut IrContext,
     block: BlockRef,
     location: Location,
@@ -93,6 +98,7 @@ fn frame_field(
     field.result(ctx)
 }
 
+/// Build a frame that is not a selection layer: its `selected` is null.
 pub(super) fn pack_frame(
     ctx: &mut IrContext,
     block: BlockRef,
@@ -101,7 +107,28 @@ pub(super) fn pack_frame(
     done: ValueRef,
     dispatch: ValueRef,
 ) -> ValueRef {
-    let packed = adt::StructNew::operands([done, dispatch])
+    let unselected = heap::Null::operands()
+        .results(frame.selected.field)
+        .build(ctx, location);
+    ctx.push_op(block, unselected.op_ref());
+    pack_frame_fields(
+        ctx,
+        block,
+        location,
+        frame,
+        [done, dispatch, unselected.result(ctx)],
+    )
+}
+
+/// Build a frame from its `done`, `dispatch`, and `selected`.
+pub(super) fn pack_frame_fields(
+    ctx: &mut IrContext,
+    block: BlockRef,
+    location: Location,
+    frame: &FrameTypes,
+    fields: [ValueRef; 3],
+) -> ValueRef {
+    let packed = adt::StructNew::operands(fields)
         .results(frame.reference)
         .build(ctx, location);
     ctx.push_op(block, packed.op_ref());

@@ -7,7 +7,7 @@ use trunk_ir::dialect::func;
 use trunk_ir::ops::DialectType;
 use trunk_ir::refs::{TypeRef, ValueRef};
 
-use super::{Frame, Handle, SuffixFrame, is_evidence_shaped};
+use super::{Frame, Handle, SelectedFrame, SuffixFrame, is_evidence_shaped};
 use crate::dialect::tribute_control::{
     EvidencePlanSite, HandlerBinding, OperationKind, verify_evidence_plan,
 };
@@ -121,6 +121,16 @@ fn frame_result(ctx: &IrContext, ty: TypeRef) -> Option<TypeRef> {
 }
 
 impl trunk_ir::ops::Verify for SuffixFrame {
+    fn verify(&self, ctx: &IrContext) -> Result<(), trunk_ir::ops::VerificationError> {
+        Ok(verify_evidence_plan(
+            ctx,
+            self.op_ref(),
+            EvidencePlanSite::Source,
+        )?)
+    }
+}
+
+impl trunk_ir::ops::Verify for SelectedFrame {
     fn verify(&self, ctx: &IrContext) -> Result<(), trunk_ir::ops::VerificationError> {
         Ok(verify_evidence_plan(
             ctx,
@@ -344,6 +354,37 @@ mod tests {
                 "",
             ),
         )
+    }
+
+    #[test]
+    fn a_selected_frame_round_trips_and_rejects_a_malformed_plan() {
+        let selected = |plan: &str| {
+            module(
+                "",
+                &format!(
+                    "    %frame = ability.selected_frame %exit {{evidence_plan = {plan}}} : !frame_i32\n    func.unreachable"
+                ),
+            )
+        };
+
+        let text = selected("[{select = 0}, {push = @State}]");
+        let (ctx, module) = parse(&text);
+        let result = validate_operation_verifiers(&ctx, module);
+        assert!(result.is_ok(), "{result}");
+        let printed = module.op().display(&ctx).to_string();
+        let (reparsed, reparsed_module) = parse(&printed);
+        assert_eq!(printed, reparsed_module.op().display(&reparsed).to_string());
+
+        for (plan, expected) in [
+            ("[]", "evidence_plan must not be empty"),
+            (
+                "[{mask = @State}, {select = 0}]",
+                "select must be the first step",
+            ),
+        ] {
+            let message = errors(&selected(plan));
+            assert!(message.contains(expected), "{plan}: {message}");
+        }
     }
 
     #[test]

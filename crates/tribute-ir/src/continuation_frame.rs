@@ -9,12 +9,15 @@ use trunk_ir::ops::DialectType;
 use trunk_ir::refs::TypeRef;
 use trunk_ir::types::{Attribute, AttributeMap, StringArg};
 
-use crate::dialect::adt;
+use crate::dialect::{adt, heap};
 
 /// Result type carried by a continuation frame reference and its layout.
 pub const RESULT_ATTR: &str = "tribute.cps_continuation_frame_result";
 /// Name prefix of the compiler-generated continuation frame layouts.
 pub const NAME_PREFIX: &str = "__tribute_continuation_frame_";
+/// Name prefix of the `Selected<R>` layout of each frame layout, which
+/// takes the frame layout's number.
+pub const SELECTED_NAME_PREFIX: &str = "__tribute_selected_layer_";
 
 /// Make the nominal reference for one frame: the key of its layout, whose
 /// body [`layout_type`] binds and may use this reference.
@@ -34,19 +37,70 @@ pub fn result_type(ctx: &IrContext, frame: TypeRef) -> Option<TypeRef> {
 }
 
 /// Make the exact immutable layout for [`ref_type`]: bind the body of
-/// `done` and `dispatch` to that key.
+/// `done`, `dispatch`, and `selected` to that key. `selected` is the
+/// [`SelectedLayer::field`] of the frame.
 pub fn layout_type(
     ctx: &mut IrContext,
     name: impl Into<StringArg>,
     result: TypeRef,
     done: TypeRef,
     dispatch: TypeRef,
+    selected: TypeRef,
 ) -> TypeRef {
     let mut attrs = AttributeMap::new();
     attrs
         .view_mut(ctx)
         .insert(RESULT_ATTR, Attribute::Type(result));
-    adt::Struct::from_fields(ctx, name, [done, dispatch], attrs).as_type_ref()
+    adt::Struct::from_fields(ctx, name, [done, dispatch, selected], attrs).as_type_ref()
+}
+
+/// The position of each field of a frame layout.
+pub mod field {
+    pub const DONE: u32 = 0;
+    pub const DISPATCH: u32 = 1;
+    pub const SELECTED: u32 = 2;
+}
+
+/// The types of `Selected<R>`, what a frame that is a selection layer
+/// records of itself (`design/cps-effects.md`, "Selection 층").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SelectedLayer {
+    /// The nominal layout `{ selection, beneath }`.
+    pub layout: TypeRef,
+    /// The frame's `selected` field: a nullable box of `layout`, null in a
+    /// frame that is not a selection layer.
+    pub field: TypeRef,
+    /// The runtime's selection type, the layout's first field.
+    pub selection: TypeRef,
+}
+
+impl SelectedLayer {
+    /// The position of each field of the layout.
+    pub const SELECTION: u32 = 0;
+    pub const BENEATH: u32 = 1;
+
+    /// Make the `Selected<R>` named `name` of a frame whose dispatcher has
+    /// type `dispatch`, over the runtime's `selection` type.
+    pub fn new(
+        ctx: &mut IrContext,
+        name: impl Into<StringArg>,
+        selection: TypeRef,
+        dispatch: TypeRef,
+    ) -> Self {
+        let layout =
+            adt::Struct::from_fields(ctx, name, [selection, dispatch], AttributeMap::new())
+                .as_type_ref();
+        let field = heap::Box::params(layout)
+            .nullable(true)
+            .intern(ctx)
+            .expect("a struct layout has a box")
+            .as_type_ref();
+        Self {
+            layout,
+            field,
+            selection,
+        }
+    }
 }
 
 /// A frame reference that carries its result type: the frame of a CPS
@@ -89,8 +143,10 @@ mod tests {
         let done = TypeDataBuilder::new("test.done").intern(&mut ctx);
         let dispatch = TypeDataBuilder::new("test.dispatch").intern(&mut ctx);
         let name = "ContinuationFrameI32";
+        let selection = TypeDataBuilder::new("test.selection").intern(&mut ctx);
         let frame = ref_type(&mut ctx, name, i32_ty);
-        let layout = layout_type(&mut ctx, name, i32_ty, done, dispatch);
+        let selected = SelectedLayer::new(&mut ctx, "SelectedI32", selection, dispatch);
+        let layout = layout_type(&mut ctx, name, i32_ty, done, dispatch, selected.field);
 
         // The reference is the layout's key.
         assert_eq!(frame, layout);
@@ -100,7 +156,19 @@ mod tests {
             adt::Struct::from_type_ref(&ctx, layout)
                 .unwrap()
                 .fields(&ctx),
-            [done, dispatch]
+            [done, dispatch, selected.field]
+        );
+        // The layer holds a selection and the dispatcher beneath it.
+        assert_eq!(
+            adt::Struct::from_type_ref(&ctx, selected.layout)
+                .unwrap()
+                .fields(&ctx),
+            [selection, dispatch]
+        );
+        assert!(
+            heap::Box::from_type_ref(&ctx, selected.field)
+                .unwrap()
+                .nullable(&ctx)
         );
     }
 

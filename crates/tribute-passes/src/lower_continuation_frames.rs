@@ -4,7 +4,8 @@
 //! `ability.frame<R>` becomes the nominal frame reference of `R`, and
 //! `ability.suffix_frame` and `ability.exit` expand into the done adapter,
 //! dispatch adapter factory, and frame struct, or the transfer to the frame's
-//! `Done<R>`. `ability.handle` expands into the handle layer's factories and
+//! `Done<R>`. `ability.selected_frame` expands into the frame of a selection
+//! layer and the factory of its dispatcher. `ability.handle` expands into the handle layer's factories and
 //! its `ability.handle_dispatch` delimiter, and `ability.perform` and
 //! `ability.abort` into `effect.dispatch_cps` through the frame's dispatcher.
 
@@ -13,7 +14,7 @@ use std::ops::ControlFlow;
 use rustc_hash::FxHashMap as HashMap;
 use rustc_hash::FxHashSet as HashSet;
 use tribute_ir::calling_convention::{cps_dispatch_type, cps_done_type};
-use tribute_ir::continuation_frame;
+use tribute_ir::continuation_frame::{self, SelectedLayer};
 use tribute_ir::dialect::{ability, effect, tribute_rt};
 use trunk_ir::Symbol;
 use trunk_ir::analysis::AnalysisCache;
@@ -33,10 +34,12 @@ use crate::tribute_control_to_cps::TributeControlToCpsError;
 
 mod handle_layer;
 mod perform;
+mod selection_layer;
 mod suffix_layer;
 
 use handle_layer::{ExpandHandles, number_handles};
 use perform::ExpandDispatches;
+use selection_layer::{ExpandSelectedFrames, build_selection_layers};
 use suffix_layer::{ExpandExits, ExpandSuffixFrames, SuffixExpansion, build_dispatch_adapters};
 
 /// Pass-manager wrapper of [`lower_continuation_frames`].
@@ -72,9 +75,9 @@ pub fn lower_continuation_frames(
         .ok_or_else(|| TributeControlToCpsError::post_at(location, "module has no body block"))?;
 
     let has_frames = !frame_answers(ctx, module).is_empty();
-    let evidence = has_frames.then(|| ability::evidence_type(ctx, module));
-    let layouts = evidence
-        .map(|evidence| frame_layouts(ctx, module, evidence))
+    let runtime = has_frames.then(|| FrameRuntime::of(ctx, module));
+    let layouts = runtime
+        .map(|runtime| frame_layouts(ctx, module, runtime))
         .unwrap_or_default();
     let replacements: HashMap<_, _> = layouts
         .iter()
@@ -91,12 +94,17 @@ pub fn lower_continuation_frames(
             .collect(),
     );
     let adapters = build_dispatch_adapters(ctx, module, module_block, &frames)?;
+    let layers = build_selection_layers(ctx, module, module_block, &frames)?;
     let suffix_expansion = SuffixExpansion {
         frames: frames.clone(),
         adapters,
     };
     PatternApplicator::new(TypeConverter::new())
         .add_pattern(ExpandSuffixFrames(&suffix_expansion))
+        .add_pattern(ExpandSelectedFrames {
+            frames: &suffix_expansion.frames,
+            layers: &layers,
+        })
         .add_pattern(ExpandExits(&suffix_expansion))
         .add_pattern(ExpandHandles {
             frames: frames.clone(),
@@ -160,8 +168,68 @@ struct FrameTypes {
     layout: TypeRef,
     done: TypeRef,
     dispatch: TypeRef,
+    /// The `Selected<R>` of the frame's `selected` field.
+    selected: SelectedLayer,
     /// The module's evidence type, which the dispatch takes first.
     evidence: TypeRef,
+}
+
+/// The runtime types every frame layout of a module is built over.
+#[derive(Clone, Copy)]
+pub(crate) struct FrameRuntime {
+    pub(crate) evidence: TypeRef,
+    /// The selection type, which only a module that lays out a frame has
+    /// to publish.
+    selection: Option<TypeRef>,
+}
+
+impl FrameRuntime {
+    /// The evidence and selection types `module` publishes.
+    pub(crate) fn of(ctx: &mut IrContext, module: Module) -> Self {
+        Self {
+            evidence: ability::evidence_type(ctx, module),
+            selection: tribute_ir::runtime_items::runtime_type(
+                ctx,
+                module,
+                tribute_ir::runtime_items::evidence::SELECTION,
+            ),
+        }
+    }
+}
+
+/// Bind the layout of the frame `reference` of `answer`, numbered `index`
+/// among the module's frame layouts, and register it under `name`.
+fn bind_frame_layout(
+    ctx: &mut IrContext,
+    runtime: FrameRuntime,
+    (name, index): (&str, usize),
+    (reference, answer): (TypeRef, TypeRef),
+) -> FrameTypes {
+    let anyref = tribute_rt::Anyref::params().intern(ctx).as_type_ref();
+    let i32_type = TypeDataBuilder::new("core.i32").intern(ctx);
+    let done = cps_done_type(ctx, answer);
+    let dispatch = cps_dispatch_type(ctx, runtime.evidence, reference, anyref, i32_type);
+    let selected = SelectedLayer::new(
+        ctx,
+        format!("{}{index}", continuation_frame::SELECTED_NAME_PREFIX),
+        runtime
+            .selection
+            .expect("the root module publishes the evidence selection in tribute.types"),
+        dispatch,
+    );
+    let name_ref = ctx.intern_str(name);
+    let layout =
+        continuation_frame::layout_type(ctx, name_ref, answer, done, dispatch, selected.field);
+    ctx.register_type_alias(Symbol::new(name), layout);
+    FrameTypes {
+        answer,
+        reference,
+        layout,
+        done,
+        dispatch,
+        selected,
+        evidence: runtime.evidence,
+    }
 }
 
 /// Choose and register the layout of each `ability.frame<R>` of the module,
@@ -173,7 +241,7 @@ struct FrameTypes {
 fn frame_layouts(
     ctx: &mut IrContext,
     module: Module,
-    evidence: TypeRef,
+    runtime: FrameRuntime,
 ) -> Vec<(TypeRef, FrameTypes)> {
     let answers = frame_answers(ctx, module);
     let names: HashMap<TypeRef, String> = answers
@@ -184,29 +252,15 @@ fn frame_layouts(
             (*answer, name)
         })
         .collect();
-    let anyref = tribute_rt::Anyref::params().intern(ctx).as_type_ref();
-    let i32_type = TypeDataBuilder::new("core.i32").intern(ctx);
     let mut resolved = HashMap::default();
     let mut layouts = Vec::with_capacity(answers.len());
-    for source_answer in answers {
+    for (index, source_answer) in answers.into_iter().enumerate() {
         let reference = resolve_frame(ctx, source_answer, &names, &mut resolved)
             .expect("every collected answer has a name");
         let answer = continuation_frame::result_type(ctx, reference)
             .expect("a frame reference records its answer");
         let name = &names[&source_answer];
-        let done = cps_done_type(ctx, answer);
-        let dispatch = cps_dispatch_type(ctx, evidence, reference, anyref, i32_type);
-        let name_ref = ctx.intern_str(name);
-        let layout = continuation_frame::layout_type(ctx, name_ref, answer, done, dispatch);
-        ctx.register_type_alias(Symbol::new(name), layout);
-        let types = FrameTypes {
-            answer,
-            reference,
-            layout,
-            done,
-            dispatch,
-            evidence,
-        };
+        let types = bind_frame_layout(ctx, runtime, (name, index), (reference, answer));
         layouts.push((
             ability::Frame::params(source_answer)
                 .intern(ctx)
@@ -219,10 +273,14 @@ fn frame_layouts(
 
 /// The frame reference of `answer`, an answer whose own frames are already
 /// references: the layout frame expansion registered for it, or one
-/// registered now in the same numbering, whose dispatch takes `evidence`. A
+/// registered now in the same numbering, over the types of `runtime`. A
 /// pass after frame expansion that makes a `Cps` entry signature takes its
 /// frame from here.
-pub(crate) fn frame_reference(ctx: &mut IrContext, evidence: TypeRef, answer: TypeRef) -> TypeRef {
+pub(crate) fn frame_reference(
+    ctx: &mut IrContext,
+    runtime: FrameRuntime,
+    answer: TypeRef,
+) -> TypeRef {
     let mut registered = 0;
     for (name, layout) in ctx.type_aliases().to_vec() {
         let name = name.to_string();
@@ -236,13 +294,7 @@ pub(crate) fn frame_reference(ctx: &mut IrContext, evidence: TypeRef, answer: Ty
     }
     let name = format!("{}{registered}", continuation_frame::NAME_PREFIX);
     let reference = continuation_frame::ref_type(ctx, name.clone(), answer);
-    let anyref = tribute_rt::Anyref::params().intern(ctx).as_type_ref();
-    let i32_type = TypeDataBuilder::new("core.i32").intern(ctx);
-    let done = cps_done_type(ctx, answer);
-    let dispatch = cps_dispatch_type(ctx, evidence, reference, anyref, i32_type);
-    let name_ref = ctx.intern_str(&name);
-    let layout = continuation_frame::layout_type(ctx, name_ref, answer, done, dispatch);
-    ctx.register_type_alias(Symbol::new(&name), layout);
+    bind_frame_layout(ctx, runtime, (&name, registered), (reference, answer));
     reference
 }
 
@@ -390,6 +442,7 @@ fn reject_abstract_frames(ctx: &IrContext, module: Module) -> Result<(), Tribute
             }
         }
         let operation = ability::SuffixFrame::matches(ctx, op)
+            || ability::SelectedFrame::matches(ctx, op)
             || ability::Exit::matches(ctx, op)
             || ability::Handle::matches(ctx, op)
             || ability::Perform::matches(ctx, op)
@@ -628,6 +681,17 @@ mod tests {
                 .count()
         };
         assert_eq!((calls(0), calls(1)), (3, 2), "{printed}");
+    }
+
+    #[test]
+    fn a_selected_frame_records_its_selection_over_the_dispatcher_beneath() {
+        let printed = lowered(
+            ", %outer: !frame",
+            r#"    %a = ability.selected_frame %outer {evidence_plan = [{mask = @State}]} : !frame
+    %b = ability.selected_frame %a {evidence_plan = [{dup = @State}]} : !frame
+    func.unreachable"#,
+        );
+        insta::assert_snapshot!(printed);
     }
 
     #[test]
