@@ -280,23 +280,41 @@ fn example_name(file: &Path) -> String {
     file.to_string_lossy().replace('\\', "/")
 }
 
-/// Every example compiles to the same artifacts in two fresh databases.
-/// The examples reach abilities, closures, enums, and modules, which the
-/// generated programs do not.
-#[test]
-fn lang_examples_compile_deterministically() {
+/// Check that each example `include` selects compiles to the same artifacts
+/// in two fresh databases.
+fn check_lang_examples(include: impl Fn(&str) -> bool) {
     let (root, files) = lang_examples();
-    let failures = files
+    let names = files
         .iter()
-        .filter_map(|file| {
-            let name = example_name(file);
-            check_deterministic(&name, required(&name), |db| {
+        .map(|file| (example_name(file), file))
+        .filter(|(name, _)| include(name))
+        .collect_vec();
+    assert!(!names.is_empty());
+    let failures = names
+        .iter()
+        .filter_map(|(name, file)| {
+            check_deterministic(name, required(name), |db| {
                 *db.input(root.join(file)).expect("example source")
             })
             .err()
         })
         .collect_vec();
     assert!(failures.is_empty(), "{}", failures.iter().format("\n\n"));
+}
+
+/// Every example that targets both backends compiles to the same artifacts
+/// in two fresh databases. The examples reach abilities, closures, enums,
+/// and modules, which the generated programs do not.
+#[test]
+fn lang_examples_compile_deterministically() {
+    check_lang_examples(|name| !NATIVE_ONLY.contains(&name));
+}
+
+/// The native-only examples are checked apart from the others, so that
+/// neither test outgrows the time limit of an instrumented run.
+#[test]
+fn native_only_examples_compile_deterministically() {
+    check_lang_examples(|name| NATIVE_ONLY.contains(&name));
 }
 
 proptest! {
