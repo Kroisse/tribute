@@ -1416,7 +1416,7 @@ mod tests {
             &format!(
                 r#"core.module @test {{
   !cps = closure.closure<func.func_sig<({ev}, core.i32, core.i32, core.i32) -> core.never>>
-  func.func @run(%callee: !cps, %evidence: {ev}, %done: core.i32, %dispatch: core.i32, %value: core.i32) -> core.never attributes {{tribute.calling_convention = "cps"}} {{
+  func.func private @run(%callee: !cps, %evidence: {ev}, %done: core.i32, %dispatch: core.i32, %value: core.i32) -> core.never attributes {{tribute.calling_convention = "cps"}} {{
     func.tail_call_indirect %callee(%evidence, %done, %dispatch, %value) attributes {{tribute.calling_convention = "cps"}} : ({ev}, core.i32, core.i32, core.i32) -> core.never
   }}
 }}"#
@@ -1506,7 +1506,7 @@ mod tests {
         let module = parse_test_module(
             &mut ctx,
             r#"core.module @test {
-  func.func @external(%value: core.i32) -> core.i32
+  func.func private @external(%value: core.i32) -> core.i32
 }"#,
         );
         let before = module.op().display(&ctx).to_string();
@@ -1522,7 +1522,7 @@ mod tests {
         let module = parse_test_module(
             &mut ctx,
             r#"core.module @test {
-  func.func @external(%value: core.i32) -> core.i32
+  func.func private @external(%value: core.i32) -> core.i32
   func.func @caller(%value: core.i32) -> core.i32 {
     %callee = func.constant @external : (core.i32) -> core.i32
     %result = func.call_indirect %callee(%value) : (core.i32) -> core.i32

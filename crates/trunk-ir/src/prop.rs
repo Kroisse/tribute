@@ -202,10 +202,11 @@ pub(crate) struct FunctionSpec {
     pub name: String,
     /// Whether the function is defined in the nested module `m`.
     pub nested: bool,
-    /// Whether the function has an `abi` attribute.
-    pub abi: bool,
-    /// The body, or `None` for a bodyless declaration; only `abi` functions
-    /// are bodyless.
+    /// Whether the function is `public`; a `private` one carries
+    /// `sym_visibility = "private"`.
+    pub public: bool,
+    /// The body, or `None` for a bodyless declaration; only `private`
+    /// functions are bodyless.
     pub body: Option<CfgSpec>,
     pub refs: Vec<Reference>,
 }
@@ -240,7 +241,7 @@ pub(crate) fn module_spec(max_functions: usize) -> impl Strategy<Value = ModuleS
             prop::bool::weighted(0.3),
             cfg_spec(1..=4),
         )
-            .prop_flat_map(move |(nested, abi, bodyless, body)| {
+            .prop_flat_map(move |(nested, public, bodyless, body)| {
                 let kind = prop_oneof![
                     4 => Just(RefKind::Call),
                     1 => Just(RefKind::Constant),
@@ -259,9 +260,9 @@ pub(crate) fn module_spec(max_functions: usize) -> impl Strategy<Value = ModuleS
                         block,
                         in_region,
                     });
-                let bodyless = abi && bodyless;
+                let bodyless = !public && bodyless;
                 (
-                    Just((nested, abi, (!bodyless).then_some(body))),
+                    Just((nested, public, (!bodyless).then_some(body))),
                     prop::collection::vec(reference, if bodyless { 0..1 } else { 0..4 }),
                 )
             });
@@ -283,7 +284,7 @@ pub(crate) fn module_spec(max_functions: usize) -> impl Strategy<Value = ModuleS
                 let functions = functions
                     .into_iter()
                     .enumerate()
-                    .map(|(index, ((nested, abi, body), refs))| {
+                    .map(|(index, ((nested, public, body), refs))| {
                         let name = match index {
                             0 if main => "main".to_owned(),
                             1 if start => "_start".to_owned(),
@@ -292,7 +293,7 @@ pub(crate) fn module_spec(max_functions: usize) -> impl Strategy<Value = ModuleS
                         FunctionSpec {
                             name,
                             nested,
-                            abi,
+                            public,
                             body,
                             refs,
                         }
@@ -424,8 +425,8 @@ fn build_function(
             Attribute::String(ctx.intern_str(&function.name)),
         )
         .attr("type", Attribute::Type(sig));
-    if function.abi {
-        builder = builder.attr("abi", ctx.string_attr("C"));
+    if !function.public {
+        builder = builder.attr("sym_visibility", ctx.string_attr("private"));
     }
     if let Some(body) = &function.body {
         let body = build_body(ctx, loc, body, |ctx, block| {

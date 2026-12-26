@@ -71,10 +71,10 @@ fn source_logical_cps_root_module(body: &str) -> (IrContext, Module) {
             !Dispatch = closure.closure<func.func_sig<(!Evidence, !Resume, core.i32, core.i32, core.i32, tribute_rt.anyref) -> core.never>>
             !__tribute_continuation_frame_root_nil = adt.struct<"__tribute_continuation_frame_root_nil", (!Done, !Dispatch), {tribute.cps_continuation_frame_result = core.nil}>
             !Payload = adt.struct<()>
-            func.func @main(%evidence: !Evidence, %frame: !Frame) -> core.never attributes {tribute.calling_convention = "cps"} {
+            func.func private @main(%evidence: !Evidence, %frame: !Frame) -> core.never attributes {tribute.calling_convention = "cps"} {
                 BODY
             }
-            func.func @"std::runtime::evidence::lookup"(%ev: !Evidence, %id: core.i32) -> core.i32 {
+            func.func private @"std::runtime::evidence::lookup"(%ev: !Evidence, %id: core.i32) -> core.i32 {
                 func.return %id
             }
         }"#.replace("BODY", body);
@@ -912,7 +912,7 @@ fn native_one_shot_wrapper_traps_on_second_invocation() {
     let input = r#"core.module @one_shot {tribute.entry = @main} {
   !state = heap.cell<core.i1>
 
-  func.func @one_shot_wrapper(%state: !state, %value: core.i32) -> core.i32 attributes {tribute.calling_convention = "direct"} {
+  func.func private @one_shot_wrapper(%state: !state, %value: core.i32) -> core.i32 attributes {tribute.calling_convention = "direct"} {
     %consumed = heap.cell_get %state : core.i1
     %answer = scf.if %consumed -> (core.i32) {
       func.unreachable
@@ -961,11 +961,11 @@ fn native_one_shot_wrapper_traps_on_second_invocation() {
 fn physical_tail_chain_module(done_call_conv: &str, reference_call_conv: &str) -> String {
     format!(
         r#"core.module @physical {{tribute.entry = @main}} {{
-  func.func @fail() {{
+  func.func private @fail() {{
     func.unreachable
   }}
 
-  func.func @done(%value: core.i32) -> (){done_call_conv} {{
+  func.func private @done(%value: core.i32) -> (){done_call_conv} {{
     %expected = arith.constant 3 : core.i32
     %ok = arith.cmpi eq, %value, %expected : core.i32
     scf.if %ok {{
@@ -977,14 +977,14 @@ fn physical_tail_chain_module(done_call_conv: &str, reference_call_conv: &str) -
     func.return
   }}
 
-  func.func @step(%value: core.i32) -> (), {{call_conv = "tail"}} {{
+  func.func private @step(%value: core.i32) -> (), {{call_conv = "tail"}} {{
     %one = arith.constant 1 : core.i32
     %next = arith.addi %value, %one : core.i32
     %done = func.constant @done : (core.i32) -> (){reference_call_conv}
     func.tail_call_indirect %done(%next) : (core.i32) -> (), {{call_conv = "tail"}}
   }}
 
-  func.func @start(%value: core.i32) -> (), {{call_conv = "tail"}} {{
+  func.func private @start(%value: core.i32) -> (), {{call_conv = "tail"}} {{
     %one = arith.constant 1 : core.i32
     %next = arith.addi %value, %one : core.i32
     func.tail_call @step(%next) : (core.i32) -> ()

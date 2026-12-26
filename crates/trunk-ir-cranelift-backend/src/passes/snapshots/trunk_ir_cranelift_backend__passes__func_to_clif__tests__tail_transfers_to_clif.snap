@@ -3,13 +3,13 @@ source: crates/trunk-ir-cranelift-backend/src/passes/func_to_clif.rs
 expression: result
 ---
 core.module @test {
-  clif.func @direct_target(%0: core.i32) -> (), {call_conv = "tail"} {
+  clif.func private @direct_target(%0: core.i32) -> (), {call_conv = "tail"} {
       clif.return
   }
-  clif.func @direct_caller(%0: core.i32) -> (), {call_conv = "tail"} {
+  clif.func private @direct_caller(%0: core.i32) -> (), {call_conv = "tail"} {
       clif.return_call @direct_target(%0) : (core.i32) -> ()
   }
-  clif.func @indirect_caller(%0: core.ptr, %1: core.i32) -> (), {call_conv = "tail"} {
+  clif.func private @indirect_caller(%0: core.ptr, %1: core.i32) -> (), {call_conv = "tail"} {
       clif.return_call_indirect %0(%1) : (core.i32) -> (), {call_conv = "tail"}
   }
 }

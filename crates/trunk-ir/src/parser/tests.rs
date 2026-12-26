@@ -481,7 +481,7 @@ fn test_roundtrip_func_call() {
 fn test_roundtrip_bodyless_func_decl() {
     // Body-less func.func should still emit its full signature
     let input = r#"core.module @test {
-  func.func @extern_add(%arg0: core.i32, %arg1: core.i32) -> core.i32
+  func.func private @extern_add(%arg0: core.i32, %arg1: core.i32) -> core.i32
 }"#;
     let mut ctx = IrContext::new();
     let module_op = parse_module(&mut ctx, input).unwrap();
@@ -802,7 +802,7 @@ fn test_canonical_func_type_roundtrips_all_supported_arities() {
 fn generic_shared_func_assembly_remains_parseable() {
     let input = r#"core.module @test {
   !signature = func.func_sig<(core.i32) -> core.i32>
-  func.func @generic(%0: core.i32) -> core.i32
+  func.func private @generic(%0: core.i32) -> core.i32
 }"#;
     let mut ctx = IrContext::new();
     let module = parse_module(&mut ctx, input).expect("generic func assembly should parse");

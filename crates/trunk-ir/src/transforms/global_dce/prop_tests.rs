@@ -2,7 +2,8 @@
 //! random modules.
 //!
 //! The modules are random [`ModuleSpec`]s: functions in the root module and
-//! a nested module, with `abi` definitions, bodyless `abi` imports, calls and
+//! a nested module, with `public` definitions, `private` definitions, bodyless
+//! `private` imports, calls and
 //! address references between functions and externals in reachable and
 //! unreachable blocks, and exports. The oracle reads the roots from the pass contract and the
 //! edges from the spec, and keeps exactly the functions a search from the
@@ -31,7 +32,7 @@ fn expected_removed(spec: &ModuleSpec, recursive: bool, extra: &[bool]) -> HashS
         .enumerate()
         .filter(|&(index, function)| {
             let entry = !function.nested && (function.name == "main" || function.name == "_start");
-            let exported = function.abi && function.body.is_some();
+            let exported = function.public;
             !candidate(index) || entry || exported || extra[index]
         })
         .map(|(index, _)| index)

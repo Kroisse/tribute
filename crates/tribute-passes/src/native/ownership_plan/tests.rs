@@ -156,8 +156,8 @@ fn assert_plan_error_unchanged(ir: &str, expected: &str) {
 fn bodyless_scalar_declarations_need_no_target_binding_or_ownership_actions() {
     let (ctx, module, plan) = build(
         r#"core.module @test {
-        func.func @external(%value: core.i32) -> core.i32
-        func.func @caller(%value: core.i32) -> core.i32 {
+        func.func private @external(%value: core.i32) -> core.i32
+        func.func private @caller(%value: core.i32) -> core.i32 {
             %result = func.call @external(%value) : (core.i32) -> core.i32
             func.return %result
         }
@@ -173,8 +173,8 @@ fn bodyless_scalar_declarations_need_no_target_binding_or_ownership_actions() {
     plan.validate_against(&ctx, module).unwrap();
     assert_plan_error_unchanged(
         r#"core.module @test {
-            func.func @external(%value: core.i32) -> core.i32
-            func.func @caller() -> core.i32 {
+            func.func private @external(%value: core.i32) -> core.i32
+            func.func private @caller() -> core.i32 {
                 %result = func.call @external() : () -> core.i32
                 func.return %result
             }
@@ -182,7 +182,7 @@ fn bodyless_scalar_declarations_need_no_target_binding_or_ownership_actions() {
         "call arguments differ from the exact callable signature",
     );
     assert_plan_error_unchanged(
-        "core.module @test { func.func @managed(%value: tribute_rt.anyref) -> tribute_rt.anyref }",
+        "core.module @test { func.func private @managed(%value: tribute_rt.anyref) -> tribute_rt.anyref }",
         "bodyless native declaration exposes a managed reference",
     );
 }
@@ -190,13 +190,13 @@ fn bodyless_scalar_declarations_need_no_target_binding_or_ownership_actions() {
 #[test]
 fn malformed_callable_bodies_fail_before_ownership_analysis_without_mutation() {
     assert_plan_error_unchanged(
-        "core.module @test { \"func.func\"() ({}) {sym_name = \"empty\", type = func.func_sig<() -> ()>} }",
+        "core.module @test { \"func.func\"() ({}) {sym_name = \"empty\", sym_visibility = \"private\", type = func.func_sig<() -> ()>} }",
         "func.func @empty: body has no entry block",
     );
     let mut ctx = IrContext::new();
     let module = parse_test_module(
         &mut ctx,
-        "core.module @test { func.func @extra() { func.return } }",
+        "core.module @test { func.func private @extra() { func.return } }",
     );
     let op = module.ops(&ctx)[0];
     let extra = ctx.create_region(ctx.op(op).location, []);
@@ -214,7 +214,7 @@ fn malformed_callable_bodies_fail_before_ownership_analysis_without_mutation() {
 
 #[test]
 fn revalidation_rejects_a_declaration_changed_to_an_empty_body() {
-    let (mut ctx, module, plan) = build("core.module @test { func.func @external() }");
+    let (mut ctx, module, plan) = build("core.module @test { func.func private @external() }");
     let op = module.ops(&ctx)[0];
     let body = ctx.create_region(ctx.op(op).location, []);
     ctx.push_op_region(op, body);
@@ -237,7 +237,7 @@ fn ordinary_result_contract_requires_one_value_and_preserves_zero_width_results(
     let module = parse_test_module(
         &mut ctx,
         r#"core.module @test {
-        func.func @values(%one: core.i32, %two: core.i32, %nil: core.nil, %never: core.never) { func.unreachable }
+        func.func private @values(%one: core.i32, %two: core.i32, %nil: core.nil, %never: core.never) { func.unreachable }
     }"#,
     );
     let function = func::Func::from_op(&ctx, module.ops(&ctx)[0]).unwrap();
@@ -268,15 +268,15 @@ fn typed_plan_options_preserve_or_elide_only_proven_parameter_and_field_borrows(
   !ChildRef = adt.struct<"Child">
   !Box = adt.struct<"Box",(!ChildRef)>
   !BoxRef = adt.struct<"Box">
-  func.func @observe(%child: !ChildRef) -> core.i32 {
+  func.func private @observe(%child: !ChildRef) -> core.i32 {
     %value = adt.struct_get %child {field = 0, type = !Child} : core.i32
     func.return %value
   }
-  func.func @forward(%child: !ChildRef) -> core.i32 {
+  func.func private @forward(%child: !ChildRef) -> core.i32 {
     %value = func.call @observe(%child) : (!ChildRef) -> core.i32
     func.return %value
   }
-  func.func @load(%owner: !BoxRef) -> core.i32 {
+  func.func private @load(%owner: !BoxRef) -> core.i32 {
     %child = adt.struct_get %owner {field = 0, type = !Box} : !ChildRef
     %value = func.call @observe(%child) : (!ChildRef) -> core.i32
     func.return %value
@@ -349,7 +349,7 @@ fn continuation_frame_capture_has_entry_store_and_deep_release_plan() {
   !Frame = adt.struct<"ContinuationFrame",(core.i32)>
   !FrameRef = adt.struct<"ContinuationFrame">
   !Env = adt.struct<"continuation_env",(!FrameRef, func.func_sig<() -> core.nil>)>
-  func.func @capture(%frame: !FrameRef, %code: func.func_sig<() -> core.nil>) -> core.nil {
+  func.func private @capture(%frame: !FrameRef, %code: func.func_sig<() -> core.nil>) -> core.nil {
     %env = adt.struct_new(%frame, %code) : (!FrameRef, func.func_sig<() -> core.nil>) -> !Env
     func.return
   }
@@ -378,7 +378,7 @@ fn continuation_frame_capture_materializes_the_typed_entry_and_store_actions() {
   !Frame = adt.struct<"ContinuationFrame",(core.i32)>
   !FrameRef = adt.struct<"ContinuationFrame">
   !Env = adt.struct<"continuation_env",(!FrameRef, func.func_sig<() -> core.nil>)>
-  func.func @capture(%frame: !FrameRef, %code: func.func_sig<() -> core.nil>) -> core.nil {
+  func.func private @capture(%frame: !FrameRef, %code: func.func_sig<() -> core.nil>) -> core.nil {
     %env = adt.struct_new(%frame, %code) : (!FrameRef, func.func_sig<() -> core.nil>) -> !Env
     func.return
   }
@@ -419,17 +419,17 @@ fn a_box_releases_its_layout_object() {
         r#"core.module @test {
   !Point = adt.struct<"Point", (core.i32)>
   !Ints = adt.array<core.i32>
-  func.func @point(%x: core.i32) -> heap.box<!Point> {
+  func.func private @point(%x: core.i32) -> heap.box<!Point> {
     %p = adt.struct_new(%x) : (core.i32) -> !Point
     %b = heap.box_value %p : heap.box<!Point>
     func.return %b
   }
-  func.func @ints(%x: core.i32) -> heap.box<!Ints> {
+  func.func private @ints(%x: core.i32) -> heap.box<!Ints> {
     %a = adt.array_of %x {type = !Ints} : !Ints
     %b = heap.box_value %a : heap.box<!Ints>
     func.return %b
   }
-  func.func @drop(%x: core.i32) -> core.nil {
+  func.func private @drop(%x: core.i32) -> core.nil {
     %point = func.call @point(%x) : (core.i32) -> heap.box<!Point>
     %ints = func.call @ints(%x) : (core.i32) -> heap.box<!Ints>
     func.return
@@ -440,7 +440,7 @@ fn a_box_releases_its_layout_object() {
     materialize(&mut ctx, module, &plan).expect("typed RC materialization");
     let materialized = module.op().display(&ctx).to_string();
     let drop = materialized
-        .split("func.func @drop")
+        .split("func.func private @drop")
         .nth(1)
         .expect("the caller is printed");
     // The struct box releases its i32 payload (4) and the header (8); the
@@ -460,7 +460,7 @@ fn nested_continuation_frame_closure_releases_use_exact_header_inclusive_sizes()
   !FrameRef = adt.struct<"ContinuationFrame">
   !Base = adt.struct<(tribute_rt.convention_table_ref), {layout = "closure"}>
   !_closure = adt.struct<(tribute_rt.convention_table_ref, !FrameRef), {closure_base = !Base, layout = "closure_captures"}>
-  func.func @capture(%frame: !FrameRef) -> core.nil {
+  func.func private @capture(%frame: !FrameRef) -> core.nil {
     %code = arith.constant 0 : core.i32
     %closure = adt.struct_new(%code, %frame) : (core.i32, !FrameRef) -> !_closure
     func.return
@@ -488,10 +488,10 @@ fn native_evidence_hands_the_dispatcher_to_the_runtime_as_a_managed_value() {
   !"std::Option$std::runtime::Dispatch" = adt.enum<"std::Option$std::runtime::Dispatch", [(), (!_closure)]>
   !OptionRef = adt.enum<"std::Option$std::runtime::Dispatch">
   adt.enum_decl "std::Option$std::runtime::Dispatch" !"std::Option$std::runtime::Dispatch" ["None", "Some"]
-  func.func @"std::runtime::evidence::extend"(%ev: !Evidence, %id: core.i32, %prompt: core.i32, %tr: !OptionRef, %outer: !Evidence) -> !Evidence {
+  func.func private @"std::runtime::evidence::extend"(%ev: !Evidence, %id: core.i32, %prompt: core.i32, %tr: !OptionRef, %outer: !Evidence) -> !Evidence {
     func.return %ev
   }
-  func.func @install(%evidence: !Evidence, %prompt: core.i32) -> !Evidence {
+  func.func private @install(%evidence: !Evidence, %prompt: core.i32) -> !Evidence {
     %code = arith.constant 0 : core.i32
     %closure = adt.struct_new(%code) : (core.i32) -> !_closure
     %extended = effect.extend @State %evidence, %prompt, %closure, %evidence : !Evidence
@@ -525,10 +525,10 @@ fn internal_closure_raw_pointer_handoff_outside_native_evidence_fails_closed() {
     assert_plan_error_unchanged(
         r#"core.module @test {
   !_closure = adt.struct<(tribute_rt.convention_table_ref), {layout = "closure"}>
-  func.func @escape(%value: core.ptr) -> core.nil attributes {abi = "C"} {
+  func.func private @escape(%value: core.ptr) -> core.nil attributes {abi = "C"} {
     func.unreachable
   }
-  func.func @install() -> core.nil {
+  func.func private @install() -> core.nil {
     %code = arith.constant 0 : core.i32
     %env = tribute_rt.null : tribute_rt.anyref
     %closure = adt.struct_new(%code) : (core.i32) -> !_closure
@@ -546,7 +546,7 @@ fn into_raw_transfers_one_exact_closure_unit_without_materializing_rc() {
     let (mut ctx, module, plan) = build(
         r#"core.module @test {
   !_closure = adt.struct<(tribute_rt.convention_table_ref), {layout = "closure"}>
-  func.func @install() -> core.nil {
+  func.func private @install() -> core.nil {
     %code = arith.constant 0 : core.i32
     %env = tribute_rt.null : tribute_rt.anyref
     %closure = adt.struct_new(%code) : (core.i32) -> !_closure
@@ -581,7 +581,7 @@ fn into_raw_fixture(transfers: &str) -> String {
     [
         r#"core.module @test {
   !_closure = adt.struct<(tribute_rt.convention_table_ref), {layout = "closure"}>
-  func.func @transfers() -> core.nil {
+  func.func private @transfers() -> core.nil {
     %code = arith.constant 0 : core.i32
     %env = tribute_rt.null : tribute_rt.anyref
     %closure = adt.struct_new(%code) : (core.i32) -> !_closure
@@ -604,11 +604,11 @@ fn nested_field_borrow_keeps_the_outer_owner_alive_through_the_last_use() {
   !Inner = adt.struct<"Inner",(!ChildRef)>
   !InnerRef = adt.struct<"Inner">
   !Box = adt.struct<"Box",(!InnerRef)>
-  func.func @observe(%child: !ChildRef) -> core.i32 {
+  func.func private @observe(%child: !ChildRef) -> core.i32 {
     %value = adt.struct_get %child {field = 0, type = !Child} : core.i32
     func.return %value
   }
-  func.func @load(%child: !ChildRef) -> core.nil {
+  func.func private @load(%child: !ChildRef) -> core.nil {
     %inner = adt.struct_new(%child) : (!ChildRef) -> !InnerRef
     %owner = adt.struct_new(%inner) : (!InnerRef) -> !Box
     %loaded = adt.struct_get %owner {field = 0, type = !Box} : !InnerRef
@@ -700,7 +700,7 @@ fn into_raw_group_validation_ignores_preserved_field_borrow_acquire() {
     let ir = r#"core.module @test {
   !_closure = adt.struct<(tribute_rt.convention_table_ref), {layout = "closure"}>
   !Owner = adt.struct<"Owner",(!_closure)>
-  func.func @transfers() -> core.nil {
+  func.func private @transfers() -> core.nil {
     %code = arith.constant 0 : core.i32
     %env = tribute_rt.null : tribute_rt.anyref
     %stored = adt.struct_new(%code) : (core.i32) -> !_closure
@@ -747,7 +747,7 @@ fn into_raw_rejects_non_transfer_and_cross_block_uses_before_mutation() {
     assert_plan_error_unchanged(
         r#"core.module @test {
   !_closure = adt.struct<(tribute_rt.convention_table_ref), {layout = "closure"}>
-  func.func @later_use() -> !_closure {
+  func.func private @later_use() -> !_closure {
     %code = arith.constant 0 : core.i32
     %env = tribute_rt.null : tribute_rt.anyref
     %closure = adt.struct_new(%code) : (core.i32) -> !_closure
@@ -760,7 +760,7 @@ fn into_raw_rejects_non_transfer_and_cross_block_uses_before_mutation() {
     assert_plan_error_unchanged(
         r#"core.module @test {
   !_closure = adt.struct<(tribute_rt.convention_table_ref), {layout = "closure"}>
-  func.func @cross_block() -> core.nil {
+  func.func private @cross_block() -> core.nil {
     ^entry:
       %code = arith.constant 0 : core.i32
       %env = tribute_rt.null : tribute_rt.anyref
@@ -801,7 +801,7 @@ fn stale_grouped_into_raw_plan_fails_before_materialization() {
 fn into_raw_rejects_non_closure_input_before_mutation() {
     assert_plan_error_unchanged(
         r#"core.module @test {
-  func.func @invalid(%raw: core.ptr) -> core.nil {
+  func.func private @invalid(%raw: core.ptr) -> core.nil {
     %again = tribute_rt.into_raw %raw : core.ptr
     func.return
   }
@@ -816,7 +816,7 @@ fn materialization_releases_the_replaced_cell_value_and_fails_before_mutation() 
         r#"core.module @test {
   !NodeRef = adt.struct<"Node">
   !Node = adt.struct<"Node",(!NodeRef)>
-  func.func @replace(%cell: heap.cell<!NodeRef>, %old: !NodeRef, %new: !NodeRef) -> core.nil {
+  func.func private @replace(%cell: heap.cell<!NodeRef>, %old: !NodeRef, %new: !NodeRef) -> core.nil {
     heap.cell_set %cell, %new
     func.return
   }
@@ -838,7 +838,7 @@ fn materialization_releases_the_replaced_cell_value_and_fails_before_mutation() 
         r#"core.module @test {
   !NodeRef = adt.struct<"Node">
   !Node = adt.struct<"Node",(!NodeRef)>
-  func.func @replace(%cell: heap.cell<!NodeRef>, %new: !NodeRef) -> core.nil {
+  func.func private @replace(%cell: heap.cell<!NodeRef>, %new: !NodeRef) -> core.nil {
     heap.cell_set %cell, %new
     func.return
   }
@@ -861,15 +861,15 @@ fn duplicate_owning_destinations_and_null_are_explicit() {
         r#"core.module @test {
   !NodeRef = adt.struct<"Node">
   !Node = adt.struct<"Node",(!NodeRef, !NodeRef)>
-  func.func @duplicate(%value: !NodeRef) -> !NodeRef {
+  func.func private @duplicate(%value: !NodeRef) -> !NodeRef {
     %node = adt.struct_new(%value, %value) : (!NodeRef, !NodeRef) -> !NodeRef
     func.return %node
   }
-  func.func @null() -> heap.box<nullable !NodeRef> {
+  func.func private @null() -> heap.box<nullable !NodeRef> {
     %null = heap.null : heap.box<nullable !NodeRef>
     func.return %null
   }
-  func.func @replace(%cell: heap.cell<!NodeRef>, %value: !NodeRef) -> core.nil {
+  func.func private @replace(%cell: heap.cell<!NodeRef>, %value: !NodeRef) -> core.nil {
     heap.cell_set %cell, %value
     func.return
   }
@@ -897,33 +897,33 @@ const LAST_USE_MOVES: &str = r#"core.module @test {
   !BoxRef = adt.struct<"Box">
   !Outer = adt.struct<"Outer",(!BoxRef)>
   !OuterRef = adt.struct<"Outer">
-  func.func @sink(%value: !ChildRef {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
+  func.func private @sink(%value: !ChildRef {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
     func.unreachable
   }
-  func.func @sink_and_keep(%value: !ChildRef {tribute.ownership = "consumed"}, %kept: !ChildRef) {
+  func.func private @sink_and_keep(%value: !ChildRef {tribute.ownership = "consumed"}, %kept: !ChildRef) {
     func.unreachable
   }
-  func.func @store_last(%child: !ChildRef) -> !BoxRef {
+  func.func private @store_last(%child: !ChildRef) -> !BoxRef {
     %box = adt.struct_new(%child) : (!ChildRef) -> !BoxRef
     func.return %box
   }
-  func.func @store_then_call(%child: !ChildRef) -> !BoxRef {
+  func.func private @store_then_call(%child: !ChildRef) -> !BoxRef {
     %box = adt.struct_new(%child) : (!ChildRef) -> !BoxRef
     func.call @sink(%child) : (!ChildRef) -> ()
     func.return %box
   }
-  func.func @store_owner_then_read(%child: !ChildRef) -> core.i32 {
+  func.func private @store_owner_then_read(%child: !ChildRef) -> core.i32 {
     %owner = adt.struct_new(%child) : (!ChildRef) -> !BoxRef
     %loaded = adt.struct_get %owner {field = 0, type = !Box} : !ChildRef
     %outer = adt.struct_new(%owner) : (!BoxRef) -> !OuterRef
     %value = adt.struct_get %loaded {field = 0, type = !Child} : core.i32
     func.return %value
   }
-  func.func @consumed_and_kept(%child: !ChildRef) -> core.nil {
+  func.func private @consumed_and_kept(%child: !ChildRef) -> core.nil {
     func.call @sink_and_keep(%child, %child) : (!ChildRef, !ChildRef) -> ()
     func.return
   }
-  func.func @live_across(%condition: core.i1, %child: !ChildRef) -> !BoxRef {
+  func.func private @live_across(%condition: core.i1, %child: !ChildRef) -> !BoxRef {
     ^entry:
       %box = adt.struct_new(%child) : (!ChildRef) -> !BoxRef
       cf.cond_br %condition [^use, ^skip]
@@ -937,7 +937,7 @@ const LAST_USE_MOVES: &str = r#"core.module @test {
 
 const BOX_CAST: &str = r#"core.module @test {
   !Point = adt.struct<"Point", (core.i32, tribute_rt.anyref)>
-  func.func @is_null(%point: heap.box<!Point>) -> core.i1 {
+  func.func private @is_null(%point: heap.box<!Point>) -> core.i1 {
     %nullable = heap.cast %point : heap.box<!Point> to heap.box<nullable !Point>
     %null = heap.is_null %nullable : heap.box<nullable !Point>
     func.return %null
@@ -946,7 +946,7 @@ const BOX_CAST: &str = r#"core.module @test {
 
 const BOX_ROUND_TRIP: &str = r#"core.module @test {
   !Ints = adt.array<core.i32>
-  func.func @len(%x: core.i32) -> core.index {
+  func.func private @len(%x: core.i32) -> core.index {
     %ints = adt.array_of %x {type = !Ints} : !Ints
     %boxed = heap.box_value %ints : heap.box<!Ints>
     %unboxed = heap.unbox_value %boxed : !Ints
@@ -1147,34 +1147,34 @@ const FIELD_MOVES: &str = r#"core.module @test {
   !PairRef = adt.struct<"Pair">
   !Wrapper = adt.struct<"Wrapper",(!EnvRef)>
   !WrapperRef = adt.struct<"Wrapper">
-  func.func @sink(%env: !EnvRef {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
+  func.func private @sink(%env: !EnvRef {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
     func.unreachable
   }
-  func.func @nested(%outer: !OuterRef {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
+  func.func private @nested(%outer: !OuterRef {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
     %inner = adt.struct_get %outer {field = 0, type = !Outer} : !InnerRef
     %env = adt.struct_get %inner {field = 0, type = !Inner} : !EnvRef
     func.tail_call @sink(%env) : (!EnvRef) -> ()
   }
-  func.func @store_one(%pair: !PairRef {tribute.ownership = "consumed"}) -> !WrapperRef {
+  func.func private @store_one(%pair: !PairRef {tribute.ownership = "consumed"}) -> !WrapperRef {
     %left = adt.struct_get %pair {field = 0, type = !Pair} : !EnvRef
     %wrapper = adt.struct_new(%left) : (!EnvRef) -> !WrapperRef
     func.return %wrapper
   }
-  func.func @owner_used_after(%outer: !OuterRef {tribute.ownership = "consumed"}) -> core.i32 {
+  func.func private @owner_used_after(%outer: !OuterRef {tribute.ownership = "consumed"}) -> core.i32 {
     %inner = adt.struct_get %outer {field = 0, type = !Outer} : !InnerRef
     %env = adt.struct_get %inner {field = 0, type = !Inner} : !EnvRef
     %wrapper = adt.struct_new(%env) : (!EnvRef) -> !WrapperRef
     %count = adt.struct_get %outer {field = 1, type = !Outer} : core.i32
     func.return %count
   }
-  func.func @read_twice(%pair: !PairRef {tribute.ownership = "consumed"}) -> !WrapperRef {
+  func.func private @read_twice(%pair: !PairRef {tribute.ownership = "consumed"}) -> !WrapperRef {
     %left = adt.struct_get %pair {field = 0, type = !Pair} : !EnvRef
     %again = adt.struct_get %pair {field = 0, type = !Pair} : !EnvRef
     %value = adt.struct_get %again {field = 0, type = !Env} : core.i32
     %wrapper = adt.struct_new(%left) : (!EnvRef) -> !WrapperRef
     func.return %wrapper
   }
-  func.func @owner_live_across(%condition: core.i1, %pair: !PairRef {tribute.ownership = "consumed"}) -> !WrapperRef {
+  func.func private @owner_live_across(%condition: core.i1, %pair: !PairRef {tribute.ownership = "consumed"}) -> !WrapperRef {
     ^entry:
       %left = adt.struct_get %pair {field = 0, type = !Pair} : !EnvRef
       %wrapper = adt.struct_new(%left) : (!EnvRef) -> !WrapperRef
@@ -1236,7 +1236,7 @@ fn a_dying_owner_moves_its_field_units_through_nested_projections() {
         "{materialized}"
     );
     let (moving, _) = materialized
-        .split_once("func.func @owner_used_after")
+        .split_once("func.func private @owner_used_after")
         .unwrap();
     assert_eq!(moving.matches("tribute_rt.retain").count(), 0, "{moving}");
 }
@@ -1251,7 +1251,7 @@ fn a_moved_field_used_twice_acquires_once_and_moves_at_its_last_use() {
   !PairRef = adt.struct<"Pair">
   !Wrapper = adt.struct<"Wrapper",(!EnvRef)>
   !WrapperRef = adt.struct<"Wrapper">
-  func.func @twice(%pair: !PairRef {tribute.ownership = "consumed"}) -> !PairRef {
+  func.func private @twice(%pair: !PairRef {tribute.ownership = "consumed"}) -> !PairRef {
     %left = adt.struct_get %pair {field = 0, type = !Pair} : !EnvRef
     %first = adt.struct_new(%left) : (!EnvRef) -> !WrapperRef
     %second = adt.struct_new(%left, %left) : (!EnvRef, !EnvRef) -> !PairRef
@@ -1287,10 +1287,10 @@ fn owners_released_after_the_same_operation_move_their_own_fields() {
   !EnvRef = adt.struct<"Env">
   !Pair = adt.struct<"Pair",(!EnvRef, !EnvRef)>
   !PairRef = adt.struct<"Pair">
-  func.func @peek(%first: !PairRef, %second: !PairRef) -> core.nil {
+  func.func private @peek(%first: !PairRef, %second: !PairRef) -> core.nil {
     func.return
   }
-  func.func @both(%first: !PairRef {tribute.ownership = "consumed"}, %second: !PairRef {tribute.ownership = "consumed"}) -> !PairRef {
+  func.func private @both(%first: !PairRef {tribute.ownership = "consumed"}, %second: !PairRef {tribute.ownership = "consumed"}) -> !PairRef {
     %left = adt.struct_get %first {field = 0, type = !Pair} : !EnvRef
     %right = adt.struct_get %second {field = 1, type = !Pair} : !EnvRef
     func.call @peek(%first, %second) : (!PairRef, !PairRef) -> ()
@@ -1341,7 +1341,7 @@ fn a_cell_read_keeps_its_own_unit_instead_of_moving() {
   !EnvRef = adt.struct<"Env">
   !Wrapper = adt.struct<"Wrapper",(!EnvRef)>
   !WrapperRef = adt.struct<"Wrapper">
-  func.func @store_one(%cell: heap.cell<!EnvRef> {tribute.ownership = "consumed"}) -> !WrapperRef {
+  func.func private @store_one(%cell: heap.cell<!EnvRef> {tribute.ownership = "consumed"}) -> !WrapperRef {
     %left = heap.cell_get %cell : !EnvRef
     %wrapper = adt.struct_new(%left) : (!EnvRef) -> !WrapperRef
     func.return %wrapper
@@ -1444,7 +1444,7 @@ fn an_owned_root_returned_twice_acquires_a_unit_per_extra_position() {
     let ir = r#"core.module @test {
   !Box = adt.struct<"Box",(core.i32)>
   !BoxRef = adt.struct<"Box">
-  func.func @twice(%value: core.i32) -> (!BoxRef, !BoxRef) {
+  func.func private @twice(%value: core.i32) -> (!BoxRef, !BoxRef) {
     %box = adt.struct_new(%value) : (core.i32) -> !Box
     func.return %box, %box
   }
@@ -1480,7 +1480,7 @@ fn borrowed_load_return_acquires_a_transfer_unit() {
   !ChildRef = adt.struct<"Child">
   !Box = adt.struct<"Box",(!ChildRef)>
   !BoxRef = adt.struct<"Box">
-  func.func @load(%owner: !BoxRef) -> !ChildRef {
+  func.func private @load(%owner: !BoxRef) -> !ChildRef {
     %child = adt.struct_get %owner {field = 0, type = !Box} : !ChildRef
     func.return %child
   }
@@ -1495,21 +1495,43 @@ fn borrowed_load_return_acquires_a_transfer_unit() {
 }
 
 #[test]
+fn a_public_definition_retains_a_parameter_its_private_twin_borrows() {
+    let (_ctx, _module, plan) = build(
+        r#"core.module @test {
+  !Child = adt.struct<"Child",(core.i32)>
+  !ChildRef = adt.struct<"Child">
+  func.func @exported(%child: !ChildRef) -> core.i32 {
+    %value = adt.struct_get %child {field = 0, type = !Child} : core.i32
+    func.return %value
+  }
+  func.func private @internal(%child: !ChildRef) -> core.i32 {
+    %value = adt.struct_get %child {field = 0, type = !Child} : core.i32
+    func.return %value
+  }
+}"#,
+    );
+    let exported = plan.function(&SymbolPath::new(["exported"])).unwrap();
+    let internal = plan.function(&SymbolPath::new(["internal"])).unwrap();
+    assert_eq!(exported.entries(), [EntryOwnership::Retained]);
+    assert_eq!(internal.entries(), [EntryOwnership::Borrowed]);
+}
+
+#[test]
 fn reading_a_parameter_borrows_it_but_writing_into_its_object_retains_it() {
     let (_ctx, _module, plan) = build(
         r#"core.module @test {
   !Child = adt.struct<"Child",(core.i32)>
   !ChildRef = adt.struct<"Child">
   !Children = adt.array<!ChildRef>
-  func.func @length(%children: !Children) -> core.index {
+  func.func private @length(%children: !Children) -> core.index {
     %len = adt.array_len %children : core.index
     func.return %len
   }
-  func.func @read(%cell: heap.cell<!ChildRef>) -> !ChildRef {
+  func.func private @read(%cell: heap.cell<!ChildRef>) -> !ChildRef {
     %child = heap.cell_get %cell : !ChildRef
     func.return %child
   }
-  func.func @write(%cell: heap.cell<!ChildRef>, %child: !ChildRef) {
+  func.func private @write(%cell: heap.cell<!ChildRef>, %child: !ChildRef) {
     heap.cell_set %cell, %child
     func.return
   }
@@ -1547,16 +1569,16 @@ fn a_cell_read_acquires_its_own_unit() {
   !ChildRef = adt.struct<"Child">
   !Pair = adt.struct<"Pair",(!ChildRef)>
   !PairRef = adt.struct<"Pair">
-  func.func @read_then_replace(%cell: heap.cell<!ChildRef>, %new: !ChildRef) -> !ChildRef {
+  func.func private @read_then_replace(%cell: heap.cell<!ChildRef>, %new: !ChildRef) -> !ChildRef {
     %old = heap.cell_get %cell : !ChildRef
     heap.cell_set %cell, %new
     func.return %old
   }
-  func.func @read_only(%cell: heap.cell<!ChildRef>) -> !ChildRef {
+  func.func private @read_only(%cell: heap.cell<!ChildRef>) -> !ChildRef {
     %child = heap.cell_get %cell : !ChildRef
     func.return %child
   }
-  func.func @read_struct(%owner: !PairRef) -> !ChildRef {
+  func.func private @read_struct(%owner: !PairRef) -> !ChildRef {
     %child = adt.struct_get %owner {field = 0, type = !Pair} : !ChildRef
     func.return %child
   }
@@ -1663,17 +1685,17 @@ fn borrowed_projection_proper_tail_transfer_acquires_before_the_owner_dies() {
   !ChildRef = adt.struct<"Child">
   !Box = adt.struct<"Box",(!ChildRef)>
   !BoxRef = adt.struct<"Box">
-  func.func @sink(%value: !ChildRef {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
+  func.func private @sink(%value: !ChildRef {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
     func.unreachable
   }
-  func.func @sink_both(%owner: !BoxRef {tribute.ownership = "consumed"}, %value: !ChildRef {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
+  func.func private @sink_both(%owner: !BoxRef {tribute.ownership = "consumed"}, %value: !ChildRef {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
     func.unreachable
   }
-  func.func @owner_dies(%owner: !BoxRef {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
+  func.func private @owner_dies(%owner: !BoxRef {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
     %child = adt.struct_get %owner {field = 0, type = !Box} : !ChildRef
     func.tail_call @sink(%child) : (!ChildRef) -> ()
   }
-  func.func @owner_moves(%owner: !BoxRef {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
+  func.func private @owner_moves(%owner: !BoxRef {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
     %child = adt.struct_get %owner {field = 0, type = !Box} : !ChildRef
     func.tail_call @sink_both(%owner, %child) : (!BoxRef, !ChildRef) -> ()
   }
@@ -1744,10 +1766,10 @@ fn borrowed_projection_ordinary_call_to_a_consumed_parameter_acquires_its_unit()
   !ChildRef = adt.struct<"Child">
   !Box = adt.struct<"Box",(!ChildRef)>
   !BoxRef = adt.struct<"Box">
-  func.func @sink(%value: !ChildRef {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
+  func.func private @sink(%value: !ChildRef {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
     func.unreachable
   }
-  func.func @load(%child: !ChildRef) -> core.nil {
+  func.func private @load(%child: !ChildRef) -> core.nil {
     %owner = adt.struct_new(%child) : (!ChildRef) -> !BoxRef
     %loaded = adt.struct_get %owner {field = 0, type = !Box} : !ChildRef
     func.call @sink(%loaded) : (!ChildRef) -> ()
@@ -1796,7 +1818,7 @@ fn borrowed_projection_stored_in_an_aggregate_acquires_the_field_unit() {
   !BoxRef = adt.struct<"Box">
   !Capture = adt.struct<"Capture",(!ChildRef)>
   !CaptureRef = adt.struct<"Capture">
-  func.func @capture(%child: !ChildRef) -> !CaptureRef {
+  func.func private @capture(%child: !ChildRef) -> !CaptureRef {
     %owner = adt.struct_new(%child) : (!ChildRef) -> !BoxRef
     %loaded = adt.struct_get %owner {field = 0, type = !Box} : !ChildRef
     %captured = adt.struct_new(%loaded) : (!ChildRef) -> !CaptureRef
@@ -1835,7 +1857,7 @@ fn loop_carried_borrowed_projection_acquires_before_the_previous_owner_dies() {
         r#"core.module @test {
   !NodeRef = adt.struct<"Node">
   !Node = adt.struct<"Node",(!NodeRef)>
-  func.func @walk(%condition: core.i1, %tail: !NodeRef) -> core.nil {
+  func.func private @walk(%condition: core.i1, %tail: !NodeRef) -> core.nil {
     ^entry:
       %head = adt.struct_new(%tail) : (!NodeRef) -> !NodeRef
       cf.br %head [^loop]
@@ -1886,7 +1908,7 @@ fn enum_release_leaves_the_size_to_the_descriptor() {
         r#"core.module @test {
   !Choice = adt.enum<"Choice",[(), (core.i64, core.i64)]>
   !ChoiceRef = adt.enum<"Choice">
-  func.func @drop() -> core.nil {
+  func.func private @drop() -> core.nil {
     %choice = adt.variant_new 0() : () -> !ChoiceRef
     func.return
   }
@@ -1911,7 +1933,7 @@ fn compatible_cast_and_enum_projection_preserve_borrowed_ownership() {
   !ChildRef = adt.struct<"Child">
   !Choice = adt.enum<"Choice",[(!ChildRef)]>
   !ChoiceRef = adt.enum<"Choice">
-  func.func @load(%choice: !ChoiceRef) -> !ChildRef {
+  func.func private @load(%choice: !ChoiceRef) -> !ChildRef {
     %erased = core.unrealized_conversion_cast %choice : !ChoiceRef to tribute_rt.anyref
     %restored = core.unrealized_conversion_cast %erased : tribute_rt.anyref to !ChoiceRef
     %child = adt.variant_get %restored {type = !Choice, tag = 0, field = 0} : !ChildRef
@@ -1958,7 +1980,7 @@ fn mismatched_projection_managed_types_fail_before_mutation() {
   !ChildRef = adt.struct<"Child">
   !Box = adt.struct<"Box",(!ChildRef)>
   !BoxRef = adt.struct<"Box">
-  func.func @load(%owner: {source_ty}) -> {result_ty} {{
+  func.func private @load(%owner: {source_ty}) -> {result_ty} {{
     %child = adt.struct_get %owner {{field = 0, type = !Box}} : {result_ty}
     func.return %child
   }}
@@ -1973,13 +1995,13 @@ fn mismatched_projection_managed_types_fail_before_mutation() {
 fn early_native_terminators_and_successors_fail_before_mutation() {
     for ir in [
         r#"core.module @test {
-  func.func @f() -> core.nil {
+  func.func private @f() -> core.nil {
     func.return
     func.return
   }
 }"#,
         r#"core.module @test {
-  func.func @f() -> core.nil {
+  func.func private @f() -> core.nil {
     ^entry:
       "test.jump"()[^exit]
       func.return
@@ -2000,7 +2022,7 @@ fn branch_interfaces_fail_closed_before_mutation() {
     for (ir, expected) in [
         (
             r#"core.module @test {
-  func.func @f() -> core.nil {
+  func.func private @f() -> core.nil {
     ^entry:
       "test.incomplete_branch"()[^exit]
     ^exit:
@@ -2011,7 +2033,7 @@ fn branch_interfaces_fail_closed_before_mutation() {
         ),
         (
             r#"core.module @test {
-  func.func @f() -> core.nil {
+  func.func private @f() -> core.nil {
     ^entry:
       "test.unregistered_branch"()[^exit]
     ^exit:
@@ -2022,7 +2044,7 @@ fn branch_interfaces_fail_closed_before_mutation() {
         ),
         (
             r#"core.module @test {
-  func.func @f() -> core.nil {
+  func.func private @f() -> core.nil {
     ^entry:
       "test.missing_edge_branch"()[^exit]
     ^exit:
@@ -2033,7 +2055,7 @@ fn branch_interfaces_fail_closed_before_mutation() {
         ),
         (
             r#"core.module @test {
-  func.func @f() -> core.nil {
+  func.func private @f() -> core.nil {
     ^entry:
       "test.reversed_branch"()[^left, ^right]
     ^left:
@@ -2048,7 +2070,7 @@ fn branch_interfaces_fail_closed_before_mutation() {
             r#"core.module @test {
   !R = adt.struct<"R">
   !Layout = adt.struct<"R",(core.i32)>
-  func.func @f(%value: !R) -> core.nil {
+  func.func private @f(%value: !R) -> core.nil {
     ^entry:
       "test.multi_forwarding_branch"(%value)[^left, ^right]
     ^left(%left: !R):
@@ -2069,7 +2091,7 @@ fn physical_empty_results_reject_values_before_mutation() {
     for result in ["core.nil", "core.never"] {
         let ir = format!(
             r#"core.module @test {{
-  func.func @f() -> {result} {{
+  func.func private @f() -> {result} {{
     %value = arith.constant 1 : core.i32
     func.return %value
   }}
@@ -2090,11 +2112,11 @@ fn cross_block_borrowed_load_keeps_owner_alive_without_releasing_the_load() {
   !ChildRef = adt.struct<"Child">
   !Box = adt.struct<"Box",(!ChildRef)>
   !BoxRef = adt.struct<"Box">
-  func.func @observe(%child: !ChildRef) -> core.i32 {
+  func.func private @observe(%child: !ChildRef) -> core.i32 {
     %value = adt.struct_get %child {field = 0, type = !Child} : core.i32
     func.return %value
   }
-  func.func @load(%child: !ChildRef) -> core.nil {
+  func.func private @load(%child: !ChildRef) -> core.nil {
     ^entry:
       %owner = adt.struct_new(%child) : (!ChildRef) -> !BoxRef
       %loaded = adt.struct_get %owner {field = 0, type = !Box} : !ChildRef
@@ -2138,16 +2160,16 @@ fn cfg_copy_and_tail_dying_value_actions_are_complete() {
         r#"core.module @test {
   !R = adt.struct<"R">
   !Layout = adt.struct<"R",(core.i32)>
-  func.func @branch(%value: !R {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
+  func.func private @branch(%value: !R {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
     ^entry:
       cf.br %value, %value [^merge]
     ^merge(%left: !R, %right: !R):
       func.unreachable
   }
-  func.func @tail(%sent: !R {tribute.ownership = "consumed"}, %dying: !R {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
+  func.func private @tail(%sent: !R {tribute.ownership = "consumed"}, %dying: !R {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
     func.tail_call @sink(%sent) : (!R) -> ()
   }
-  func.func @sink(%value: !R {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
+  func.func private @sink(%value: !R {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
     func.unreachable
   }
 }"#,
@@ -2197,14 +2219,14 @@ fn branch_transfer_of_a_value_live_afterwards_acquires_the_destination_unit() {
   !ChildRef = adt.struct<"Child">
   !Box = adt.struct<"Box",(!ChildRef)>
   !BoxRef = adt.struct<"Box">
-  func.func @sink(%value: !BoxRef {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
+  func.func private @sink(%value: !BoxRef {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
     func.unreachable
   }
-  func.func @observe(%child: !ChildRef) -> core.i32 {
+  func.func private @observe(%child: !ChildRef) -> core.i32 {
     %value = adt.struct_get %child {field = 0, type = !Child} : core.i32
     func.return %value
   }
-  func.func @used_after(%child: !ChildRef) -> core.nil {
+  func.func private @used_after(%child: !ChildRef) -> core.nil {
     ^entry:
       %value = adt.struct_new(%child) : (!ChildRef) -> !BoxRef
       cf.br %value [^next]
@@ -2212,7 +2234,7 @@ fn branch_transfer_of_a_value_live_afterwards_acquires_the_destination_unit() {
       func.call @sink(%value) : (!BoxRef) -> ()
       func.return
   }
-  func.func @projection_used_after(%child: !ChildRef) -> core.nil {
+  func.func private @projection_used_after(%child: !ChildRef) -> core.nil {
     ^entry:
       %owner = adt.struct_new(%child) : (!ChildRef) -> !BoxRef
       %loaded = adt.struct_get %owner {field = 0, type = !Box} : !ChildRef
@@ -2221,7 +2243,7 @@ fn branch_transfer_of_a_value_live_afterwards_acquires_the_destination_unit() {
       %seen = func.call @observe(%loaded) : (!ChildRef) -> core.i32
       func.return
   }
-  func.func @moved(%child: !ChildRef) -> core.nil {
+  func.func private @moved(%child: !ChildRef) -> core.nil {
     ^entry:
       %value = adt.struct_new(%child) : (!ChildRef) -> !BoxRef
       cf.br %value [^next]
@@ -2304,14 +2326,14 @@ const EDGE_DEATHS: &str = r#"core.module @test {
   !ChildRef = adt.struct<"Child">
   !Box = adt.struct<"Box",(!ChildRef)>
   !BoxRef = adt.struct<"Box">
-  func.func @sink(%value: !BoxRef {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
+  func.func private @sink(%value: !BoxRef {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
     func.unreachable
   }
-  func.func @observe(%child: !ChildRef) -> core.i32 {
+  func.func private @observe(%child: !ChildRef) -> core.i32 {
     %value = adt.struct_get %child {field = 0, type = !Child} : core.i32
     func.return %value
   }
-  func.func @one_arm(%condition: core.i1, %child: !ChildRef) -> core.nil {
+  func.func private @one_arm(%condition: core.i1, %child: !ChildRef) -> core.nil {
     ^entry:
       %value = adt.struct_new(%child) : (!ChildRef) -> !BoxRef
       cf.cond_br %condition [^use, ^skip]
@@ -2323,7 +2345,7 @@ const EDGE_DEATHS: &str = r#"core.module @test {
     ^join:
       func.return
   }
-  func.func @nested(%outer: core.i1, %inner: core.i1, %child: !ChildRef) -> core.nil {
+  func.func private @nested(%outer: core.i1, %inner: core.i1, %child: !ChildRef) -> core.nil {
     ^entry:
       %value = adt.struct_new(%child) : (!ChildRef) -> !BoxRef
       cf.cond_br %outer [^inside, ^outer_skip]
@@ -2339,7 +2361,7 @@ const EDGE_DEATHS: &str = r#"core.module @test {
     ^join:
       func.return
   }
-  func.func @loop_exit(%condition: core.i1, %child: !ChildRef) -> core.nil {
+  func.func private @loop_exit(%condition: core.i1, %child: !ChildRef) -> core.nil {
     ^entry:
       %value = adt.struct_new(%child) : (!ChildRef) -> !BoxRef
       cf.br [^loop]
@@ -2349,7 +2371,7 @@ const EDGE_DEATHS: &str = r#"core.module @test {
     ^exit:
       func.return
   }
-  func.func @projection_one_arm(%condition: core.i1, %child: !ChildRef) -> core.nil {
+  func.func private @projection_one_arm(%condition: core.i1, %child: !ChildRef) -> core.nil {
     ^entry:
       %owner = adt.struct_new(%child) : (!ChildRef) -> !BoxRef
       %loaded = adt.struct_get %owner {field = 0, type = !Box} : !ChildRef
@@ -2498,10 +2520,10 @@ fn value_dying_on_an_edge_into_a_shared_successor_is_rejected() {
   !ChildRef = adt.struct<"Child">
   !Box = adt.struct<"Box",(!ChildRef)>
   !BoxRef = adt.struct<"Box">
-  func.func @sink(%value: !BoxRef {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
+  func.func private @sink(%value: !BoxRef {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
     func.unreachable
   }
-  func.func @shared(%outer: core.i1, %inner: core.i1, %child: !ChildRef) -> core.nil {
+  func.func private @shared(%outer: core.i1, %inner: core.i1, %child: !ChildRef) -> core.nil {
     ^entry:
       %value = adt.struct_new(%child) : (!ChildRef) -> !BoxRef
       cf.cond_br %outer [^inside, ^other]
@@ -2530,16 +2552,16 @@ fn value_dying_on_a_back_edge_to_the_entry_block_is_rejected() {
   !ChildRef = adt.struct<"Child">
   !Box = adt.struct<"Box",(!ChildRef)>
   !BoxRef = adt.struct<"Box">
-  func.func @sink(%value: !BoxRef {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
+  func.func private @sink(%value: !BoxRef {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
     func.unreachable
   }
-  func.func @child() -> !ChildRef {
+  func.func private @child() -> !ChildRef {
     func.unreachable
   }
-  func.func @again() -> core.i1 {
+  func.func private @again() -> core.i1 {
     func.unreachable
   }
-  func.func @restart() -> core.nil {
+  func.func private @restart() -> core.nil {
     ^entry:
       %child = func.call @child() : () -> !ChildRef
       %value = adt.struct_new(%child) : (!ChildRef) -> !BoxRef
@@ -2562,7 +2584,7 @@ fn cfg_accepts_conditional_branch_with_duplicate_successors() {
         r#"core.module @test {
   !R = adt.struct<"R">
   !Layout = adt.struct<"R",(core.i32)>
-  func.func @duplicate_successor(%condition: core.i1 {tribute.ownership = "consumed"}, %value: !R {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
+  func.func private @duplicate_successor(%condition: core.i1 {tribute.ownership = "consumed"}, %value: !R {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
     ^entry:
       cf.cond_br %condition [^exit, ^exit]
     ^exit:
@@ -2595,7 +2617,7 @@ fn enum_rtti_uses_the_same_nested_managed_predicate() {
   !Child = adt.struct<"Child",(core.i32)>
   !ChildRef = adt.struct<"Child">
   !Choice = adt.enum<"Choice",[(), (!ChildRef, core.ptr), (adt.array<core.i8>)]>
-  func.func @some(%child: !ChildRef, %raw: core.ptr) -> !Choice {
+  func.func private @some(%child: !ChildRef, %raw: core.ptr) -> !Choice {
     %choice = adt.variant_new 1(%child, %raw) : (!ChildRef, core.ptr) -> !Choice
     func.return %choice
   }
@@ -2613,7 +2635,7 @@ fn enum_rtti_uses_the_same_nested_managed_predicate() {
 fn unmanaged_physical_and_buffer_types_never_receive_actions() {
     let (ctx, _module, plan) = build(
         r#"core.module @test {
-  func.func @raw(%raw: core.ptr, %code: func.func_sig<() -> core.nil>) -> core.ptr {
+  func.func private @raw(%raw: core.ptr, %code: func.func_sig<() -> core.nil>) -> core.ptr {
     func.return %raw
   }
 }"#,
@@ -2638,7 +2660,7 @@ fn bytes_is_a_managed_reference_with_its_own_units() {
         r#"core.module @test {
   !Leaf = adt.struct<"Leaf",(adt.array<core.i8>)>
   !LeafRef = adt.struct<"Leaf">
-  func.func @wrap(%raw: core.ptr) -> !LeafRef {
+  func.func private @wrap(%raw: core.ptr) -> !LeafRef {
     %bytes = tribute_rt.from_raw %raw : adt.array<core.i8>
     %leaf = adt.struct_new(%bytes) : (adt.array<core.i8>) -> !LeafRef
     func.return %leaf
@@ -2674,7 +2696,7 @@ fn only_explicit_transfers_cross_between_raw_pointers_and_managed_references() {
     // A cast cannot say whether a unit moves, in either direction.
     assert_plan_error_unchanged(
         r#"core.module @test {
-  func.func @receive(%raw: core.ptr) -> adt.array<core.i8> {
+  func.func private @receive(%raw: core.ptr) -> adt.array<core.i8> {
     %bytes = core.unrealized_conversion_cast %raw : core.ptr to adt.array<core.i8>
     func.return %bytes
   }
@@ -2683,7 +2705,7 @@ fn only_explicit_transfers_cross_between_raw_pointers_and_managed_references() {
     );
     assert_plan_error_unchanged(
         r#"core.module @test {
-  func.func @view(%bytes: adt.array<core.i8>) -> core.ptr {
+  func.func private @view(%bytes: adt.array<core.i8>) -> core.ptr {
     %raw = core.unrealized_conversion_cast %bytes : adt.array<core.i8> to core.ptr
     func.return %raw
   }
@@ -2693,7 +2715,7 @@ fn only_explicit_transfers_cross_between_raw_pointers_and_managed_references() {
     // `from_raw` itself takes a raw pointer and produces a managed reference.
     assert_plan_error_unchanged(
         r#"core.module @test {
-  func.func @retype(%bytes: adt.array<core.i8>) -> adt.array<core.i8> {
+  func.func private @retype(%bytes: adt.array<core.i8>) -> adt.array<core.i8> {
     %again = tribute_rt.from_raw %bytes : adt.array<core.i8>
     func.return %again
   }
@@ -2702,7 +2724,7 @@ fn only_explicit_transfers_cross_between_raw_pointers_and_managed_references() {
     );
     assert_plan_error_unchanged(
         r#"core.module @test {
-  func.func @copy(%raw: core.ptr) -> core.ptr {
+  func.func private @copy(%raw: core.ptr) -> core.ptr {
     %same = tribute_rt.from_raw %raw : core.ptr
     func.return %same
   }
@@ -2718,19 +2740,19 @@ fn closure_release_uses_its_compiler_generated_allocation_layout() {
         &mut ctx,
         r#"core.module @test {
   !Closure = closure.closure<func.func_sig<() -> core.nil>>
-  func.func @target(%environment: !Closure) -> core.nil attributes {tribute.calling_convention = "direct"} {
+  func.func private @target(%environment: !Closure) -> core.nil attributes {tribute.calling_convention = "direct"} {
     func.return
   }
-  func.func @trap_evidence_direct(%evidence: core.i32, %environment: !Closure) -> core.nil attributes {tribute.calling_convention = "evidence_direct"} {
+  func.func private @trap_evidence_direct(%evidence: core.i32, %environment: !Closure) -> core.nil attributes {tribute.calling_convention = "evidence_direct"} {
     func.unreachable
   }
-  func.func @trap_cps(%evidence: core.i32, %environment: !Closure) -> core.never attributes {tribute.calling_convention = "cps"} {
+  func.func private @trap_cps(%evidence: core.i32, %environment: !Closure) -> core.never attributes {tribute.calling_convention = "cps"} {
     func.unreachable
   }
-  func.func @consume(%closure: !Closure) -> core.nil {
+  func.func private @consume(%closure: !Closure) -> core.nil {
     func.return
   }
-  func.func @main() -> core.nil {
+  func.func private @main() -> core.nil {
     %closure = closure.new [@target, @trap_evidence_direct, @trap_cps] : !Closure
     func.call @consume(%closure) : (!Closure) -> core.nil
     func.return
@@ -2755,23 +2777,23 @@ fn direct_indirect_return_and_tail_contracts_are_typed() {
         r#"core.module @test {
   !R = adt.struct<"R">
   !Layout = adt.struct<"R",(core.i32)>
-  func.func @ordinary(%value: !R) -> !R {
+  func.func private @ordinary(%value: !R) -> !R {
     func.return %value
   }
-  func.func @observe(%value: !R) -> core.i32 {
+  func.func private @observe(%value: !R) -> core.i32 {
     %seen = adt.struct_get %value {field = 0, type = !Layout} : core.i32
     func.return %seen
   }
-  func.func @caller(%value: !R, %callee: func.func_sig<(!R) -> !R>) -> !R {
+  func.func private @caller(%value: !R, %callee: func.func_sig<(!R) -> !R>) -> !R {
     %seen = func.call @observe(%value) : (!R) -> core.i32
     %direct = func.call @ordinary(%value) : (!R) -> !R
     %indirect = func.call_indirect %callee(%direct) : (!R) -> !R
     func.return %indirect
   }
-  func.func @tail(%value: !R {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
+  func.func private @tail(%value: !R {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
     func.tail_call @sink(%value) : (!R) -> ()
   }
-  func.func @sink(%value: !R {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
+  func.func private @sink(%value: !R {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
     func.unreachable
   }
 }"#,
@@ -2798,15 +2820,15 @@ fn retained_parameter_calls_balance_retains_and_releases() {
         r#"core.module @test {
   !R = adt.struct<"R">
   !Layout = adt.struct<"R",(core.i32)>
-  func.func @keep(%value: !R) -> !R {
+  func.func private @keep(%value: !R) -> !R {
     func.return %value
   }
-  func.func @direct(%value: !R) -> core.i32 {
+  func.func private @direct(%value: !R) -> core.i32 {
     %kept = func.call @keep(%value) : (!R) -> !R
     %seen = adt.struct_get %kept {field = 0, type = !Layout} : core.i32
     func.return %seen
   }
-  func.func @indirect(%value: !R, %callee: func.func_sig<(!R) -> !R>) -> core.i32 {
+  func.func private @indirect(%value: !R, %callee: func.func_sig<(!R) -> !R>) -> core.i32 {
     %kept = func.call_indirect %callee(%value) : (!R) -> !R
     %seen = adt.struct_get %kept {field = 0, type = !Layout} : core.i32
     func.return %seen
@@ -2849,29 +2871,29 @@ fn signature_consumed_contracts_drive_entries_and_call_sites() {
   !R = adt.struct<"R">
   !Layout = adt.struct<"R",(core.i32)>
   !Consuming = func.func_sig<(!R {tribute.ownership = "consumed"}, core.i32 {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"}>
-  func.func @sink(%value: !R {tribute.ownership = "consumed"}, %count: core.i32 {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
+  func.func private @sink(%value: !R {tribute.ownership = "consumed"}, %count: core.i32 {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
     func.unreachable
   }
-  func.func @direct(%value: !R) -> core.i32 {
+  func.func private @direct(%value: !R) -> core.i32 {
     func.call @pair(%value, %value) : (!R, !R) -> ()
     %seen = adt.struct_get %value {field = 0, type = !Layout} : core.i32
     func.return %seen
   }
-  func.func @pair(%left: !R {tribute.ownership = "consumed"}, %right: !R {tribute.ownership = "consumed"}) {
+  func.func private @pair(%left: !R {tribute.ownership = "consumed"}, %right: !R {tribute.ownership = "consumed"}) {
     func.return
   }
-  func.func @indirect(%value: !R, %callee: !Consuming, %count: core.i32) -> core.i32 {
+  func.func private @indirect(%value: !R, %callee: !Consuming, %count: core.i32) -> core.i32 {
     func.call_indirect %callee(%value, %count) : (!R {tribute.ownership = "consumed"}, core.i32 {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"}
     %seen = adt.struct_get %value {field = 0, type = !Layout} : core.i32
     func.return %seen
   }
-  func.func @tail(%value: !R {tribute.ownership = "consumed"}, %callee: !Consuming {tribute.ownership = "consumed"}, %count: core.i32 {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
+  func.func private @tail(%value: !R {tribute.ownership = "consumed"}, %callee: !Consuming {tribute.ownership = "consumed"}, %count: core.i32 {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
     func.tail_call_indirect %callee(%value, %count) : (!R {tribute.ownership = "consumed"}, core.i32 {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"}
   }
-  func.func @duplicate(%value: !R {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
+  func.func private @duplicate(%value: !R {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
     func.tail_call @pair_tail(%value, %value) : (!R, !R) -> ()
   }
-  func.func @pair_tail(%left: !R {tribute.ownership = "consumed"}, %right: !R {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
+  func.func private @pair_tail(%left: !R {tribute.ownership = "consumed"}, %right: !R {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
     func.unreachable
   }
 }"#,
@@ -2919,10 +2941,10 @@ fn proper_tail_edges_without_a_consumed_contract_are_rejected() {
         r#"core.module @test {
   !R = adt.struct<"R">
   !Layout = adt.struct<"R",(core.i32)>
-  func.func @tail(%value: !R {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
+  func.func private @tail(%value: !R {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
     func.tail_call @sink(%value) : (!R) -> ()
   }
-  func.func @sink(%value: !R) -> (), {call_conv = "tail"} {
+  func.func private @sink(%value: !R) -> (), {call_conv = "tail"} {
     func.unreachable
   }
 }"#,
@@ -2933,7 +2955,7 @@ fn proper_tail_edges_without_a_consumed_contract_are_rejected() {
   !R = adt.struct<"R">
   !Layout = adt.struct<"R",(core.i32)>
   !Unmarked = func.func_sig<(!R) -> (), {call_conv = "tail"}>
-  func.func @tail(%value: !R {tribute.ownership = "consumed"}, %callee: !Unmarked {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
+  func.func private @tail(%value: !R {tribute.ownership = "consumed"}, %callee: !Unmarked {tribute.ownership = "consumed"}) -> (), {call_conv = "tail"} {
     func.tail_call_indirect %callee(%value) : (!R) -> (), {call_conv = "tail"}
   }
 }"#,
@@ -2947,7 +2969,7 @@ fn unknown_parameter_ownership_contracts_are_rejected() {
         r#"core.module @test {
   !R = adt.struct<"R">
   !Layout = adt.struct<"R",(core.i32)>
-  func.func @run(%value: !R {tribute.ownership = "borrowed"}) {
+  func.func private @run(%value: !R {tribute.ownership = "borrowed"}) {
     func.return
   }
 }"#,
@@ -2961,8 +2983,8 @@ fn bodyless_c_ffi_borrows_managed_arguments_and_transfers_managed_results() {
         r#"core.module @test {
   !R = adt.struct<"R">
   !Layout = adt.struct<"R",(core.i32)>
-  func.func @foreign(%value: !R) -> !R attributes {abi = "C"}
-  func.func @caller(%value: !R) -> !R {
+  func.func private @foreign(%value: !R) -> !R attributes {abi = "C"}
+  func.func private @caller(%value: !R) -> !R {
     %result = func.call @foreign(%value) : (!R) -> !R
     func.return %result
   }
@@ -2980,7 +3002,7 @@ fn stale_identity_unsupported_regions_and_malformed_calls_fail_unchanged() {
         r#"core.module @test {
   !R = adt.struct<"R">
   !Layout = adt.struct<"R",(core.i32)>
-  func.func @f(%value: !R, %cond: core.i1) -> !R {
+  func.func private @f(%value: !R, %cond: core.i1) -> !R {
     %x = scf.if %cond -> (!R) {
       scf.yield %value
     } else {
@@ -2992,7 +3014,7 @@ fn stale_identity_unsupported_regions_and_malformed_calls_fail_unchanged() {
         r#"core.module @test {
   !R = adt.struct<"R">
   !Layout = adt.struct<"R",(core.i32)>
-  func.func @f(%value: !R, %callee: func.func_sig<(!R) -> !R>) -> !R {
+  func.func private @f(%value: !R, %callee: func.func_sig<(!R) -> !R>) -> !R {
     %x = func.call_indirect %callee() : (!R) -> !R
     func.return %x
   }
@@ -3000,12 +3022,12 @@ fn stale_identity_unsupported_regions_and_malformed_calls_fail_unchanged() {
         r#"core.module @test {
   !R = adt.struct<"R">
   !Layout = adt.struct<"R",(core.i32)>
-  func.func @foreign(%value: !R) -> !R
+  func.func private @foreign(%value: !R) -> !R
 }"#,
         r#"core.module @test {
   !R = adt.struct<"R">
   !Layout = adt.struct<"R",(core.i32)>
-  func.func @f(%raw: core.ptr) -> !R {
+  func.func private @f(%raw: core.ptr) -> !R {
     %value = core.unrealized_conversion_cast %raw : core.ptr to !R
     func.return %value
   }
@@ -3013,7 +3035,7 @@ fn stale_identity_unsupported_regions_and_malformed_calls_fail_unchanged() {
         r#"core.module @test {
   !R = adt.struct<"R">
   !Layout = adt.struct<"R",(core.i32)>
-  func.func @f(%value: !R) -> !R {
+  func.func private @f(%value: !R) -> !R {
     %result = func.call @missing(%value) : (!R) -> !R
     func.return %result
   }
@@ -3024,7 +3046,7 @@ fn stale_identity_unsupported_regions_and_malformed_calls_fail_unchanged() {
   !BRef = adt.struct<"B">
   !B = adt.struct<"B",(core.i32)>
   !Env = adt.struct<"Env",(!ARef)>
-  func.func @f(%value: !BRef) -> core.nil {
+  func.func private @f(%value: !BRef) -> core.nil {
     %env = adt.struct_new(%value) : (!BRef) -> !Env
     func.return
   }
@@ -3032,7 +3054,7 @@ fn stale_identity_unsupported_regions_and_malformed_calls_fail_unchanged() {
         r#"core.module @test {
   !R = adt.struct<"R">
   !Layout = adt.struct<"R",(core.i32)>
-  func.func @f(%value: !R) -> !R {
+  func.func private @f(%value: !R) -> !R {
     ^entry:
       cf.br [^next]
     ^next(%next: !R):
@@ -3042,7 +3064,7 @@ fn stale_identity_unsupported_regions_and_malformed_calls_fail_unchanged() {
         r#"core.module @test {
   !R = adt.struct<"R">
   !Layout = adt.struct<"R",(core.i32)>
-  func.func @f(%value: !R) -> !R {
+  func.func private @f(%value: !R) -> !R {
     func.return
   }
 }"#,
@@ -3060,7 +3082,7 @@ fn unused_frame_alias_with_missing_nominal_result_is_not_a_live_ownership_root()
         &mut ctx,
         r#"core.module @test {
   !DeadFrame = adt.struct<"ContinuationFrame",(core.i32)>
-  func.func @live() -> core.nil { func.return }
+  func.func private @live() -> core.nil { func.return }
 }"#,
     );
 
@@ -3079,7 +3101,7 @@ fn reachable_recursive_nominal_layout_is_validated_once() {
         r#"core.module @test {
   !CursorRef = adt.struct<"Cursor">
   !Cursor = adt.struct<"Cursor",(!CursorRef)>
-  func.func @make(%next: !CursorRef) -> !CursorRef {
+  func.func private @make(%next: !CursorRef) -> !CursorRef {
     %cursor = adt.struct_new(%next) : (!CursorRef) -> !CursorRef
     func.return %cursor
   }
@@ -3098,7 +3120,7 @@ fn nominal_layout_lookup_ignores_unreachable_interner_entries() {
         r#"core.module @test {
   !R = adt.struct<"R">
   !Layout = adt.struct<"R",(core.i32)>
-  func.func @f(%value: !R) -> !R { func.return %value }
+  func.func private @f(%value: !R) -> !R { func.return %value }
 }"#,
     );
     // A layout of the same name under another key, such as one a layout
@@ -3134,7 +3156,7 @@ fn plan_order_is_deterministic_and_duplicate_actions_fail_validation() {
         r#"core.module @test {
   !R = adt.struct<"R">
   !Layout = adt.struct<"R",(core.i32)>
-  func.func @f(%value: !R) -> !R { func.return %value }
+  func.func private @f(%value: !R) -> !R { func.return %value }
 }"#,
     );
     let second = production_plan(&ctx, module).unwrap();
@@ -3167,12 +3189,12 @@ fn stale_plan_and_ambiguous_rtti_rewrites_fail_without_mutation() {
   !A = adt.struct<"A",(core.i32)>
   !B = adt.struct<"B",(core.i32)>
   !R = adt.struct<"A">
-  func.func @make(%x: core.i32, %value: !R, %raw: core.ptr) -> !R {
+  func.func private @make(%x: core.i32, %value: !R, %raw: core.ptr) -> !R {
     %a = adt.struct_new(%x) : (core.i32) -> !R
     %b = adt.struct_new(%x) : (core.i32) -> !B
     func.return %a
   }
-  func.func @other(%value: !R) -> !R { func.return %value }
+  func.func private @other(%value: !R) -> !R { func.return %value }
 }"#,
     );
     let before = module.op().display(&ctx).to_string();
@@ -3228,8 +3250,8 @@ fn stale_plan_and_ambiguous_rtti_rewrites_fail_without_mutation() {
 fn plan_revalidation_requires_the_exact_reachable_function_set() {
     let (mut ctx, module, plan) = build(
         r#"core.module @test {
-  func.func @first() -> core.nil { func.return }
-  func.func @second() -> core.nil { func.return }
+  func.func private @first() -> core.nil { func.return }
+  func.func private @second() -> core.nil { func.return }
 }"#,
     );
 
@@ -3261,7 +3283,7 @@ fn closure_rtti_declaration_follows_the_native_closure_layout() {
         r#"core.module @test {
   !Base = adt.struct<(tribute_rt.convention_table_ref), {layout = "closure"}>
   !Closure = adt.struct<(tribute_rt.convention_table_ref, tribute_rt.anyref), {closure_base = !Base, layout = "closure_captures"}>
-  func.func @make(%code: core.i32, %env: tribute_rt.anyref) -> !Closure {
+  func.func private @make(%code: core.i32, %env: tribute_rt.anyref) -> !Closure {
     %closure = adt.struct_new(%code, %env) : (core.i32, tribute_rt.anyref) -> !Closure
     func.return %closure
   }
@@ -3300,7 +3322,7 @@ fn rtti_identity_never_falls_back_to_same_name_or_shape() {
   !Exact = adt.struct<"R",(core.i32)>
   !SameNameShape = adt.struct<"R",(core.i32), {test.identity = 1}>
   !Stale = adt.struct<"Stale",(core.i32)>
-  func.func @make(%x: core.i32) -> !Exact {
+  func.func private @make(%x: core.i32) -> !Exact {
     %value = adt.struct_new(%x) : (core.i32) -> !Exact
     func.return %value
   }
@@ -3343,16 +3365,16 @@ fn nested_same_named_functions_are_distinct_qualified_definitions() {
     let (_, _, plan) = build(
         r#"core.module @test {
   core.module @left {
-    func.func @helper(%value: core.i32) -> core.i32 {
+    func.func private @helper(%value: core.i32) -> core.i32 {
       func.return %value
     }
   }
   core.module @right {
-    func.func @helper(%value: core.i32) -> core.i32 {
+    func.func private @helper(%value: core.i32) -> core.i32 {
       func.return %value
     }
   }
-  func.func @main(%value: core.i32) -> core.i32 {
+  func.func private @main(%value: core.i32) -> core.i32 {
     %left = func.call @left::@helper(%value) : (core.i32) -> core.i32
     %right = func.call @right::@helper(%left) : (core.i32) -> core.i32
     func.return %right
@@ -3366,15 +3388,15 @@ fn nested_same_named_functions_are_distinct_qualified_definitions() {
 fn nested_callers_use_the_contract_of_the_callee_their_module_names() {
     let (_, _, plan) = build(
         r#"core.module @test {
-  func.func @observe(%value: adt.struct<"R">) -> core.i32 {
+  func.func private @observe(%value: adt.struct<"R">) -> core.i32 {
     %seen = adt.struct_get %value {field = 0, type = adt.struct<"R",(core.i32)>} : core.i32
     func.return %seen
   }
   core.module @inner {
-    func.func @observe(%value: adt.struct<"R">) -> adt.struct<"R"> {
+    func.func private @observe(%value: adt.struct<"R">) -> adt.struct<"R"> {
       func.return %value
     }
-    func.func @caller(%value: adt.struct<"R">) -> adt.struct<"R"> {
+    func.func private @caller(%value: adt.struct<"R">) -> adt.struct<"R"> {
       %kept = func.call @observe(%value) : (adt.struct<"R">) -> adt.struct<"R">
       func.return %kept
     }
@@ -3399,25 +3421,25 @@ const ARRAYS: &str = r#"core.module @test {
   !NodeRef = adt.struct<"Node">
   !Nodes = adt.array<!NodeRef>
   !Ints = adt.array<core.i32>
-  func.func @pair(%a: !NodeRef, %b: !NodeRef) -> !Nodes {
+  func.func private @pair(%a: !NodeRef, %b: !NodeRef) -> !Nodes {
     %pair = adt.array_of %a, %b {type = !Nodes} : !Nodes
     func.return %pair
   }
-  func.func @first(%nodes: !Nodes) -> core.i32 {
+  func.func private @first(%nodes: !Nodes) -> core.i32 {
     %at = arith.constant 0 : core.index
     %node = adt.array_get %nodes, %at : !NodeRef
     %value = adt.struct_get %node {field = 0, type = !Node} : core.i32
     func.return %value
   }
-  func.func @insert(%nodes: !Nodes, %at: core.index, %node: !NodeRef) -> !Nodes {
+  func.func private @insert(%nodes: !Nodes, %at: core.index, %node: !NodeRef) -> !Nodes {
     %inserted = adt.array_splice %nodes[%at, %at](%node) attributes {type = !Nodes} : !Nodes
     func.return %inserted
   }
-  func.func @fill(%node: !NodeRef, %count: core.index) -> !Nodes {
+  func.func private @fill(%node: !NodeRef, %count: core.index) -> !Nodes {
     %filled = adt.array_new %count, %node {type = !Nodes} : !Nodes
     func.return %filled
   }
-  func.func @ints(%value: core.i32) -> !Ints {
+  func.func private @ints(%value: core.i32) -> !Ints {
     %ints = adt.array_of %value {type = !Ints} : !Ints
     func.return %ints
   }
@@ -3482,13 +3504,13 @@ fn an_array_update_builds_a_new_array_and_leaves_reads_borrowed() {
   !Node = adt.struct<"Node",(core.i32)>
   !NodeRef = adt.struct<"Node">
   !Nodes = adt.array<!NodeRef>
-  func.func @first(%nodes: !Nodes) -> core.i32 {
+  func.func private @first(%nodes: !Nodes) -> core.i32 {
     %at = arith.constant 0 : core.index
     %node = adt.array_get %nodes, %at : !NodeRef
     %value = adt.struct_get %node {field = 0, type = !Node} : core.i32
     func.return %value
   }
-  func.func @replace(%nodes: !Nodes, %at: core.index, %node: !NodeRef) -> !Nodes {
+  func.func private @replace(%nodes: !Nodes, %at: core.index, %node: !NodeRef) -> !Nodes {
     %replaced = adt.array_set %nodes[%at] = %node : !Nodes
     func.return %replaced
   }
@@ -3518,7 +3540,7 @@ fn malformed_array_operations_are_rejected() {
   !OtherRef = adt.struct<"Other">
   !Nodes = adt.array<!NodeRef>
   !Others = adt.array<!OtherRef>
-  func.func @f(%nodes: !Nodes, %others: !Others, %other: !OtherRef, %at: core.index) -> core.nil {{
+  func.func private @f(%nodes: !Nodes, %others: !Others, %other: !OtherRef, %at: core.index) -> core.nil {{
     {body}
     func.return
   }}

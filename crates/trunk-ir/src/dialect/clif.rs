@@ -101,6 +101,7 @@ mod clif {
     /// - **Convention:** the machine calling convention is the signature's
     ///   `call_conv`, whatever the visibility (`design/ir.md`,
     ///   "`clif.func_sig` 네이티브 호출 계약").
+    #[verify]
     #[asm_format(sym_visibility symbol(sym_name) signature(r#type, body) attr_dict region(body))]
     #[flags(IsolatedFromAbove)]
     fn func<S: FuncSig>(
@@ -612,6 +613,18 @@ pub fn func_sig_with_attrs(
     FuncSig(ty)
 }
 
+impl crate::ops::Verify for Func {
+    /// A declaration is `private`.
+    fn verify(&self, ctx: &crate::IrContext) -> Result<(), crate::ops::VerificationError> {
+        if !ctx.op_has_regions(self.op_ref())
+            && self.sym_visibility(ctx) == SymbolVisibility::Public
+        {
+            return Err("a declaration must be `private`".into());
+        }
+        Ok(())
+    }
+}
+
 impl crate::ops::Verify for CallIndirect {
     /// Results match the signature's result list, or its projection without
     /// zero-width `core.nil` slots, which the emitter does not materialize.
@@ -974,6 +987,28 @@ mod tests {
     }
 
     #[test]
+    fn a_declaration_must_be_private() {
+        let verify = |input: &str| {
+            let mut ctx = crate::IrContext::new();
+            let module = parse_test_module(&mut ctx, input);
+            crate::validation::validate_operation_verifiers(&ctx, module).to_string()
+        };
+        assert_eq!(
+            verify("core.module @test { clif.func private @f(%x: core.i32) }"),
+            "validation passed"
+        );
+        let errors = verify("core.module @test { clif.func @f(%x: core.i32) }");
+        assert!(
+            errors.contains("a declaration must be `private`"),
+            "{errors}"
+        );
+        assert_eq!(
+            verify("core.module @test { clif.func @f() { clif.return } }"),
+            "validation passed"
+        );
+    }
+
+    #[test]
     fn integer_folds_materialize_clif_constants() {
         let mut ctx = crate::IrContext::new();
         let module = parse_test_module(
@@ -1209,7 +1244,7 @@ mod tests {
     #[test]
     fn func_writes_its_signature_in_the_function_form() {
         let source = r#"core.module @test {
-  clif.func @external(%arg0: core.i32) -> core.i32 attributes {abi = "C"}
+  clif.func private @external(%arg0: core.i32) -> core.i32
   clif.func @pair(%0: core.i32) -> (core.i32, core.i64), {call_conv = "tail"} {
       %1 = clif.iconst 1 : core.i64
       clif.return %0, %1

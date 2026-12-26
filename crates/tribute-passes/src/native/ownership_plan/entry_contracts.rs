@@ -77,7 +77,11 @@ fn compute_entry_contracts(
             }
             CallableBody::Definition { entry, .. } => entry,
         };
-        let ineligible = recursive.contains(&op) || ctx.op_attrs(op).contains_key("abi");
+        // A caller outside the module does not follow an inferred contract.
+        let public = func::Func::from_op(ctx, op).is_ok_and(|function| {
+            function.sym_visibility(ctx) == trunk_ir::attr_kind::SymbolVisibility::Public
+        });
+        let ineligible = recursive.contains(&op) || public;
         let signature = ctx
             .op_attrs(op)
             .get_type("type")

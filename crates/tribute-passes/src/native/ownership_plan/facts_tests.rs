@@ -15,11 +15,11 @@ const BORROW_FIXTURE: &str = r#"core.module @test {
   !ChildRef = adt.struct<"Child">
   !Box = adt.struct<"Box",(!ChildRef)>
   !BoxRef = adt.struct<"Box">
-  func.func @observe(%child: !ChildRef) -> core.i32 {
+  func.func private @observe(%child: !ChildRef) -> core.i32 {
     %value = adt.struct_get %child {field = 0, type = !Child} : core.i32
     func.return %value
   }
-  func.func @load(%owner: !BoxRef) -> core.i32 {
+  func.func private @load(%owner: !BoxRef) -> core.i32 {
     %child = adt.struct_get %owner {field = 0, type = !Box} : !ChildRef
     %value = func.call @observe(%child) : (!ChildRef) -> core.i32
     func.return %value
@@ -31,7 +31,7 @@ const CAST_FIXTURE: &str = r#"core.module @test {
   !ChildRef = adt.struct<"Child">
   !Choice = adt.enum<"Choice",[(!ChildRef)]>
   !ChoiceRef = adt.enum<"Choice">
-  func.func @load(%choice: !ChoiceRef) -> !ChildRef {
+  func.func private @load(%choice: !ChoiceRef) -> !ChildRef {
     %erased = core.unrealized_conversion_cast %choice : !ChoiceRef to tribute_rt.anyref
     %restored = core.unrealized_conversion_cast %erased : tribute_rt.anyref to !ChoiceRef
     %child = adt.variant_get %restored {type = !Choice, tag = 0, field = 0} : !ChildRef
@@ -112,12 +112,12 @@ fn entry_contract_views_share_one_proof_and_keep_declared_borrows() {
         r#"core.module @test {
   !R = adt.struct<"R">
   !Layout = adt.struct<"R",(core.i32)>
-  func.func @foreign(%value: !R) -> core.i32 attributes {abi = "C"}
-  func.func @observe(%value: !R) -> core.i32 {
+  func.func private @foreign(%value: !R) -> core.i32 attributes {abi = "C"}
+  func.func private @observe(%value: !R) -> core.i32 {
     %result = func.call @foreign(%value) : (!R) -> core.i32
     func.return %result
   }
-  func.func @escape(%value: !R) -> !R {
+  func.func private @escape(%value: !R) -> !R {
     func.return %value
   }
 }"#,
@@ -255,7 +255,7 @@ fn malformed_projection_fails_closed_without_publishing_facts() {
         r#"core.module @test {
   !Child = adt.struct<"Child",(core.i32)>
   !ChildRef = adt.struct<"Child">
-  func.func @load(%child: !ChildRef) -> core.i32 {
+  func.func private @load(%child: !ChildRef) -> core.i32 {
     %value = adt.struct_get %child {field = 1, type = !Child} : core.i32
     func.return %value
   }
@@ -289,7 +289,7 @@ fn nested_functions_depend_on_the_outermost_module_facts() {
         &mut ctx,
         r#"core.module @outer {
   core.module @inner {
-    func.func @load(%value: core.i32) -> core.i32 {
+    func.func private @load(%value: core.i32) -> core.i32 {
       func.return %value
     }
   }

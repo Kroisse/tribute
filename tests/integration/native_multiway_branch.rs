@@ -50,7 +50,7 @@ fn selection_module(selection: &Selection<'_>) -> String {
     let mut text = String::from("core.module @test {\n");
     writeln!(
         text,
-        r#"  clif.func @select(%index: {index_ty}) -> core.i32 {{
+        r#"  clif.func private @select(%index: {index_ty}) -> core.i32 {{
     ^entry:
       {operation} %index, ^default [{arms}]
     ^default:

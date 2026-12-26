@@ -766,8 +766,8 @@ mod tests {
         let input = r#"core.module @test {
   !marker = adt.struct<"std::runtime::evidence::Marker">
   !evidence = adt.array<!marker>
-  func.func @plain_external() -> core.i32
-  func.func @evidence_external(%ev: !evidence) -> !marker
+  func.func private @plain_external() -> core.i32
+  func.func private @evidence_external(%ev: !evidence) -> !marker
   func.func @body(%ev: !evidence, %prompt: core.i32) -> core.never {
     ability.handle_dispatch %ev, %prompt [] {
       ^body(%inner: !evidence):
@@ -782,11 +782,12 @@ mod tests {
 
         let resolved = module.op().display(&ctx).to_string();
         assert!(
-            resolved.contains("func.func @plain_external() -> core.i32\n"),
+            resolved.contains("func.func private @plain_external() -> core.i32\n"),
             "plain external declaration changed or disappeared:\n{resolved}"
         );
         assert!(
-            resolved.contains("func.func @evidence_external(%arg0: !evidence) -> !marker\n"),
+            resolved
+                .contains("func.func private @evidence_external(%arg0: !evidence) -> !marker\n"),
             "evidence-bearing external declaration changed or disappeared:\n{resolved}"
         );
         let body = module

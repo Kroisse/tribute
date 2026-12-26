@@ -253,13 +253,13 @@ mod tests {
     fn lowers_each_operation_to_one_array_operation() {
         let output = lower(
             r#"core.module @test {
-  func.func @"std::runtime::Slots::empty$Nat"() -> adt.array<core.i32> attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::runtime::Slots::empty"}
-  func.func @"std::runtime::Slots::len$Nat"(%s: adt.array<core.i32>) -> core.i32 attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::runtime::Slots::len"}
-  func.func @"std::runtime::Slots::get$Nat"(%s: adt.array<core.i32>, %at: core.i32) -> core.i32 attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::runtime::Slots::get"}
-  func.func @"std::runtime::Slots::insert$Nat"(%s: adt.array<core.i32>, %at: core.i32, %v: core.i32) -> adt.array<core.i32> attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::runtime::Slots::insert"}
-  func.func @"std::runtime::Slots::remove$Nat"(%s: adt.array<core.i32>, %at: core.i32) -> adt.array<core.i32> attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::runtime::Slots::remove"}
-  func.func @"std::runtime::Slots::replace$Nat"(%s: adt.array<core.i32>, %at: core.i32, %v: core.i32) -> adt.array<core.i32> attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::runtime::Slots::replace"}
-  func.func @"std::runtime::Slots::empty"() -> adt.array<tribute_rt.anyref> attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::runtime::Slots::empty"}
+  func.func private @"std::runtime::Slots::empty$Nat"() -> adt.array<core.i32> attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::runtime::Slots::empty"}
+  func.func private @"std::runtime::Slots::len$Nat"(%s: adt.array<core.i32>) -> core.i32 attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::runtime::Slots::len"}
+  func.func private @"std::runtime::Slots::get$Nat"(%s: adt.array<core.i32>, %at: core.i32) -> core.i32 attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::runtime::Slots::get"}
+  func.func private @"std::runtime::Slots::insert$Nat"(%s: adt.array<core.i32>, %at: core.i32, %v: core.i32) -> adt.array<core.i32> attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::runtime::Slots::insert"}
+  func.func private @"std::runtime::Slots::remove$Nat"(%s: adt.array<core.i32>, %at: core.i32) -> adt.array<core.i32> attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::runtime::Slots::remove"}
+  func.func private @"std::runtime::Slots::replace$Nat"(%s: adt.array<core.i32>, %at: core.i32, %v: core.i32) -> adt.array<core.i32> attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::runtime::Slots::replace"}
+  func.func private @"std::runtime::Slots::empty"() -> adt.array<tribute_rt.anyref> attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::runtime::Slots::empty"}
   func.func @run(%at: core.i32, %v: core.i32) -> core.i32 {
     %0 = func.call @"std::runtime::Slots::empty$Nat"() : () -> adt.array<core.i32>
     %1 = func.call @"std::runtime::Slots::insert$Nat"(%0, %at, %v) : (adt.array<core.i32>, core.i32, core.i32) -> adt.array<core.i32>
@@ -297,8 +297,8 @@ mod tests {
     fn lowers_byte_array_reads_to_widened_array_reads() {
         let output = lower(
             r#"core.module @test {
-  func.func @"std::runtime::ByteArray::len"(%b: adt.array<core.i8>) -> core.i32 attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::runtime::ByteArray::len"}
-  func.func @"std::runtime::ByteArray::get"(%b: adt.array<core.i8>, %at: core.i32) -> core.i32 attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::runtime::ByteArray::get"}
+  func.func private @"std::runtime::ByteArray::len"(%b: adt.array<core.i8>) -> core.i32 attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::runtime::ByteArray::len"}
+  func.func private @"std::runtime::ByteArray::get"(%b: adt.array<core.i8>, %at: core.i32) -> core.i32 attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::runtime::ByteArray::get"}
   func.func @run(%b: adt.array<core.i8>, %at: core.i32) -> core.i32 {
     %0 = func.call @"std::runtime::ByteArray::len"(%b) : (adt.array<core.i8>) -> core.i32
     %1 = func.call @"std::runtime::ByteArray::get"(%b, %at) : (adt.array<core.i8>, core.i32) -> core.i32
@@ -340,7 +340,7 @@ mod tests {
         let module = parse_test_module(
             &mut ctx,
             r#"core.module @test {
-  func.func @"std::runtime::Slots::len$Nat"(%s: adt.array<core.i32>) -> core.i32 attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::runtime::Slots::len"}
+  func.func private @"std::runtime::Slots::len$Nat"(%s: adt.array<core.i32>) -> core.i32 attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::runtime::Slots::len"}
   func.func @run(%s: adt.array<core.i32>) -> core.i32 {
     %0 = func.call @"std::runtime::Slots::len$Nat"(%s) : (adt.array<core.i32>) -> core.i32
     %f = func.constant @"std::runtime::Slots::len$Nat" : (adt.array<core.i32>) -> core.i32
@@ -363,7 +363,7 @@ mod tests {
         let module = parse_test_module(
             &mut ctx,
             r#"core.module @test {
-  func.func @"std::runtime::Slots::len$Nat"(%s: adt.array<core.i32>) -> core.i32 attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::runtime::Slots::len"}
+  func.func private @"std::runtime::Slots::len$Nat"(%s: adt.array<core.i32>) -> core.i32 attributes {abi = "intrinsic", tribute.compiler_intrinsic = "std::runtime::Slots::len"}
   func.func @run(%s: adt.array<core.i32>, %n: core.i32) -> core.i32 {
     %0 = func.call @"std::runtime::Slots::len$Nat"(%s) : (adt.array<core.i32>) -> core.i32
     %1 = func.call @"std::runtime::Slots::len$Nat"(%s, %n) : (adt.array<core.i32>, core.i32) -> core.i32
