@@ -386,52 +386,14 @@ ability Display {
 
 ---
 
-## WasmGC 구현
+## 구현
 
-### Bytes
-
-```wasm
-;; ByteArray는 원소가 i8인 일반 GC 배열이다. 예약 GC 타입 index를 받지 않는다.
-(type $byte_array (array (mut i8)))
-
-;; Bytes는 표현 struct Bytes::Repr의 GC 타입이며, 다른 사용자 struct와
-;; 같은 structural GC 타입이다.
-(type $bytes (sub $described (struct
-  (field $descriptor i32)
-  (field $data (ref $byte_array))
-  (field $start i32)
-  (field $len i32))))
-```
-
-위의 `$bytes`는 `Bytes` 값이 box에 담길 때의 GC 타입이다.
+`Bytes`의 값은 표현 struct `Bytes::Repr`의 값이고 `String`은 prelude의 enum이다.
+둘 다 다른 struct와 enum처럼 일반 ADT layout을 쓰며 compiler 소유 builtin layout이
+아니다. Byte 배열 객체의 배치는 [rc.md](rc.md#bytes)가 정한다.
 [표현 선택](abi-boundary.md#표현-선택)이 `Bytes`를 unboxed로 고르면 `Bytes` 값은
 `data`, `start`, `len` 세 값으로 쪼개지고, 다른 struct의 필드로는 그 세 필드가 바깥
-GC struct에 inline으로 놓인다. 아래 `String`의 `Leaf`도 그렇다.
-
-원소가 scalar인 배열은 erased `arrayref`가 되지 않으므로
-([GC 타입 표현](wasm-backend.md#structural-gc-타입과-descriptor-필드)) byte를
-읽는 곳은 cast 없이 `array.get_u`로 읽는다.
-
-### String (Rope)
-
-```wasm
-;; The ordinary WasmGC representation of the prelude String enum.
-;; Concrete indices are assigned with the other ADT types; they are not
-;; reserved builtin indices.
-(type $string (sub (struct)))
-
-;; Leaf: UTF-8 bytes. Shown with Bytes boxed; when Bytes is unboxed, the
-;; Leaf holds (field $data (ref $byte_array)) (field $start i32)
-;; (field $len i32) inline instead of a reference to $bytes.
-(type $string_leaf (sub $string (struct
-  (field $bytes (ref $bytes)))))
-
-;; Branch: two children + cached length
-(type $string_branch (sub $string (struct
-  (field $left (ref $string))
-  (field $right (ref $string))
-  (field $len i32))))
-```
+object에 inline으로 놓인다. `String`의 `Leaf`도 그렇다.
 
 ### Constant lowering
 
@@ -449,36 +411,24 @@ b"..."  ->  Repr { data: adt.array_const(bytes), start: 0, len }
 ```
 
 같은 상수를 두 번 평가한 결과가 같은 객체인지는 정하지 않는다. 표현은 의미에 드러나지
-않으므로([runtime-types.md](runtime-types.md#표현은-의미에-드러나지-않는다)) 두
-target의 선택은 서로 달라도 된다. Target은 배열 상수를 다음처럼 만든다.
+않으므로([runtime-types.md](runtime-types.md#표현은-의미에-드러나지-않는다)) 이는
+target의 선택이다. Native는 literal마다 [정적 객체](rc.md#정적-객체) 하나를 data에
+두고, 평가할 때마다 그 객체를 retain한다. 할당과 byte 복사가 없다.
 
-- Native는 literal마다 [정적 객체](rc.md#정적-객체) 하나를 data에 두고, 평가할
-  때마다 그 객체를 retain한다. 할당과 byte 복사가 없다.
-- Wasm은 평가할 때마다 passive data segment에서 `array.new_data`로 새 배열을
-  만든다. `array.new_data`는 상수식이 아니므로 global 초기화식으로 쓸 수 없다.
-
-`Bytes` 표현 struct 값의 표현은 두 target 모두
+`Bytes` 표현 struct 값의 표현은
 [표현 선택](abi-boundary.md#표현-선택)이 정하며, box에 담길 때만 평가마다
 할당한다. 배열 상수는 배열이므로 표현 선택이 box에 담고, target lowering이
 [boxed 값의 `adt.array_const`](tribute-dialects.md#표현-선택-뒤의-형태)를 상수로 내린다.
-Wasm에서 모든 `adt.array_const`는 같은 passive data-segment index 공간을
-사용하며, 동일한 payload는 `String`과 `Bytes` 리터럴 사이에서도 data segment를
-재사용할 수 있다. Constant lowering은 자신이 참조하는 data segment를 같은 단계에서
-모듈에 선언한다([모듈 수준 자원의 선언][wasm-resources]). `String::Leaf` 생성은 target의
+`String::Leaf` 생성은 target의
 일반 enum/variant lowering보다 먼저 일어나고, 그 이후에는 source에서 작성한
 `.Leaf(bytes)`와 똑같은 ADT 경로를 따른다.
 
-[wasm-resources]: wasm-backend.md#모듈-수준-자원의-선언
-
-Native와 Wasm 모두 이 의미적 경계를 공유한다. Public I/O wrapper도 canonical
+Public I/O wrapper도 canonical
 `String`을 받아 명시적으로 `Bytes`로 변환한 뒤 target I/O operation에 전달한다.
 
 ### Rune
 
-```wasm
-;; Rune = i32 (unboxed)
-;; 함수 인자/반환은 그냥 i32로 전달
-```
+`Rune`은 unboxed 32비트 정수이며, 함수 인자와 반환에서도 그 값으로 전달한다.
 
 ---
 
@@ -492,7 +442,7 @@ Native와 Wasm 모두 이 의미적 경계를 공유한다. Public I/O wrapper�
 | String 인코딩 | UTF-8 |
 | String 구조 | Rope |
 | Bytes 표현 | primitive 타입, 표현은 byte 배열 위의 `Bytes::Repr { data, start, len }` |
-| Bytes 리터럴 | native는 정적 byte 배열 객체, Wasm은 평가마다 `array.new_data` |
+| Bytes 리터럴 | 정적 byte 배열 객체 |
 | Rune 표현 | u32 |
 | 인코딩 변환 | 명시적 |
 | `"..."` 리터럴 타입 | String |

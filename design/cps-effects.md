@@ -886,10 +886,10 @@ logical `ability.*` dispatch 표면만 남는다. `lower_continuation_frames`가
 `closure.new`, `closure.entry`, `closure.unpack`과 `closure.closure` type은
 target ABI validation까지 유지한다. `lower_ability_call`,
 `resolve_evidence`, `lower_handle_dispatch`가 `ability.*`를 `effect.*`까지 낮춘 뒤,
-target pipeline의 closure storage finalization과 Native/Wasm evidence pass가
+target pipeline의 closure storage finalization과 evidence pass가
 backend ABI로 제거한다.
 Shared evidence resolution은 lookup/extend용 가짜 함수 정의를 만들지 않는다.
-Native extern 선언과 Wasm helper 구현은 각 target evidence pass가 생성한다.
+Target이 필요로 하는 extern 선언은 target evidence pass가 생성한다.
 Backend-ready Tribute boundary는 남은 `tribute_control.*`, `ability.*`,
 `effect.*`를 각각 독립적으로 거부한다.
 
@@ -1059,19 +1059,17 @@ convention은 `Cps`이고 environment 위치는 둘 다 1이다. 이미 낮춘 c
    `(Evidence, Environment, Resume, Prompt, AbilityId, OperationIndex, Payload)`
    입력과 빈 결과 목록을 갖는다.
    Native는 canonical shared signature에 기존 Native 변환을 적용하여
-   `(ptr, ptr, ptr, i32, i32, i32, ptr) -> ()`를 얻는다. Wasm은 대상의 canonical
-   evidence 저장 타입, closure base 타입, 세 i32와 payload 타입을 사용한다.
+   `(ptr, ptr, ptr, i32, i32, i32, ptr) -> ()`를 얻는다.
    Environment는 dispatch closure 자신이므로 Environment와 Resume 입력은 모두
-   closure base이며 일반 `wasm.structref`로 대체하지 않는다. 기존 대상 타입 변환은
-   정확한 공통 closure 저장 타입을 이 base로 변환한다.
+   closure base다. 대상 타입 변환은 정확한 공통 closure 저장 타입을 이 base로
+   변환한다.
 
 Evidence 배열 참조와 두 closure 입력은 canonical 타입 동일성을 그대로 요구한다.
-다른 배열 표기는 evidence 배열이 아니며, 일반 `wasm.structref`는 공통 closure
-layout이 아니다. Payload 슬롯만 [물리적 참조 할당 가능성](wasm-backend.md)을
-받아들인다. Payload packing의 `anyref` upcast가 no-op이면 concrete 참조가 남으므로,
-등록된 struct·array 참조, `heap.box` 표기, 소거된 ADT 표기가 `anyref` 슬롯을
-만족한다. 고정 ABI의 입력 개수와 순서, 그리고 `answer_type`에서 독립적으로
-구성되는 signature는 이 완화와 무관하게 유지한다.
+다른 배열 표기는 evidence 배열이 아니다. Payload 슬롯만 다른 표기를 받아들인다.
+Payload packing의 `anyref` upcast가 no-op이면 concrete 참조가 남으므로,
+`heap.box` 표기와 소거된 ADT 표기가 `anyref` 슬롯을 만족한다. 고정 ABI의 입력
+개수와 순서, 그리고 `answer_type`에서 독립적으로 구성되는 signature는 이 완화와
+무관하게 유지한다.
 
 의미 계약은 closure 타입 소거와 physicalization 변경 전에 검증한다. 최종 target
 lowering은 실제 operand와 독립적으로 고정 signature를 구성하고 operand를 대조한다.
@@ -1174,7 +1172,7 @@ Root 계약이 허용한 general effect는 wrapper가 delimiter 안에 설치한
 처리한다. 그 handle 뒤에 남는 row가 delimiter의 성립 조건을 만족해야 한다.
 
 그래서 root마다 worker는 정확히 하나이고, wrapper는 export 규약을 보존하지 않는다.
-Native entrypoint와 Wasm `_start`는 source calling convention을 읽지 않는다.
+Native entrypoint는 source calling convention을 읽지 않는다.
 
 ### `handle`: evidence extension + handler closures
 
@@ -1240,7 +1238,7 @@ CPS legalization은 선택을 계산하거나 바꾸지 않고 만든 호출로 
 
 Marker와 Evidence는
 [compiler 소유 runtime 모듈](modules.md#compiler-소유-runtime-모듈)
-`std::runtime::evidence`에 선언한 source 타입이며 두 target이 같은 선언을 쓴다.
+`std::runtime::evidence`에 선언한 source 타입이다.
 
 ```rust
 pub(pkg) struct Marker {
@@ -1461,7 +1459,7 @@ Handler와 evidence의 연결은 다음과 같다.
 
 `EvidenceDirect` 호출은 frame을 만들지 않으므로 선택을 호출 지점에서만 적용한다.
 
-두 target의 effect lowering은 `std::runtime::evidence`의 같은 runtime 항목 함수를
+Effect lowering은 `std::runtime::evidence`의 runtime 항목 함수를
 그 canonical 경로(`std::runtime::evidence::extend` 등)로 찾아 부른다. Lowering은
 `effect.extend`의 dispatch closure를 `Option(Dispatch)`의 `Some`으로 감싸 넘긴다.
 `None`인 `tr_dispatch_fn`은 runtime 항목 안에서만 만들어진다(`with_tail`의 tail 칸).
@@ -1587,24 +1585,11 @@ decomposition, indirect call로 변환한다. Evidence는 일반 managed 배열�
 일반 struct이므로 그 ownership은 다른 값과 같이 [typed ownership plan](rc.md#evidence)이
 정한다.
 
-### WasmGC
-
-WasmGC도 같은 shared middle-end와 evidence lowering을 사용한다. Evidence
-lowering(`evidence_lowering`)은 target과 무관한 pass로, representation/ABI 경계
-안에서 두 target의 `effect.*`를 같은 구조로 낮춘다.
+Evidence lowering(`evidence_lowering`)은 `clif.*`를 만들지 않는 pass로,
+representation/ABI 경계 안에서 `effect.*`를 공유 value/control dialect로 낮춘다.
 `effect.extend`, `effect.mask`, `effect.dup`, `effect.tail`,
 `effect.with_tail`, `effect.push`는 각각 같은 이름의 runtime 항목 호출이 되고,
 `effect.dispatch_tail` / `effect.dispatch_cps`는 `lookup_tr` / `lookup` 호출, closure
 field 접근, `func.call_indirect` 또는 proper-tail `func.tail_call_indirect`가 된다.
-Wasm dialect lowering이 이를 `wasm.call_indirect` /
-`wasm.return_call_indirect`로 바꾼다. Runtime 항목은 다른 source 함수처럼 GC 배열과
-struct 위의 `wasm.func`로 compile된다.
-
-Marker는 `outer: Slots(Marker)`로 자기 배열을 담으므로 그대로 쓰면 재귀 GC 타입이
-된다. Wasm target은 원소가 참조인 배열을 struct field에 `arrayref`로 저장하고 읽을
-때 구체 배열로 cast하며([GC 배열 표현][wasm-gc-arrays]), evidence 배열의 원소는
-`structref`로 저장한다. Evidence 값은 object 접근이 모두 Wasm 연산으로 바뀔 때까지
-`heap.box<adt.array<..>>` 타입을 유지하고, 그 뒤 한 번에 `wasm_gc.array<wasm.structref>`로
-바뀐다.
-
-[wasm-gc-arrays]: wasm-backend.md#structural-gc-타입과-descriptor-필드
+Native dialect lowering이 이를 `clif.call_indirect` / `clif.return_call_indirect`로
+바꾼다. Runtime 항목은 다른 source 함수처럼 compile된다.
