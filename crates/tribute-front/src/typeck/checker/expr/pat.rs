@@ -453,7 +453,13 @@ impl<'db> TypeChecker<'db> {
         ty
     }
 
-    /// Bind pattern variables to the given type.
+    /// Bind the variables of `pattern`, which
+    /// [`infer_pattern_type_with_ctx`](Self::infer_pattern_type_with_ctx)
+    /// has typed, matching a value of type `ty`.
+    ///
+    /// `ty` may still be a type variable, as for a call's result. The parts
+    /// of a tuple or list pattern then take the types inference gave them,
+    /// which the solver relates to `ty`.
     pub(super) fn bind_pattern_vars_with_ctx(
         &self,
         ctx: &mut FunctionInferenceContext<'_, 'db>,
@@ -468,14 +474,13 @@ impl<'db> TypeChecker<'db> {
                 ctx.bind_local_by_name(name.clone(), ty);
             }
             PatternKind::Tuple(pats) => {
+                let ty = match ty.kind(self.db()) {
+                    TypeKind::Tuple(_) => ty,
+                    _ => ctx.get_node_type(pattern.id).unwrap_or(ty),
+                };
                 if let TypeKind::Tuple(elem_tys) = ty.kind(self.db()) {
                     for (pat, elem_ty) in pats.iter().zip(elem_tys.iter()) {
                         self.bind_pattern_vars_with_ctx(ctx, pat, *elem_ty);
-                    }
-                } else {
-                    let fresh_vars: Vec<_> = pats.iter().map(|_| ctx.fresh_type_var()).collect();
-                    for (pat, fresh_ty) in pats.iter().zip(fresh_vars) {
-                        self.bind_pattern_vars_with_ctx(ctx, pat, fresh_ty);
                     }
                 }
             }
@@ -515,8 +520,7 @@ impl<'db> TypeChecker<'db> {
                 }
             }
             PatternKind::List(pats) => {
-                // Extract element type from the list type, or create a fresh var
-                let elem_ty = self.extract_list_element_type(ty, ctx);
+                let elem_ty = self.list_pattern_element_type(ctx, pattern.id, ty);
                 for pat in pats {
                     self.bind_pattern_vars_with_ctx(ctx, pat, elem_ty);
                 }
@@ -526,8 +530,7 @@ impl<'db> TypeChecker<'db> {
                 rest_local_id,
                 ..
             } => {
-                // Extract element type from the list type, or create a fresh var
-                let elem_ty = self.extract_list_element_type(ty, ctx);
+                let elem_ty = self.list_pattern_element_type(ctx, pattern.id, ty);
                 for pat in head {
                     self.bind_pattern_vars_with_ctx(ctx, pat, elem_ty);
                 }
@@ -552,21 +555,29 @@ impl<'db> TypeChecker<'db> {
         }
     }
 
-    /// Extract the element type from a List type.
-    ///
-    /// If the type is `List<T>`, returns `T`. Otherwise, creates a fresh type variable.
-    pub(super) fn extract_list_element_type(
+    /// The element type of the list pattern `pattern_id` matching a value of
+    /// type `ty`: the element of `ty`, or the one inference gave the pattern
+    /// while `ty` is not known to be a list.
+    fn list_pattern_element_type(
         &self,
-        ty: Type<'db>,
         ctx: &mut FunctionInferenceContext<'_, 'db>,
+        pattern_id: NodeId,
+        ty: Type<'db>,
     ) -> Type<'db> {
+        self.list_element_type(ty)
+            .or_else(|| self.list_element_type(ctx.get_node_type(pattern_id)?))
+            .unwrap_or_else(|| ctx.fresh_type_var())
+    }
+
+    /// The element type `T` of `List(T)`.
+    pub(super) fn list_element_type(&self, ty: Type<'db>) -> Option<Type<'db>> {
         match ty.kind(self.db()) {
             TypeKind::Named { id, args, .. }
                 if id.is_builtin_list(self.db()) && args.len() == 1 =>
             {
-                args[0]
+                Some(args[0])
             }
-            _ => ctx.fresh_type_var(),
+            _ => None,
         }
     }
 

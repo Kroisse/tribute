@@ -152,7 +152,7 @@ impl<'a> ActionPlanner<'a> {
             }
             let moves = self.field_moves(block, first_action);
             if moves.is_empty() {
-                return Ok(());
+                return self.check_field_moves(block, first_action);
             }
             self.actions.truncate(first_action);
             for (projection, owner, field) in moves {
@@ -161,6 +161,36 @@ impl<'a> ActionPlanner<'a> {
                 self.moved_fields.insert(projection, (owner, field));
             }
         }
+    }
+
+    /// Check that the plan of `block`, whose actions start at `first_action`,
+    /// gives each moved projection its unit. The projection counts as owned,
+    /// so without the move it would be used and released with no unit.
+    fn check_field_moves(
+        &self,
+        block: BlockRef,
+        first_action: usize,
+    ) -> Result<(), OwnershipPlanError> {
+        let received = self.actions[first_action..]
+            .iter()
+            .filter(|action| action.kind == ActionKind::FieldMove)
+            .map(|action| action.value)
+            .collect::<HashSet<_>>();
+        for (&projection, (owner, _)) in &self.moved_fields {
+            if self.is_defined_in(projection, block) && !received.contains(&projection) {
+                return Err(OwnershipPlanError::new(format!(
+                    "moved field {projection} has no moving release of its owner {owner}"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn is_defined_in(&self, value: ValueRef, block: BlockRef) -> bool {
+        matches!(
+            self.ir.value_def(value),
+            ValueDef::OpResult(op, _) if op.parent_block(self.ir) == Some(block)
+        )
     }
 
     fn plan_block_once(&mut self, block: BlockRef) -> Result<(), OwnershipPlanError> {
@@ -330,6 +360,22 @@ impl<'a> ActionPlanner<'a> {
         })
     }
 
+    /// The projections read in `block` whose field units move out of
+    /// `owner` at its release there, as `(projection, field)`. An owner may
+    /// die in several blocks, each moving only its own projections.
+    fn moved_from(&self, owner: ValueRef, block: BlockRef) -> Vec<(ValueRef, u32)> {
+        let mut moved = self
+            .moved_fields
+            .iter()
+            .filter(|&(&projection, &(moved_owner, _))| {
+                moved_owner == owner && self.is_defined_in(projection, block)
+            })
+            .map(|(&projection, &(_, field))| (projection, field))
+            .collect::<Vec<_>>();
+        moved.sort_unstable_by_key(|&(_, field)| field);
+        moved
+    }
+
     /// How many projections in the function read `field` of `owner`.
     fn field_reads(&self, owner: ValueRef, field: u32) -> usize {
         self.facts
@@ -371,7 +417,8 @@ impl<'a> ActionPlanner<'a> {
     /// when `op` is the last use of an owned root. Every operand of `op` that
     /// reaches the root must be a destination that acquires: any other use
     /// relies on the caller's unit for the duration of the operation. Only
-    /// the first destination receives the unit; the rest keep acquiring.
+    /// the first destination receives the unit; the rest keep acquiring. An
+    /// owner whose fields move keeps its unit for the moving release.
     fn move_last_use_units(
         &mut self,
         block: BlockRef,
@@ -402,6 +449,11 @@ impl<'a> ActionPlanner<'a> {
                     .or_default() += 1;
             }
         }
+        let keeps_unit = acquires
+            .keys()
+            .copied()
+            .filter(|&root| !self.moved_from(root, block).is_empty())
+            .collect::<HashSet<_>>();
         let live_out = &self.liveness.live_out[&block];
         for action in &mut self.actions[first_action..] {
             let moved = match action.kind {
@@ -413,6 +465,7 @@ impl<'a> ActionPlanner<'a> {
             if self.owned.contains(&root)
                 && !self.borrowed.contains_key(&root)
                 && !borrowed_from.contains(&root)
+                && !keeps_unit.contains(&root)
                 && !live_out.contains(&root)
                 && last_use.get(&root) == Some(&index)
                 && uses.get(&root) == acquires.get(&root)
@@ -1037,21 +1090,7 @@ impl ActionPlanner<'_> {
             } else {
                 ActionAnchor::BlockStart(block)
             };
-            // An owner may die in several blocks; only the projections read
-            // in this one move at this release.
-            let mut moved = self
-                .moved_fields
-                .iter()
-                .filter(|&(&projection, &(owner, _))| {
-                    owner == value
-                        && matches!(
-                            self.ir.value_def(projection),
-                            ValueDef::OpResult(op, _) if op.parent_block(self.ir) == Some(block)
-                        )
-                })
-                .map(|(&projection, &(_, field))| (projection, field))
-                .collect::<Vec<_>>();
-            moved.sort_unstable_by_key(|&(_, field)| field);
+            let moved = self.moved_from(value, block);
             self.actions.push(OwnershipAction {
                 kind: if moved.is_empty() {
                     ActionKind::FinalRelease
