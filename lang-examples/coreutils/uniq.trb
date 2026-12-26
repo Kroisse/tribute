@@ -1,0 +1,104 @@
+// uniq -c: collapse adjacent equal lines of standard input, each prefixed by
+// the number of times it occurred.
+//
+// Usage: uniq -c
+//
+// Exits with 0, or with 1 on a usage or input error, as GNU uniq does. See
+// README.md for the input this covers.
+
+use std::abilities::Throw
+use std::env::args
+use std::io::{Error as IoError, Io, print_line, read_line}
+
+// The lines of the input, one operation per line.
+ability Lines {
+    op line(text: String) -> Nil
+}
+
+enum Input {
+    Line(String),
+    End,
+    Failed,
+}
+
+fn next_input() ->{Io} Input {
+    handle read_line() {
+        do text { .Line(text) }
+        op Throw::throw(error) {
+            case error {
+                IoError::EndOfFile -> .End
+                _ -> .Failed
+            }
+        }
+    }
+}
+
+// Perform `Lines::line` for each line of standard input. The result is
+// whether the input ended without an error.
+fn read_lines() ->{Io, Lines} Bool {
+    case next_input() {
+        .Line(text) -> {
+            Lines::line(text)
+            become read_lines()
+        }
+        .End -> True
+        .Failed -> False
+    }
+}
+
+// The run of equal lines read last.
+enum Run {
+    Empty,
+    Repeated(String, Nat),
+}
+
+// `text` after enough spaces to make it `width` bytes long.
+fn pad(text: String, width: Nat) -> String {
+    case text.len() < width {
+        True -> become pad(" " <> text, width)
+        False -> text
+    }
+}
+
+fn print_run(run: Run) ->{Io} Nil {
+    case run {
+        .Empty -> Nil
+        .Repeated(text, count) -> print_line(pad(count.to_string, 7) <> " " <> text)
+    }
+}
+
+// Print each run of equal lines of `lines` once it ends. `run` is the run
+// the lines read so far end with.
+fn uniq(lines: fn() ->{e, Io, Lines} Bool, run: Run) ->{e, Io} Bool {
+    handle lines() {
+        do complete {
+            print_run(run)
+            complete
+        }
+        op Lines::line(text) {
+            case run {
+                .Empty -> become uniq(fn() { resume Nil }, .Repeated(text, 1))
+                .Repeated(previous, count) -> case previous == text {
+                    True -> become uniq(fn() { resume Nil }, .Repeated(previous, count + 1))
+                    False -> {
+                        print_run(run)
+                        become uniq(fn() { resume Nil }, .Repeated(text, 1))
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn main() ->{Io} Int {
+    case args() {
+        [_, flag] -> case flag == "-c" {
+            True -> case uniq(read_lines, .Empty) {
+                True -> +0
+                False -> +1
+            }
+            False -> +1
+        }
+        _ -> +1
+    }
+}

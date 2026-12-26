@@ -464,6 +464,17 @@ Native **native-run**, WasmGC **unsupported**.
   returns `Int` and a program that references the runtime's argument
   functions, in `wasm_compilation.rs`.
 
+### Mini coreutils
+
+Native **native-run**, WasmGC **unsupported**.
+
+- `lang-examples/coreutils/` holds `grep -F`, `head`, `wc`, and `uniq -c`.
+  `tests/coreutils.rs` compiles them through the public CLI and asserts
+  their standard output and exit codes, on inputs up to a million lines,
+  against expectations written in GNU's format and against the installed
+  GNU tools, which the test requires on Linux. The limits of that
+  equivalence are listed in `lang-examples/coreutils/README.md`.
+
 ### Canonical calculator REPL
 
 Native **native-run**, WasmGC **not-yet-verified**.

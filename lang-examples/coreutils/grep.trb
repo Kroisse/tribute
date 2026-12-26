@@ -1,0 +1,136 @@
+// grep -F: print the lines of standard input that contain a fixed string.
+//
+// Usage: grep -F PATTERN
+//
+// Exits with 0 if a line matched, 1 if none did, and 2 on a usage or input
+// error, as GNU grep does. See README.md for the input this covers.
+
+use std::abilities::Throw
+use std::env::args
+use std::io::{Error as IoError, Io, print_line, read_line}
+
+// The lines of the input, one operation per line.
+ability Lines {
+    op line(text: String) -> Nil
+}
+
+enum Input {
+    Line(String),
+    End,
+    Failed,
+}
+
+fn next_input() ->{Io} Input {
+    handle read_line() {
+        do text { .Line(text) }
+        op Throw::throw(error) {
+            case error {
+                IoError::EndOfFile -> .End
+                _ -> .Failed
+            }
+        }
+    }
+}
+
+// Perform `Lines::line` for each line of standard input. The result is
+// whether the input ended without an error.
+fn read_lines() ->{Io, Lines} Bool {
+    case next_input() {
+        .Line(text) -> {
+            Lines::line(text)
+            become read_lines()
+        }
+        .End -> True
+        .Failed -> False
+    }
+}
+
+// Whether `pattern` occurs in `text` at `at` or later, up to `last`.
+fn occurs_from(text: Bytes, pattern: Bytes, at: Nat, last: Nat) -> Bool {
+    case text.slice(at, at + pattern.len()) == pattern {
+        True -> True
+        False -> case at == last {
+            True -> False
+            False -> become occurs_from(text, pattern, at + 1, last)
+        }
+    }
+}
+
+fn contains(text: Bytes, pattern: Bytes) -> Bool {
+    case pattern.len() > text.len() {
+        True -> False
+        False -> occurs_from(text, pattern, 0, text.len() - pattern.len())
+    }
+}
+
+// The alternatives of `pattern`, which newlines separate, in reverse order.
+// `start` is where the current one begins, and `at` is the next byte to read.
+fn alternatives(pattern: Bytes, start: Nat, at: Nat, found: List(Bytes)) -> List(Bytes) {
+    case pattern.get(at) {
+        .Some(10) -> {
+            let next = List::prepend(pattern.slice(start, at), found)
+            become alternatives(pattern, at + 1, at + 1, next)
+        }
+        .Some(_) -> become alternatives(pattern, start, at + 1, found)
+        .None -> List::prepend(pattern.slice(start, at), found)
+    }
+}
+
+fn contains_any(text: Bytes, patterns: List(Bytes)) -> Bool {
+    case patterns {
+        [] -> False
+        [pattern, ..rest] -> case contains(text, pattern) {
+            True -> True
+            False -> become contains_any(text, rest)
+        }
+    }
+}
+
+enum Outcome {
+    Finished(Bool),
+    InputError,
+}
+
+// Print each line of `lines` that contains one of `patterns`. `found` is
+// whether an earlier line matched.
+fn grep(
+    lines: fn() ->{e, Io, Lines} Bool,
+    patterns: List(Bytes),
+    found: Bool,
+) ->{e, Io} Outcome {
+    handle lines() {
+        do complete {
+            case complete {
+                True -> .Finished(found)
+                False -> .InputError
+            }
+        }
+        op Lines::line(text) {
+            case contains_any(text.to_bytes(), patterns) {
+                True -> {
+                    print_line(text)
+                    become grep(fn() { resume Nil }, patterns, True)
+                }
+                False -> become grep(fn() { resume Nil }, patterns, found)
+            }
+        }
+    }
+}
+
+fn run(pattern: String) ->{Io} Int {
+    case grep(read_lines, alternatives(pattern.to_bytes(), 0, 0, []), False) {
+        .Finished(True) -> +0
+        .Finished(False) -> +1
+        .InputError -> +2
+    }
+}
+
+fn main() ->{Io} Int {
+    case args() {
+        [_, flag, pattern] -> case flag == "-F" {
+            True -> run(pattern)
+            False -> +2
+        }
+        _ -> +2
+    }
+}
