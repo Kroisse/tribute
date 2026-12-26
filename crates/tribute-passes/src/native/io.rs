@@ -98,7 +98,7 @@ fn ensure_runtime_declarations(ctx: &mut IrContext, module: Module) {
         if has_function(ctx, block, name) {
             continue;
         }
-        let declaration = super::build_extern_func(ctx, loc, name, &params, result);
+        let declaration = crate::extern_decl::build_extern_func(ctx, loc, name, &params, result);
         let first = ctx.block(block).ops.first().copied();
         if let Some(first) = first {
             ctx.insert_op_before(block, first, declaration);

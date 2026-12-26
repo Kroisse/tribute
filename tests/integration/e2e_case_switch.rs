@@ -330,3 +330,90 @@ fn main() ->{Io} Nil {
         "red\ngreen\nblue\ngray 5\nother\none\ntwo\nother\nfour\nother\n",
     );
 }
+
+/// A tuple pattern over a scrutinee whose type is inferred with the `case`,
+/// as a call's result is, binds each element at its own type. A nested
+/// `case` on an element then tests the layout the value was built with, and
+/// a generic call on one has its type argument.
+#[test]
+fn tuple_patterns_split_a_call_result_on_both_targets() {
+    assert_output_on_both_targets(
+        "tuple_pattern_call_result.trb",
+        r#"
+use std::io::{Io, print_line}
+
+struct Held(a) {
+    pair: #(a, Nat)
+    other: Nat
+}
+
+fn find(k: Nat) -> #(Option(Nat), Nat) {
+    case k {
+        0 -> #(Option::None, 1)
+        _ -> #(Option::Some(k), 1)
+    }
+}
+
+fn held(k: Nat) -> Held(Option(Nat)) {
+    Held { pair: find(k), other: 2 }
+}
+
+fn nested(k: Nat) -> #(Nat, #(Option(Nat), Nat)) {
+    #(3, find(k))
+}
+
+fn from_call(k: Nat) -> String {
+    case find(k) {
+        #(found, _) -> case found {
+            .None -> "none"
+            .Some(n) -> "some " <> n.to_string
+        }
+    }
+}
+
+fn from_field(k: Nat) -> String {
+    case held(k).pair {
+        #(found, _) -> case found {
+            .None -> "none"
+            .Some(n) -> "some " <> n.to_string
+        }
+    }
+}
+
+fn from_record(k: Nat) -> String {
+    case held(k) {
+        Held { pair: #(found, _), .. } -> case found {
+            .None -> "none"
+            .Some(n) -> "some " <> n.to_string
+        }
+    }
+}
+
+fn from_nested(k: Nat) -> String {
+    case nested(k) {
+        #(_, #(found, _)) -> case found {
+            .None -> "none"
+            .Some(n) -> "some " <> n.to_string
+        }
+    }
+}
+
+fn generic(x: a) -> String { "generic" }
+
+fn main() ->{Io} Nil {
+    print_line(from_call(0))
+    print_line(from_call(5))
+    print_line(from_field(0))
+    print_line(from_field(5))
+    print_line(from_record(0))
+    print_line(from_record(5))
+    print_line(from_nested(0))
+    print_line(from_nested(5))
+    case find(5) {
+        #(_, n) -> print_line(generic(n) <> " " <> n.to_string)
+    }
+}
+"#,
+        "none\nsome 5\nnone\nsome 5\nnone\nsome 5\nnone\nsome 5\ngeneric 1",
+    );
+}

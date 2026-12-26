@@ -5,7 +5,7 @@
 
 mod common;
 
-use self::common::{run_ast_pipeline, run_ast_pipeline_with_ir};
+use self::common::{ast_pipeline_error_messages, run_ast_pipeline, run_ast_pipeline_with_ir};
 use insta::assert_snapshot;
 use salsa_test_macros::salsa_test;
 use tribute_front::SourceCst;
@@ -232,4 +232,37 @@ fn first(p: #(Item, Nat)) -> Nat {
         );
     }
     assert_snapshot!(ir_text);
+}
+
+/// The variables of a tuple or list pattern have the types of the parts they
+/// match when the scrutinee's type is still a variable, as for a call.
+#[salsa_test]
+fn test_pattern_variables_keep_the_types_of_a_call_result(db: &salsa::DatabaseImpl) {
+    let source = SourceCst::from_source_str(
+        db,
+        "test.trb",
+        r#"
+fn tuple() -> #(Nat, #(Int, Nat)) { #(1, #(-5, 2)) }
+fn list() -> List(Nat) { [7] }
+fn flag(x: Bool) -> Bool { x }
+fn flags(x: List(Bool)) -> List(Bool) { x }
+
+fn element() -> Bool { case tuple() { #(x, _) -> flag(x) } }
+fn nested() -> Bool { case tuple() { #(_, #(x, _)) -> flag(x) } }
+fn exact() -> Bool { case list() { [x] -> flag(x), _ -> False } }
+fn head() -> Bool { case list() { [x, .._] -> flag(x), _ -> False } }
+fn rest() -> List(Bool) { case list() { [_, ..xs] -> flags(xs), _ -> [] } }
+"#,
+    );
+
+    assert_eq!(
+        ast_pipeline_error_messages(db, source),
+        [
+            "type error at call site in function 'element': expected `Bool`, found `Nat`",
+            "type error at call site in function 'nested': expected `Bool`, found `Int`",
+            "type error at call site in function 'exact': expected `Bool`, found `Nat`",
+            "type error at call site in function 'head': expected `Bool`, found `Nat`",
+            "type error at call site in function 'rest': expected `Bool`, found `Nat`",
+        ]
+    );
 }

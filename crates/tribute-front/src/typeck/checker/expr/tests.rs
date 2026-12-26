@@ -550,14 +550,12 @@ fn test_substitute_out_of_bounds_panics(db: &dyn salsa::Database) {
 }
 
 // =========================================================================
-// extract_list_element_type tests
+// list_element_type tests
 // =========================================================================
 
 #[salsa_test]
-fn test_extract_list_element_type_of_list_types(db: &dyn salsa::Database) {
+fn test_list_element_type_of_list_types(db: &dyn salsa::Database) {
     let checker = make_test_checker(db);
-    let env = ModuleTypeEnv::new(db);
-    let mut ctx = make_test_ctx(db, &env);
 
     let list_of = |args| {
         Type::new(
@@ -581,16 +579,13 @@ fn test_extract_list_element_type_of_list_types(db: &dyn salsa::Database) {
     ];
 
     for (name, list_ty, expected) in cases {
-        let elem_ty = checker.extract_list_element_type(list_ty, &mut ctx);
-        assert_eq!(elem_ty, expected, "{name}");
+        assert_eq!(checker.list_element_type(list_ty), Some(expected), "{name}");
     }
 }
 
 #[salsa_test]
-fn test_extract_list_element_type_of_non_list_returns_fresh_var(db: &dyn salsa::Database) {
+fn test_list_element_type_of_non_list_is_none(db: &dyn salsa::Database) {
     let checker = make_test_checker(db);
-    let env = ModuleTypeEnv::new(db);
-    let mut ctx = make_test_ctx(db, &env);
 
     let int_ty = Type::new(db, TypeKind::Int);
     let cases = [
@@ -622,12 +617,7 @@ fn test_extract_list_element_type_of_non_list_returns_fresh_var(db: &dyn salsa::
     ];
 
     for (name, ty) in cases {
-        let elem_ty = checker.extract_list_element_type(ty, &mut ctx);
-        assert!(
-            matches!(elem_ty.kind(db), TypeKind::UniVar { .. }),
-            "{name}: expected a fresh UniVar, got {:?}",
-            elem_ty.kind(db)
-        );
+        assert_eq!(checker.list_element_type(ty), None, "{name}");
     }
 }
 

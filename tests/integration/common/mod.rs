@@ -182,7 +182,8 @@ pub fn compile_and_run_native_with_last_use_moves(
     )
 }
 
-/// Compile and run with explicit field move selection.
+/// Compile and run with explicit field move selection. Only a borrowed
+/// field can move, so temporary borrows are elided too.
 #[allow(dead_code)]
 pub fn compile_and_run_native_with_field_moves(
     source_name: &str,
@@ -197,7 +198,7 @@ pub fn compile_and_run_native_with_field_moves(
         NativeTestOptimizations {
             paired_rc_elimination: PairedRcEliminationPolicy::Disabled,
             borrowed_parameters: BorrowedParameterPolicy::Preserve,
-            temporary_borrows: TemporaryBorrowPolicy::Preserve,
+            temporary_borrows: TemporaryBorrowPolicy::ElideProvenFieldBorrows,
             last_use_moves: LastUseMovePolicy::Move,
             field_moves: policy,
         },
