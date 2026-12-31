@@ -184,9 +184,8 @@ operation의 계약은 각자의 선언
   빈 list)은 단언이므로 `Pure`를 막지 않는다.
 - **원인의 전달.** Cause keyword는 `tribute_control.trap`의 `cause`에서
   `func.trap`의 `code`로, native에서는 `clif.trap`의 `code`로 그대로 내려간다.
-  Wasm의 `unreachable` 명령은 operand가 없으므로 `func.trap`을 `wasm.unreachable`로
-  낮출 때 원인은 사라진다. 두 target 모두 실행 중에 원인을 출력하지 않는다.
-  Native의 기계어 trap도 원인을 구별하지 않으며, 원인은 target dialect까지의 IR을
+  실행 중에는 원인을 출력하지 않는다.
+  Native의 기계어 trap은 원인을 구별하지 않으며, 원인은 target dialect까지의 IR을
   읽는 쪽에게만 보인다.
 
 ## Ability row
@@ -827,8 +826,8 @@ erased reference에서 정확한 closure base layout으로 복원하는
 `core.unrealized_conversion_cast`는 generic cleanup에서 no-op으로 소거하지
 않는다. Compiler가 구성한 closure layout의 전체 type identity로 이 경계를
 선택하며, 이름이나 비슷한 필드 모양으로 추론하지 않는다. Target은 정확한 cast
-결과 타입으로 transfer를 검증한다. 그 뒤 emission 전에 복원을 물리화한다. Wasm은
-concrete `ref.cast`를 생성하고 native는 pointer 표현으로 변환한다. 이 규칙은 다른
+결과 타입으로 transfer를 검증한다. 그 뒤 emission 전에 복원을 물리화한다. Native는
+pointer 표현으로 변환한다. 이 규칙은 다른
 struct나 nominal reference의 일반 변환 정책을 바꾸지 않으며, semantic callable
 검증을 대체하지 않는다.
 
@@ -921,8 +920,7 @@ storage 확정은 다음 변환을 함께 적용한다.
   함수 목록마다 정적 data 하나로 한 번 만든다.
 - `closure.unpack`은 environment 입력을 base의 box에서 정확한 capture layout의 box로
   바꾸는 `heap.cast` 하나와, 그 box의 `heap.unbox_value`에서 capture 필드를 읽는 일이
-  된다. 이 cast는 위의 복원 규칙을 따르며, Wasm에서는 `ref.cast`, native에서는
-  pointer 그대로다.
+  된다. 이 cast는 위의 복원 규칙을 따르며, native에서는 pointer 그대로다.
 - `closure.closure<S>`는 모든 type-bearing surface에서 `S`의 base의 box가 된다.
 - Capture 필드의 타입은 capture 값의 타입이다. `adt` 값 타입이면
   [표현 선택](abi-boundary.md#표현-선택)이 다른 layout의 필드처럼 그 저장 표현을 정하고,
@@ -958,8 +956,7 @@ cleanup에서 no-op으로 소거하지 않는다. 표현 선택은 이 cast를, 
 일(또는 담긴 값을 꺼내는 일)과 `heap.box`와 `anyref` 사이의 명시적
 `core.unrealized_conversion_cast`로 바꾼다. 이 cast는 참조의 타입만 바꾸므로 출구를
 지날 수 있다. 출구 검증이 거부하는 것은 scalar와 `anyref` 사이의 cast뿐이다. 정확한
-결과 타입은 target 변환까지 보존한다. Native는 이를 pointer 표현으로 물리화하고
-Wasm은 concrete `ref.cast`를 생성한다.
+결과 타입은 target 변환까지 보존한다. Native는 이를 pointer 표현으로 물리화한다.
 
 ### `adt.struct` nominal layout type
 
@@ -1085,16 +1082,8 @@ descriptor로만 구별된다.
   nominal layout의 마지막 사용처다. Field offset 계산은 타입 변환 없이
   `mem.struct`만 읽고, field 접근이 `clif.load`와 `clif.store`의 offset이 될 때
   `mem.struct`도 사라진다. Cranelift에는 aggregate 타입이 없다.
-- Wasm에서 `heap.box<L>`은 GC 참조가 된다. Nominal layout을 마지막으로 읽는
-  object 접근 lowering 뒤에 `L`을 이름 없는 `wasm_gc.struct<T...>`로 바꾼다. 이 치환은
-  함수 signature와 block 인자를 포함한 모듈 전체에 적용되므로 모든 위치가 같은
-  타입을 가진다. Variant는 처음부터 자기 필드의 `wasm_gc.struct`로 낮춘다. 필드
-  표현이 같은 struct와 variant는 같은 GC 타입이며, 첫 필드의 descriptor가 runtime
-  identity를 맡는다. Inline으로 놓인 필드는 그 leaf들이 바깥 GC struct의 필드가
-  된다. Compiler 소유 layout은 [`layout`](ir.md#runtime-layout-식별자)으로 식별한다.
-- 저수준 struct는 재귀하지 않는다. 재귀 참조는 이미 native pointer나 Wasm 추상
-  reference로 끊겨 있다.
-- 두 target 모두 [`adt.enum`](#adtenum-nominal-layout-type)의 variant 객체를 자기
+- 저수준 struct는 재귀하지 않는다. 재귀 참조는 이미 native pointer로 끊겨 있다.
+- [`adt.enum`](#adtenum-nominal-layout-type)의 variant 객체는 자기
   필드만 가진 저수준 struct로 두고, 어느 variant인지는 값의
   [descriptor](runtime-types.md#variant-판별)로 판별한다. Native에서 필드는 payload의
   offset 0부터 자연 정렬로 놓이고, variant field 접근은 struct field 접근과 같이 그
@@ -1272,9 +1261,8 @@ trap이다. 배열 값은 언제나 boxed이므로 이 계약은 target lowering
 ## `heap`
 
 `heap.*`는 값을 담은 object와 그 참조를 나타낸다. `adt`가 값을 다룬다면 `heap`은
-object를 다룬다. 두 target이 같은 dialect를 쓰며, target이 object를 회수하는
-방식(native RC, WasmGC)을 가정하지 않는다. 각 operation의 계약은 `heap` dialect
-선언이 정한다.
+object를 다룬다. `heap`은 target이 object를 회수하는 방식을 가정하지 않는다. 각
+operation의 계약은 `heap` dialect 선언이 정한다.
 
 Object는 두 종류다. `heap.box`가 가리키는 object는 만든 뒤 내용이 바뀌는 것을 어느
 참조도 관찰하지 못한다. 그래서 identity를 가지지만 그 identity가 의미에 드러나지 않고,
@@ -1373,7 +1361,7 @@ cell을 다루며, 참조 operation은 box 참조를 판별하고 바꾼다. Obj
   이 형태를 그대로 읽는다.
 
 Target lowering은 boxed 타입의 값에 대한 `adt` operation을 object 접근으로 바로
-내린다. Native는 할당, load, store로, Wasm은 GC struct와 배열 operation으로 내린다.
+내린다. Native는 할당, load, store로 내린다.
 
 - 생성: `adt.struct_new`, `adt.variant_new`, `adt.array_new`, `adt.array_of`,
   `adt.array_splice`, `adt.array_const`는 값을 담은 object를 할당한다.
@@ -1386,9 +1374,8 @@ Target lowering은 boxed 타입의 값에 대한 `adt` operation을 object 접�
   제자리에서 고쳐 결과로 쓰고, 아니면 새 object를 만든다([refcount
   판정](rc.md#1-typed-ownership-and-rtti-plan)). 어느 쪽이든 다른 참조가 보는
   object는 바뀌지 않으므로, 제자리 갱신은 의미가 아니라 할당을 아끼는 구현이다.
-  Refcount가 없는 target(Wasm)은 언제나 새 object를 만들므로, std를 포함한 소스
-  코드는 필드 갱신이나 `array_set`이 제자리에서 상수 시간에 끝난다고 기대하지
-  않는다.
+  참조가 유일하지 않으면 언제나 새 object를 만들므로, std를 포함한 소스 코드는
+  필드 갱신이나 `array_set`이 제자리에서 상수 시간에 끝난다고 기대하지 않는다.
 
 ### 위치
 
@@ -1412,8 +1399,8 @@ Target lowering은 boxed 타입의 값에 대한 `adt` operation을 object 접�
 
 표현 선택 뒤에도 unboxed 타입의 값은 `adt` struct 값이며, ownership 계획은 그 값을
 unit 하나 이하를 가진 값 하나로 본다. Target lowering의 scalarization이 이 값을 leaf로
-쪼갠다. Native에서는 ownership 계획과 RC materialization 뒤에, Wasm에서는 signature
-변환 앞에 둔다([pipeline](lowering.md#native-lowering)).
+쪼갠다. Native에서는 ownership 계획과 RC materialization 뒤에 둔다
+([pipeline](lowering.md#native-lowering)).
 
 - SSA에서는 필드마다 값 하나로 쪼갠다. 매개변수, 결과, block 인자, structured
   control의 결과가 모두 그렇다. 결과를 쪼갠 callable은 결과를 여러 개 가진다.

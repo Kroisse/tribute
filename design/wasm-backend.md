@@ -1,15 +1,22 @@
-# Wasm Backend Architecture
+# Wasm Backend
 
-> 이 문서는 Tribute → WebAssembly 컴파일 백엔드의 아키텍처를 정의한다.
+> 이 문서는 TrunkIR의 `wasm`, `wasm_gc` dialect와 그 IR을 WebAssembly binary로
+> 내보내는 `trunk-ir-wasm-backend`의 계약을 정의한다.
 
 ## Overview
 
-Tribute의 Wasm backend는 WasmGC (Wasm 3.0) 표현을 emit하고 native와 같은 shared
-middle-end와 effect ABI를 입력으로 받는다. 백엔드는 다음 원칙을 따른다:
+`wasm`, `wasm_gc` dialect와 `trunk-ir-wasm-backend`는 언어와 독립된 TrunkIR
+구성요소다. `trunk-ir`의 dialect만 입력으로 받으며 Tribute dialect를 알지 못한다.
+Tribute의 target은 native이고([design.md](design.md#target-전략)), Tribute dialect를
+이 문서의 dialect로 낮추는 계약은 없다. 이 문서는 다음을 정한다.
 
-1. **타겟 독립적 IR 유지**: trunk-ir는 특정 타겟에 종속되지 않음
-2. **Backend-specific 타입 처리**: WasmGC 타입 정의는 백엔드에서 처리
-3. **관심사 분리**: lowering (tribute-passes)과 emission (trunk-ir-wasm-backend) 분리
+1. **Wasm dialect의 형태**: 구조적 제어, 호출, 결과와 stack에 놓이는 값의 규칙
+2. **`trunk-ir` dialect의 lowering**: `func`, `arith`, `scf`를 `wasm.*`로 낮추는
+   pass의 계약
+3. **Emission 경계**: emitter가 받는 IR의 조건과 WasmGC 타입 index의 결정
+
+`trunk-ir`의 target-independent dialect는 Wasm에 종속되지 않는다. WasmGC 타입
+정의와 index는 `wasm_gc` dialect와 backend가 다룬다.
 
 ---
 
@@ -19,7 +26,8 @@ middle-end와 effect ABI를 입력으로 받는다. 백엔드는 다음 원칙�
 trunk-ir/
 ├── dialect/
 │   ├── wasm.rs           # wasm ops (struct_new, array_new, call, ...)
-│   └── ...               # target-independent dialects only
+│   ├── wasm_gc.rs        # index를 받기 전의 typed WasmGC ops와 structural 타입
+│   └── ...               # target-independent dialects
 
 trunk-ir-wasm-backend/    # trunk-ir만 의존
 ├── translate.rs          # IR → WebAssembly binary entrypoint
@@ -31,76 +39,15 @@ trunk-ir-wasm-backend/    # trunk-ir만 의존
 ├── passes/arith_to_wasm.rs
 ├── passes/scf_to_wasm.rs
 └── ...
-
-tribute-passes/           # tribute-ir 의존
-├── wasm/lower.rs         # Wasm lowering pipeline orchestration
-├── wasm/prompt_tag.rs    # 출구 뒤: prompt tag 할당 선언을 카운터로 바인딩
-├── wasm/tribute_rt_to_wasm.rs
-├── wasm/const_to_wasm.rs
-├── wasm/adt_to_wasm.rs   # adt.* → wasm_gc.*
-├── wasm/struct_layouts.rs
-│                         # 사용자 struct와 variant의 wasm_gc.struct 타입
-├── wasm/intrinsic_to_wasm.rs
-│                         # 출구 뒤: extern "C" byte 배열 helper를 GC 연산으로 바인딩
-├── wasm/convert_signatures.rs
-│                         # 함수와 간접 호출 signature의 Wasm 타입 변환
-└── ...
-
-tribute/                  # main crate - 파이프라인 조율
-└── pipeline.rs
 ```
-
-Native (Cranelift) 백엔드는
-[cranelift-backend.md](cranelift-backend.md)를 참조.
 
 ---
 
 ## Lowering 경로
 
-### WasmGC 타겟
-
-```text
-tribute-ir (High-level)
-├── adt.struct_new / adt.variant_new / adt.array_*   # boxed 값의 object 접근
-├── heap.box_value / heap.unbox_value / heap.cell_*
-├── closure.new
-├── effect.extend
-├── effect.dispatch_tail / effect.dispatch_cps
-├── func.tail_call / func.tail_call_indirect
-│
-▼ tribute-passes/wasm/lower.rs
-│
-trunk-ir (Mid-level)
-├── wasm.struct_new       # 인스턴스 생성
-├── wasm.struct_get/set   # 필드 접근
-├── wasm.array_new        # 배열 생성
-├── wasm.call_indirect    # ordinary indirect 호출
-├── wasm.return_call      # direct proper tail transfer
-├── wasm.return_call_indirect
-│                         # indirect proper tail transfer
-│
-▼ trunk-ir-wasm-backend
-│   (gc_types_collection: wasm.* ops에서 타입 수집)
-│   (builtin GC type layout + user type collection)
-│
-WebAssembly Binary
-```
-
-Shared ability lowering은 `effect.*`를 만들며 Marker field 번호나 closure layout을
-검사하지 않는다. 두 target이 공유하는 evidence lowering(`evidence_lowering`)이
-[representation/ABI 경계](abi-boundary.md#representationabi-경계) 안에서 `effect.*`를 공유
-value/control dialect로 낮춘다. Evidence 조회와 확장은
-[evidence runtime 항목](cps-effects.md#handle-evidence-extension--handler-closures)을
-`func.call`로 호출한다. Canonical closure layout은 `heap.unbox_value`와
-`adt.struct_get`으로 풀고, semantic role에 맞게 `func.call_indirect` 또는 proper-tail
-`func.tail_call_indirect`를 만든다. 이 lowering은 `wasm.*`
-operation을 만들지 않고 `tribute.calling_convention`을 읽거나 쓰지 않는다.
-
-Runtime 항목은 다른 source 함수처럼 compile되며, marker와 evidence는 일반 GC
-struct와 배열이다. 재귀 marker 타입을 위한 저장 형식은
-[WasmGC evidence](cps-effects.md#wasmgc)를 따른다. Marker 생성과 field 접근은
-runtime 항목 안에만 있다. Wasm
-dialect lowering은 `effect.*`를 보지 않는다.
+`trunk-ir-wasm-backend`의 pass는 `func`, `arith`, `scf` operation을 `wasm.*`로
+낮춘다. 다른 dialect의 값과 object를 `wasm.*`와 `wasm_gc.*`로 낮추는 일은 그 dialect를
+소유한 쪽의 몫이며, 이 절의 규칙은 그렇게 만들어진 `wasm.*` IR에도 똑같이 적용된다.
 
 ### Wasm 결과 슬롯
 
@@ -119,7 +66,7 @@ operand/result 타입이나 상위 함수의 return으로 대체 시그니처를
 인덱스는 실행 중에 정해지는 값이고, 테이블 번호는 명령어의 즉치값이므로
 `table` attribute로 두며 없으면 테이블 0이다. 함수 타입 인덱스는 operation에
 담지 않고 emitter가 signature를 등록한 결과에서 얻는다.
-Wasm 코드 생성기는 함수 본문이나 테이블 인덱스에서 CPS 여부를 추론하지 않는다.
+Wasm 코드 생성기는 함수 본문이나 테이블 인덱스에서 호출 규약을 추론하지 않는다.
 
 ### 분기와 region 끝의 값
 
@@ -191,8 +138,7 @@ Wasm에서 `core.nil` 값은 null로 stack에 오르지만, `core.nil` 결과 �
 `(core.nil, core.i32)` 같은 목록을 허용하지만, `scf_to_wasm`은 변환을 시작하기 전에
 `core.nil` 결과가 섞인 다중 결과 `scf.if`, `scf.index_switch`, `scf.loop`를 이유를
 담은 conversion 오류로 거부하고 module을 바꾸지 않는다. 그런 목록을 만드는 lowering은
-Wasm lowering 전에 `core.nil` 결과를 없애야 한다. 지금 frontend가 만드는 구조적 제어는
-결과가 하나 이하이다.
+Wasm lowering 전에 `core.nil` 결과를 없애야 한다.
 
 Loop-carried 값은 local로 전달하므로 block type은 매개변수를 갖지 않는다.
 이 함수 타입은 같은 입력과 결과를 가진 signature의 타입 인덱스를 함께 쓴다. Yield
@@ -254,19 +200,17 @@ Wasm 검증기는 각 structured block의 `end` 뒤에 branch 내부의 도달 �
 결과 제거 API는 모든 기존 결과가 미사용이고 새 결과가 비어
 있음을 확인하며, 일반 rewrite의 결과 개수 일치 조건을 완화하지 않는다.
 
-이 규칙은 [CPS 적법화 경계](cps-effects.md#적법화-경계)의 callable 결과 물리화와
-별개다. 일반 `never`/`nil` 치환이 아니며 기존 `core.nil`과 다른 값 결과는
+이 규칙은 일반 `never`/`nil` 치환이 아니며 기존 `core.nil`과 다른 값 결과는
 보존한다. `Never` 값의 지역 변수나 block argument를 만들거나 emitter에
 `core.never` 표현을 추가하지 않는다.
 
 ### 생성 operation의 타입 출처
 
 Wasm 경계를 넘어 새로 생성되는 모든 `wasm.*` operation의 result type과 block
-argument type은 Wasm target `TypeConverter`가 만든 값이어야 한다. Shared IR
-spelling을 그대로 복사하면 `heap.box`나 그 안의 `adt` layout이 backend-ready
-경계까지 남아, physical assignability와 GC layout 검증이 정상 producer를
-거부한다. 이것은 구현 편의가 아니라 [ir.md](ir.md)의 backend-ready 소거
-요구를 Wasm 쪽에서 만족시키는 조건이다.
+argument type은 lowering을 실행하는 쪽이 준 Wasm target `TypeConverter`가 만든
+값이어야 한다. 입력 IR의 타입 spelling을 그대로 복사하면 Wasm 타입이 아닌 타입이
+backend-ready 경계까지 남아, physical assignability와 GC layout 검증이 정상
+producer를 거부한다.
 
 Pass가 새 operation을 만들며 결과 타입을 정할 때는 identity converter 대신
 Wasm target converter를 사용하고 `PatternRewriter::result_type` /
@@ -277,66 +221,18 @@ detached region을 소유하면 그 region의 block argument도 같은 converter
 결과를 검증할 때는 candidate의 변환된 result 목록과 비교하며, 변환된
 signature를 still-unconverted operation과 맞대지 않는다.
 
-### Entrypoint contract
-
-The frontend accepts `main` only when its declared result is `Nil`. A frontend
-error is terminal, so the Wasm backend never receives a valid program whose
-`main` returns an `Int`, `Nat`, or another user value. Entry bridge composition
-inside the [representation/ABI boundary](abi-boundary.md#representationabi-경계) turns
-every root `main` into a worker and synthesizes a parameterless, unreferenced
-wrapper `main` that supplies the worker's convention-specific inputs, such as
-target-provided initial evidence. Wasm lowering exports that wrapper directly
-as the WASI command entry `_start`; it builds no separate start function, never
-reads a semantic calling convention, and exports no `main`. Other residual
-effects are rejected by the frontend.
-Printing program results belongs in explicit standard I/O calls such as
-`std::io::print_line`, which shared lowering maps to the target-independent I/O
-boundary described in [io.md](io.md), not in backend entrypoint lowering.
-
-CPS root가 필요한 export는
-[직접형 wrapper와 completion cell](cps-effects.md#root-main-delimiter)을 사용한다.
-Shared IR은 completion cell과 `core.never` root `done_k`의 추상 조합 계약만
-보존한다. Wasm signature lowering이 CPS signature를 empty-result signature로
-내린 뒤 nil/void machinery에 맞는 wrapper와 ordinary call을 합성한다. Wrapper는 root
-`done_k`가 typed cell을 쓴 뒤 call이 돌아오면 이를 읽는다. Shared `func.call`은
-zero-result 형상을 지원하며, 이 bridge는 trampoline이나 `anyref` control
-carrier가 아니다.
-
-### Fresh prompt 바인딩
-
-새 handler delimiter의 prompt 생성은 `__tribute_next_tag` 호출을 요구한다.
-Wasm target은 경계 출구 뒤에 이 C helper 선언을 함수 본문으로 바인딩한다. 본문은
-module-level mutable `i32` global 하나를 카운터로 쓰며, 현재 값을 반환하고 1을
-더해 저장한다. 따라서 tag는 native runtime과 같이 0부터 호출 순서대로 발급된다.
-카운터 global은 기존 global 뒤에 추가하므로 기존 global index를 바꾸지 않는다.
-Wasm target이 구현을 제공하지 않는 C helper를 참조하면
-[representation/ABI 경계](abi-boundary.md#representationabi-경계)의 출구 검증이 모듈을
-거부한다. 아래의 bodyless 선언 규칙은 경계를 우회한 입력에 대한 emission의 마지막
-방어선이다.
-Wasm source handler 지원은 shared/native handler 실행 지원이 아니라 Wasm 실행
-증거로 판정한다.
-
-### Tail-resumptive dispatch의 함수 시그니처
-
-`effect.dispatch_tail`의 Wasm lowering은
-`(Evidence, env: closure base, op_idx: i32, payload: anyref) -> anyref`
-시그니처를 명시한다. `env`는 dispatch closure 자신이다. Evidence와 반환 표현은 정확히
-일치해야 하며 packed payload는 검증된 GC widening만 허용한다. Lowering은
-operand로 ABI를 재추론하지 않고 이 고정 시그니처를 `wasm.call_indirect`에
-보존한다. Emitter는 최종 모듈 등록 결과에서 함수 타입 인덱스를 얻는다.
-
 ### Nil 값과 callable result의 구분
 
-`Nil`을 값으로 생성하는 Wasm 연산은 `ref.null none`을 포함한 실제 stack 값을
+`core.nil`을 값으로 생성하는 Wasm 연산은 `ref.null none`을 포함한 실제 stack 값을
 만들며, 그 값은 다른 결과처럼 [stack 계약](#명시적-지역-변수와-stack-계약)에
-따라 소비된다. 사용되지 않은 Nil 값도 stack에 남겨 두지 않는다. 반면 callable의
-Nil result slot은 기존 ABI에서 생략하므로 stack에 값을 남기지 않는다. 이 구분은 Nil을 인자나
-필드로 전달하는 것과 zero-result call을 모두 보존한다.
+따라 소비된다. 사용되지 않은 nil 값도 stack에 남겨 두지 않는다. 반면 callable의
+`core.nil` result slot은 생략하므로 stack에 값을 남기지 않는다. 이 구분은 nil을
+인자나 필드로 전달하는 것과 zero-result call을 모두 보존한다.
 
 ### Trap
 
-`func_to_wasm`은 [`func.trap`](tribute-dialects.md#trap)과 `func.unreachable`을
-모두 `wasm.unreachable`로 낮춘다. Wasm의 `unreachable` 명령은 operand가 없으므로
+`func_to_wasm`은 `func.trap`과 `func.unreachable`을 모두 `wasm.unreachable`로
+낮춘다. Wasm의 `unreachable` 명령은 operand가 없으므로
 `func.trap`의 `code`는 Wasm module에 남지 않는다. Module은 원인을 알리는 host
 import를 부르지 않으며, host는 trap이 일어났다는 사실만 본다. 값을 내는
 `wasm.if`의 arm이 `wasm.unreachable`로 끝나면 그 arm은 결과를 남기지 않는다.
@@ -346,7 +242,7 @@ import를 부르지 않으며, host는 trap이 일어났다는 사실만 본다.
 
 [WebAssembly 3.0 validation](https://webassembly.github.io/spec/core/valid/instructions.html#valid-return-call-indirect)은
 `return_call`, `return_call_indirect`, `return_call_ref`의 tail-call 형식과 caller
-result matching을 정의한다. Tribute는 다음 경로를 구현한다:
+result matching을 정의한다. `func_to_wasm`은 다음 경로를 구현한다:
 
 | Shared IR | Wasm IR | Encoder |
 | ---- | ---- | ---- |
@@ -371,47 +267,20 @@ Operation을 낮추는 단계는 그 결과가 의존하는 모듈 수준 자원
 `wasm.data` operation의 순서이다. 모듈 조립은 선언된 memory를 export하고 entrypoint
 export를 추가할 뿐, 자원을 새로 계획하지 않는다.
 
-### Dynamic basic output
-
-WASI preview1 `fd_write` cannot read a WasmGC `Bytes` array directly because its
-iovec points into linear memory. The initial `tribute_io.write` lowering copies
-the dynamic `Bytes` slice into an instance-local linear scratch buffer, appends
-the optional newline there, and invokes `fd_write` with compiler-owned iovec and
-`nwritten` cells. The lowering declares the `fd_write` import and the linear
-memory that holds these cells, grows memory when required, and retries partial or
-interrupted writes. See [io.md](io.md#wasm-runtime-boundary) for lifetime and
-failure rules.
-
-Wasm output uses `tribute_io.write`. String literals remain canonical `String`
-values until the standard-library I/O wrapper explicitly converts them to
-`Bytes`.
-
-### Private List layout
-
-WasmGC must lower the same representation-independent `list.*` sequence
-operations to a target-private GC layout and eliminate them before the
-backend-ready boundary. Concrete layout과 메모리 관리는 Wasm target이 소유하며
-native의 RC RRB tree 표현과 독립적이다.
-
 ---
 
 ## Emission 경계
 
 ### Bodyless 선언의 처분
 
-Backend-ready 경계에는 본문 없는 `wasm.func` 선언이 남을 수 있다. 이는 target call
-rewriting 이후에도 유지되는 ordinary C helper 선언과, 호출이 제거된 등록 compiler
-intrinsic 선언이다. Wasm module은 import가 아닌 모든 function에 code entry와 body를
-요구하므로 bodyless 선언은 explicit import로만 emit될 수 있다.
+Backend-ready 경계에는 본문 없는 `wasm.func` 선언이 남을 수 있다. 호출이 다른
+operation으로 바뀐 뒤에도 남은 외부 함수 선언이 그렇다. Wasm module은 import가 아닌
+모든 function에 code entry와 body를 요구하므로 bodyless 선언은 explicit import로만
+emit될 수 있다.
 
-Shared pre-CPS 단계는 managed logical parameter/result를 가진 `extern "C"`도
-trusted/unsafe FFI 선언으로 허용한다. 이는 native ABI나 C linkage를 Wasm에 제공한다는
-뜻이 아니다. Wasm target은 logical signature를 Wasm 타입으로 변환하고, 남은 참조에는
-그 target signature와 호환되는 명시적 import 또는 본문을 요구한다. 본문 없는 선언이라는 사실만으로
-import나 managed reference adapter를 합성하지 않는다. 바인딩 없는 선언은 미참조일 때만
-emission에서 제외하며, 참조가 남으면 오류다. Native의 borrowed/fresh-owned RC 계약을
-Wasm host ABI로 그대로 적용하지 않으며, 명시적 host 바인딩은 해당 Wasm reference
-representation을 지켜야 한다.
+본문 없는 선언이라는 사실만으로 import나 adapter를 합성하지 않는다. 남은 참조에는
+선언의 signature와 호환되는 명시적 import 또는 본문을 요구한다. 바인딩 없는 선언은
+미참조일 때만 emission에서 제외하며, 참조가 남으면 오류다.
 
 선언·정의·malformed 분류는 [공통 본문 구조](ir.md#callable-본문-구조)를 따른다.
 Emitter는 malformed를 먼저 거부한 뒤 IR을 수정하지 않는 read-only 처분을 수행한다.
@@ -540,34 +409,21 @@ user-defined type은 그 뒤에 배치된다:
 | Index | Type |
 | ---: | --- |
 | 0 | `BoxedF64` |
-| 1 | `Closure { entries: i32 }`, 모든 closure 값의 base |
-| 2 | `Described { descriptor: i32 }`, 사용자 struct와 variant의 공통 supertype |
-| 3+ | user-defined structs, arrays, variants, closure capture layouts |
+| 1 | `Closure { entries: i32 }`, function table index를 첫 필드로 가진 struct의 base |
+| 2 | `Described { descriptor: i32 }`, 정수 descriptor를 첫 필드로 가진 struct의 base |
+| 3+ | user-defined structs and arrays |
 
 이 표는 backend-ready builtin layout의 규범적 최종 계약이다. Emitter와 layout
 verifier는 closure 1, described 2, user-defined type 3+를 정확히
-사용하며 CPS control carrier나 trampoline placeholder index를 예약하지 않는다.
+사용하며 그 밖의 index를 예약하지 않는다.
 Index 0은 `"boxed_f64"`, index 1과 2는 `"closure"`, `"described"`
-[runtime layout 식별자](ir.md#runtime-layout-식별자)로만 정해진다. `Bytes`의
-값은 표현 struct이므로 다른 사용자 struct와 같은 GC 타입을 받고, 그 byte 배열
-`adt.array<core.i8>`은 다른 배열과 같은 GC 배열이다([string.md](string.md#bytes-1)).
-Wasm lowering의 첫 단계는 `tribute_rt` primitive 타입을 Wasm 표현으로 바꾼다. 이
-변환은 alias, 연산 속성, 결과와 block 인자뿐 아니라 ADT field, variant payload,
-signature처럼 다른 타입 안에 들어 있는 타입까지 구조적으로 바꾼다.
-`tribute_rt.int`/`nat`/`bool`은 `core.i32`, `tribute_rt.float`는 `core.f64`,
-`tribute_rt.anyref`는 `wasm.anyref`, `tribute_rt.intref`는 `wasm.i31ref`가 된다.
-선언된 field 타입과 그 field의 값이 같은 타입 표기를 쓰므로, 이후 단계는 두 표기를
-use site에서 맞추지 않으며 그 뒤의 Wasm IR에는 `tribute_rt` 타입이 나타나지 않는다.
-Layout 필드 안의 [nominal 값 타입](tribute-dialects.md#nominal-값-타입)은 이 첫
-단계의 대상이 아니다. Object 접근이 `heap.box` 안의 nominal layout을 읽는 동안에는 layout에 남고,
-Wasm dialect lowering의 마지막 단계가 없앤다.
+[runtime layout 식별자](ir.md#runtime-layout-식별자)로만 정해진다.
 
 [`core.index`](ir.md#coreindex-주소-폭-정수)는 module memory의 index type이 된다.
 32비트 memory에서는 `core.i32`, memory64에서는 `core.i64`다. `arith` lowering은
 `core.index` 연산을 그 폭의 연산으로 바꾼다.
 
 Struct 이름이나 원소 타입이 같더라도 식별자가 없는 타입은 builtin layout이 아니다.
-Closure는 environment를 따로 두지 않는다.
 
 ```wasm
 ;; 생성된 type section 예시
@@ -580,94 +436,45 @@ Closure는 environment를 따로 두지 않는다.
 
 WasmGC 배열 명령(`array.new`, `array.new_fixed`, `array.get`, `array.set`,
 `array.len`, `array.copy`)의 index와 길이는 memory의 index type과 관계없이 `i32`다.
-ADT lowering은 `adt` 배열 operation의 `core.index`를 이 폭에 맞춘다.
+`wasm_gc` 배열 operation을 만드는 lowering은 `core.index` 값을 이 폭에 맞춘다.
 
 - 32비트 memory에서는 `core.index`가 이미 `i32`이므로 그대로 넘긴다.
-- memory64에서 index, `start`, `end`, 길이는 `i32`의 부호 없는 범위를 넘으면 trap한
-  뒤 `i32`로 좁힌다. GC 배열의 길이는 이 범위 안에 있으므로 좁힐 수 없는 index는
-  어차피 범위 밖이고, trap은 [`adt` 배열 operation](tribute-dialects.md#adt-배열)의 범위 계약과 같다.
+- memory64에서 index와 길이는 `i32`의 부호 없는 범위를 넘으면 trap한 뒤 `i32`로
+  좁힌다. GC 배열의 길이는 이 범위 안에 있으므로 좁힐 수 없는 index는 어차피 범위
+  밖이다.
 - `array.len`의 결과는 0 확장으로 `core.index`가 된다.
 
-### Structural GC 타입과 descriptor 필드
+### Structural GC 타입
 
-사용자 struct와 variant의 GC 타입은 structural이다. 소스 이름이 달라도 필드 표현이
-같으면 같은 GC 타입을 쓴다. 대신 첫 필드에 `i32` [runtime 타입
-descriptor](runtime-types.md#wasm-배치) index를 두어 runtime identity를 표현한다.
+`wasm_gc`의 struct와 배열 타입은 structural이다. 이름이 아니라 필드 표현으로
+식별하므로, 필드 표현이 같은 두 struct는 같은 GC 타입을 쓴다. 이름으로 구별해야 하는
+값은 그 구별을 필드에 담는다.
 
-- 사용자 struct와 variant의 타입은 `wasm_gc.struct<T...>`이다. 매개변수는
-  descriptor 필드의 `core.i32`와 각 소스 필드의 Wasm 저장 표현이며, 같은 매개변수
-  목록은 interning으로 같은 타입이 된다.
-- 소스 필드의 저장 표현은 다음과 같다. `core.i1`은 `core.i32`, struct나 enum
-  layout의 `heap.box`는 자기를 담을 수 있으므로 `wasm.structref`, 배열 layout의
-  `heap.box`는 아래 배열 규칙이 원소 타입으로 정한 표현, literal `adt.enum` 값은
-  emission이 쓰는 erased `wasm.anyref`이다. 사용자 struct 타입의 필드는 표현 선택
-  뒤에 box이거나 inline이다. Box이면 위의 `heap.box` 규칙을 따르고, inline이면 자신의
-  leaf들을 둘러싼 GC struct의 필드로 기여하며 자기 `wasm_gc.struct`를 따로 갖지
-  않는다. Builtin layout을 포함한 나머지 타입은 그대로 둔다.
-- Variant의 타입은 그 variant 자신의 필드로 만든다. Enum의 다른 variant 필드를
-  복사하지 않는다.
-- Nominal layout을 마지막으로 읽는 단계는 `adt_to_wasm`이다. 그 뒤
-  `convert_struct_layouts`가 모듈 전체(alias, 연산 속성, 결과, block 인자, 함수
-  signature)의 사용자 `adt.struct`를 `wasm_gc.struct`로 바꾼다. Variant 연산은
-  `adt_to_wasm`이 처음부터 `wasm_gc.struct`로 낮춘다. 같은 단계가 남은 row
-  인스턴스와 enum layout도 없앤다. Struct를 가리키는 row 인스턴스는 그 struct의
-  `wasm_gc.struct`가 되고, enum은 variant마다 타입이 다르므로 `wasm.structref`가
-  된다.
-- 배열 연산의 GC 타입은 `wasm_gc.array<E>`다. `adt_to_wasm`은 `adt.array<E>`를
-  같은 매개변수와 속성의 `wasm_gc.array`로 바꿔 `wasm_gc` 배열 연산에 쓰고, 원소
-  타입이 같은 배열은 같은 GC 타입이다. Builtin 배열 layout은 없다. 값, 필드,
-  signature에서의 표현은 원소 타입으로 정한다.
+- Struct의 타입은 `wasm_gc.struct<T...>`이다. 매개변수는 각 필드의 Wasm 저장
+  표현이며, 같은 매개변수 목록은 interning으로 같은 타입이 된다.
+- 배열 연산의 GC 타입은 `wasm_gc.array<E>`다. 원소 타입이 같은 배열은 같은 GC
+  타입이다. Builtin 배열 layout은 없다.
   - 원소가 scalar인 배열은 자기 `wasm_gc.array<E>`를 그대로 쓰고, 배열 연산은
     cast 없이 쓴다. 원소가 다른 타입을 가리키지 않으므로 재귀 GC 타입이 생기지
-    않는다. `Bytes`의 byte 배열이 여기에 든다.
-  - 원소가 참조인 배열은 erased `wasm.arrayref`가 되고, 배열 연산은 operand를 자기
-    GC 배열 타입으로 cast한 뒤 쓴다. 원소가 그 배열을 담은 struct를 다시 가리키면
-    재귀 GC 타입이 되기 때문이다([WasmGC evidence](cps-effects.md#wasmgc)의
-    `Slots(Marker)`).
+    않는다.
+  - 원소가 참조인 배열은 값, 필드, signature에서 erased `wasm.arrayref`로 두고,
+    배열 연산은 operand를 자기 GC 배열 타입으로 cast한 뒤 쓴다. 원소가 그 배열을 담은
+    struct를 다시 가리키면 재귀 GC 타입이 되기 때문이다.
 
   Wasm backend는 unmanaged `core.array`를 GC 배열로 다루지 않는다.
-- Backend에 도달하는 `adt` 타입은 [`layout`](ir.md#runtime-layout-식별자)을 가진
-  builtin layout뿐이다. Backend는 builtin layout을 `layout` 식별자로만 식별하고,
-  그 타입의 dialect나 이름을 보지 않는다. 연산이나 값이 가리키지 않는 소스 layout
-  선언(alias와 module metadata)은 backend가 해석하지 않는다.
-- 이 단계 전의 backend pass는 아직 변환되지 않은 값의 타입을 직접 판정하지 않는다.
-  Indirect call의 exact signature를 인자와 비교할 때는 인자 타입을 Wasm target
-  `TypeConverter`로 변환한 결과와 비교한다.
+- Backend는 builtin layout을 [`layout`](ir.md#runtime-layout-식별자) 식별자로만
+  식별하고, 그 타입의 dialect나 이름을 보지 않는다. Backend에 도달하는 타입 가운데
+  `wasm`, `wasm_gc`, `core`의 타입이 아닌 것은 `layout`을 가진 builtin layout뿐이다.
 - GC 인덱스 할당은 모듈이 언급하는 모든 `wasm_gc.struct`(연산의 타입 속성, 값과
   signature의 타입, 다른 struct의 필드)에 concrete index를 준다. 사용자 index를 받은
   타입 목록은 index 순서대로 module의 `wasm_gc.types` 속성에 남고, emission은
   structural struct의 필드를 접근 연산에서 추론하지 않고 그 타입의 매개변수에서
   읽는다.
-
-- 사용자 struct와 variant의 GC 타입은 descriptor 필드 하나만 가진 `Described` 타입의
-  subtype이다. 이 관계는 [`supertype`](#wasm-gc-subtype)으로 명시한다. 사용자
-  `adt.struct`를 `wasm_gc.struct`로 바꾸는 단계와 variant lowering이 그
-  `wasm_gc.struct`에 `supertype = Described`를 붙이며, backend는 descriptor 필드
-  모양에서 subtype 관계를 추론하지 않는다. Descriptor는 할당할 때 정해지고 바뀌지
-  않으므로 descriptor 필드는 immutable이며, subtype도 이를 따른다. Builtin
-  layout, 배열, boxing된 scalar는 `Described`의 subtype이 아니므로 `anyref`에서
-  `Described`로의 cast는 실패할 수 있다.
-- `heap.box`가 가리키는 object는 만든 뒤 바뀌지 않으므로 사용자 struct와 variant의
-  필드도 immutable이다. Wasm에는 refcount가 없으므로 boxed 값의 `adt.struct_update`와
-  `adt.array_set`은 언제나 새 GC object를 만든다. Boxed 타입의 `heap.box_value`와
-  `heap.unbox_value`는 code를 남기지 않는다. `heap.cell<T>`는 `T`의 leaf마다
-  mutable 필드 하나를 가진 GC struct다. `heap.cell_get`은 leaf마다 `struct.get`,
-  `heap.cell_set`은 leaf마다 `struct.set`이며, 그 사이에 다른 코드가 cell을 읽지 않으므로
-  여러 필드에 나눠 써도 한 번의 쓰기로 보인다. 다른 object의 inline 필드를 읽고
-  쓰는 object 접근도 leaf마다 GC struct 필드 접근이 되고, unboxed `adt` 값은
-  [leaf로 쪼갠다](tribute-dialects.md#target-lowering의-unboxed-값).
-- `nullable` box는 null을 허용하는 GC 참조(`(ref null $t)`)여야 한다. Non-null
-  box는 null을 허용하지 않는 참조로 낼 수 있으나, 그렇게 할지는 emission이 정한다.
-  필드나 signature에서 추상 참조(`wasm.structref` 등)로 지우는 자리는 그 추상
-  참조의 규칙을 따른다.
-- Variant 판별은 descriptor 필드를 비교한다. Enum 참조를 `Described`로 cast해
-  descriptor를 읽고 그 variant의 descriptor 번호와 비교한다. Variant마다 별개의 GC
-  타입 index를 두고 `ref.test`로 구별하지 않는다. 프로그램이 할당하지 않는 variant는
-  descriptor 번호가 없으며, 그 variant에 대한 판별은 항상 거짓이다.
-- Erased 참조에서 concrete struct로 돌아가는 `ref.cast`는 layout만 확인한다. 같은
-  layout을 쓰는 다른 소스 타입의 값도 통과하며, 소스 타입의 구별은 정적 타입 검사와
-  descriptor가 맡는다.
-- 위 builtin layout은 예약 index를 쓰고 descriptor 필드를 두지 않는다.
+- Null을 허용하는 참조는 `(ref null $t)`여야 한다. Non-null 참조를 null을 허용하지
+  않는 참조로 낼지는 emission이 정한다.
+- Erased 참조에서 concrete struct로 돌아가는 `ref.cast`는 필드 표현만 확인한다. 같은
+  GC 타입을 쓰는 다른 종류의 값도 통과한다.
+- Builtin layout은 예약 index를 쓴다.
 
 ### Wasm GC subtype
 
@@ -685,47 +492,6 @@ WasmGC subtype 관계는 `wasm_gc.struct`의 type 속성 `supertype`으로만 �
 - Subtype 참조는 변환 없이 supertype 자리에 놓이고, 반대 방향은 `ref.cast`가
   필요하다.
 
-### Closure layout과 subtype
-
-[Closure 저장 layout](tribute-dialects.md#closure-저장-layout)은 closure base
-하나와 capture layout들로 이루어진다.
-
-- Closure base(`layout = "closure"`)는 예약 index 1의 `{ entries: i32 }`이며 final이
-  아니다. Entries 필드는 immutable이며 function table 안의
-  [convention table](tribute-dialects.md#convention-entry) 시작 index다. Function table은
-  `func.constant`가 가리키는 함수와 convention table이 함께 쓰는 table 하나이며,
-  `tribute_rt.convention_table` lowering이 entry 함수 목록마다 연속한 칸을 그 element
-  segment 끝에 더한다. 한 entry 함수 목록은 function
-  table에서 `Direct`, `EvidenceDirect`, `Cps` 순서로 연속한 세 칸을 차지한다. 본문도
-  adapter도 없는 칸은 그 convention entry의 signature를 가진 trap 함수이며, 본문은 `unreachable`
-  하나다. Signature가 같은 칸들은 trap 함수 하나를 공유하므로 `call_indirect`의 타입
-  검사가 아니라 이 함수가 trap한다.
-- 사용자 `adt.struct`를 `wasm_gc.struct`로 바꾸는 단계가 capture layout
-  (`layout = "closure_captures"`)도 `wasm_gc.struct`로 바꾼다. 필드는 base의 entries
-  필드 뒤에 capture의 Wasm 저장 표현을 순서대로 두고, `closure_base`가 가리키는
-  base를 [`supertype`](#wasm-gc-subtype)으로 가진다. Descriptor 필드는 두지 않는다.
-  Capture 타입 목록이 같은 closure는 같은 GC 타입을 쓰고, 필드가 같은 사용자
-  struct와는 supertype이 달라 다른 GC 타입이다.
-- Closure는 `Described`의 subtype이 아니다. 그 뒤의 backend는 capture layout을
-  일반 `wasm_gc.struct`로 다루며 closure인지 알 필요가 없다.
-- Entry 함수는 environment 입력으로 base 참조를 받아 자기 capture layout으로
-  `ref.cast`한 뒤 capture를 `struct.get`으로 읽는다. Capture 없는 closure의 entry
-  함수는 base 객체를 그대로 받고 cast하지 않는다.
-- Closure 호출은 base에서 entries 필드를 읽고 convention의 위치를 더한 function table
-  index를 호출하며, closure 참조 자체를 environment 인자로 넘긴다. Ordinary
-  호출은 `call_indirect`, proper tail transfer는 `return_call_indirect`이며 exact
-  `wasm.func_sig`를 명시한다.
-- Entry를 typed 함수 참조로 표현하는 경우에는 base를 closure의 callable type `S`마다 두고,
-  convention table을 convention entry마다 typed 함수 참조 필드를 가진 immutable GC struct로 둔다.
-  `$closure_S`는 `{ entries: (ref $entries_S) }`이고, 각 entry 함수 타입의
-  environment 입력이 `$closure_S`이므로 타입들은 서로를 가리킨다. 모든 GC 타입이
-  rec group 하나에 들어 있으므로 이 재귀를 그대로 선언할 수 있다. 호출은
-  `call_ref`, proper tail transfer는 `return_call_ref`가 되고 closure function
-  table은 필요 없다. 필드는 null을 허용하지 않으며, 본문도 adapter도 없는 convention entry는 위와 같은
-  signature별 trap 함수의 참조를 담는다. Handler dispatch는 signature가 하나로 고정되어 있으므로
-  evidence runtime의 `Dispatch`는 그 signature의 base다. Capture layout, entry 함수의
-  downcast, storage surface의 규칙은 같다.
-
 ### GC 인덱스 등록의 소유권
 
 GC 연산의 concrete `type_idx`는 해당 연산이 접근하는 레이아웃을 지정한다.
@@ -740,7 +506,7 @@ Concrete nominal 타입의 등록과 연산별 narrowing cast는 그대로 유�
 이 수집은 타입 비교와 저장 전에 Wasm의 물리적 scalar 표현을 정규화한다.
 `core.i1`과 `core.i32`는 모두 Wasm `i32` 필드로 표현하므로,
 생성·읽기·쓰기에서 두 타입이 섞이더라도 수집 순서와 무관하게 `i32`를 사용한다.
-이 동등성은 Bool의 target 표현에 한정한다. `i64`, 부동소수점, 참조 타입의
+이 동등성은 `core.i1`의 target 표현에 한정한다. `i64`, 부동소수점, 참조 타입의
 불일치를 같은 크기나 비슷한 레이아웃으로 허용하지 않는다.
 
 ### 좁은 정수 표현
@@ -757,11 +523,11 @@ Wasm에는 `i8`과 `i16` 값 타입이 없다. `core.i8`과 `core.i16` 값은 `i
 - 상위 비트가 결과에 영향을 주는 연산(`cmpi`, `divsi`/`divui`, `remsi`/`remui`,
   `shrsi`/`shrui`, `sitofp`/`uitofp`)은 좁은 정수에서 낮추지 않는다. 이 연산은
   target 변환 경계에서 거부된다.
-- Packed 배열(`adt.array<core.i8>`, `adt.array<core.i16>`)의 원소 읽기는
+- Packed 배열(`wasm_gc.array<core.i8>`, `wasm_gc.array<core.i16>`)의 원소 읽기는
   `array.get_u`로 낮춘다. 상위 비트를 정하지 않으므로 `array.get_s`도 맞지만 하나로
   고정한다. 쓰기는 `array.set`이 하위 비트만 저장한다.
 
-`core.i1`은 이 규칙의 대상이 아니다. Bool은 `i32`의 0 또는 1로 정규화된 값이다.
+`core.i1`은 이 규칙의 대상이 아니다. `core.i1`은 `i32`의 0 또는 1로 정규화된 값이다.
 결과가 최하위 비트 위를 바꿀 수 있는 연산(`subi`, `muli`, `negi`, `shli`)은 결과에
 `i32.and 1`을 적용하고, `core.i1` 상수는 0 또는 1로 낮춘다. `wasm.i32.add`는
 `core.i32` operand만 받으므로 `core.i1`의 `addi`는 낮추지 않는다. `core.i1`의
@@ -783,10 +549,10 @@ WasmGC의 서브타이핑은 non-coercive이고 concrete struct 타입은 `struc
 | 값 타입 | 슬롯 | 판정 |
 | --- | --- | --- |
 | builtin 레이아웃 인덱스를 갖는 타입 | 같은 인덱스를 갖는 다른 표기 | 허용 |
-| builtin 레이아웃 인덱스를 갖는 struct (closure 등) | `structref`, `anyref` | 허용 |
+| builtin 레이아웃 인덱스를 갖는 struct | `structref`, `anyref` | 허용 |
 | `supertype`을 가진 `wasm_gc.struct` | 그 supertype과 그 위의 supertype | 허용 |
 | supertype | 그 subtype | 거부 (downcast) |
-| `wasm_gc.struct` (사용자 struct, variant, closure capture layout) | `structref`, `anyref` | 허용 |
+| `wasm_gc.struct` | `structref`, `anyref` | 허용 |
 | `wasm_gc.array` | `arrayref`, `anyref` | 허용 |
 | 등록 근거가 없는 타입 표기 | `structref`, `anyref` | 거부 |
 | `anyref` | `structref` | 거부 (downcast) |
@@ -802,7 +568,7 @@ WasmGC의 서브타이핑은 non-coercive이고 concrete struct 타입은 `struc
 
 ## 설계 결정 배경
 
-### GC 관련 타입을 trunk-ir에 추가하지 않는 이유
+### Target-independent dialect에 GC 타입을 두지 않는 이유
 
 Cranelift 팀의 교훈 참고 ([Stack Maps 문서](https://bytecodealliance.org/articles/new-stack-maps-for-wasmtime)):
 
@@ -816,34 +582,30 @@ Cranelift는 초기에 GC 참조를 IR 전체에서 추적했으나, 다음 문�
 
 해결책: "User Stack Maps" - frontend가 GC 관련 처리를 담당
 
-**Tribute에서의 적용:**
+**TrunkIR에서의 적용:**
 
-- trunk-ir에 GC 관련 dialect 추가하지 않음 (gc, gc_type 등)
+- Target-independent dialect(`core`, `func`, `arith`, `scf`, `cf`, `mem`)에 GC
+  참조 타입이나 GC 연산을 두지 않는다.
 - WasmGC-specific 개념 (type indices, builtin type layout, ref/nullability)은
-  백엔드에서 처리
-- trunk-ir는 target-independent하게 유지
+  `wasm`, `wasm_gc` dialect와 backend가 다룬다.
 
 ### wasm dialect의 역할
 
-wasm dialect는 WasmGC 인스턴스 연산만 포함:
+`wasm` dialect는 Wasm 명령어에 대응하는 operation을 가진다.
 
 - `wasm.struct_new`, `wasm.struct_get`, `wasm.struct_set`
 - `wasm.array_new`, `wasm.array_get`, `wasm.array_set`
 - 기타 Wasm 명령어들
 
-타입 정의 (type section)는 백엔드가 이 연산들에서 추론하여 생성한다.
+Type section은 backend가 이 operation들이 가리키는 타입을 모아 만든다.
 
 ### 크레이트 역할 분담
 
-역할 분담은 다음과 같다:
+- `func`, `arith`, `scf`의 lowering과 emission → `trunk-ir-wasm-backend`
+- 다른 dialect의 lowering과 pipeline 조율 → 그 dialect를 소유한 compiler
 
-- Lowering → tribute-passes
-- Emission → trunk-ir-wasm-backend
-- 조율 → tribute main crate
-
-최종 Wasm emission boundary는 residual `tribute_control.*`, `ability.*`,
-`effect.*`, CPS control carrier, trampoline과 result-producing CPS transfer를
-거부한다.
+Emission 경계는 `wasm.*` operation과 그 경계가 허용한 선언만 받고, 다른 dialect의
+operation이 남은 module을 거부한다.
 
 ---
 

@@ -275,7 +275,7 @@ API가 아니다.
 Compiler lowering에 필요한 `list.empty`, `list.prepend`, `list.is_empty`,
 `list.head`, `list.tail`도 shared IR operation이며 source API가 아니다. 이
 operation들은 sequence 의미만 갖고 target layout이나 variant tag를 노출하지
-않는다. Native와 Wasm은 각자 private layout으로 lower한다.
+않는다. Target은 private layout으로 lower한다.
 
 `extern "intrinsic"`은 compiler-reserved directive다. 패키지 `std`와 사용자 선언 모두
 선언의 패키지 경로를 intrinsic identity로 요청하며(`std::Int::+`), 사용자 패키지의
