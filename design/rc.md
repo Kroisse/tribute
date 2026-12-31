@@ -41,7 +41,8 @@ Ownership 계획은 [representation/ABI 경계](abi-boundary.md#representationab
   `RegionBranch` 인터페이스로 읽는다. Structured control은 계획과 RC
   materialization 뒤에 CFG로 낮춘다.
 - **계획 뒤의 lowering은 계획된 RC operation만 전개한다.** RC operation을 새로
-  만들거나 지우지 않으며, materialize된 `tribute_rt.retain`, `tribute_rt.release`,
+  만들거나 지우지 않으며(지우는 것은 [RC optimization](#3-rc-optimization-pass)의 paired
+  elimination뿐이다), materialize된 `tribute_rt.retain`, `tribute_rt.release`,
   `tribute_rt.release_moving`과 검증된 `tribute_rt.into_raw`, `tribute_rt.from_raw`를
   target 명령어로 내린다. Managed 값을 만들거나 소비하는 target 전용 lowering(예:
   `List`와 I/O lowering)은 계획 앞에서 실행하며 structured control을 바꾸지 않는다.
@@ -630,15 +631,20 @@ region이 실행되는 횟수가 모두 이 인터페이스의 답이며, operat
   사용은 실행마다 새 unit을 획득하고, 값이 operation 뒤에서 살아 있지 않으면 operation
   직후에 release한다. 많아야 한 번 실행되는 region은 바깥 값의 마지막 사용을 담을 수
   있다.
-- **Region을 떠나는 terminator는 그 경로에서 죽는 값을 직전에 release한다.**
-  `scf.break`, `scf.continue`처럼 다른 region이나 parent로 제어를 넘기는 terminator와
-  `func.return`, proper tail transfer처럼 callable을 떠나는 terminator가 nested region
-  안에 있으면, 그 terminator의 목적지에서 살아 있지 않은 값은 바깥에서 정의된 값이라도
-  terminator 직전에 release한다. 그 경로는 같은 region 실행으로 돌아오지 않으므로
-  여러 번 실행될 수 있는 region 안에서도 이 release는 한 번이다. `scf.continue`의
-  목적지인 loop 머리에서 살아 있는 바깥 값은 release하지 않는다. 그래서 terminator로
-  끝나는 arm은 같은 operation의 다른 arm과 달리 operation 뒤의 liveness가 아니라 자기
-  목적지의 liveness로 release를 정한다.
+- **한 경로에서 unit의 release 자리는 하나다.** Region을 떠나는 terminator는 그 경로가
+  건너뛰는 release만 직전에 대신한다. 어떤 값의 release 자리로 정해진 operation
+  직후를 그 경로가 지나면, terminator는 그 값을 release하지 않는다.
+  - `scf.break`는 loop 직후로 이어진다. Loop 밖에서 정의되어 loop 직후에 release하는
+    값은 `scf.break` 직전에 release하지 않는다. `scf.continue`는 loop 머리로
+    돌아가므로 그 값을 역시 release하지 않는다.
+  - Loop body 안에서 정의된 값은 loop 직후에 release되지 않는다. Body 안의 nested
+    region에서 `scf.break`나 `scf.continue`가 그 값의 release 자리를 건너뛰면
+    terminator 직전에 release한다.
+  - `func.return`, proper tail transfer처럼 callable을 떠나는 terminator는 둘러싼 모든
+    operation의 직후를 건너뛴다. 그 경로에서 아직 release하지 않았고 terminator가
+    넘기지 않는 unit은, loop 밖에서 정의된 값의 것도 terminator 직전에 release한다. 이
+    경로는 region으로 돌아오지 않으므로 여러 번 실행될 수 있는 region 안에서도 이
+    release는 한 번이다.
 - **Field move는 region 경계를 넘지 않는다.** Field move의 "한 block" 조건은 nested
   region 안의 사용을 그 block 안의 사용으로 보지 않는다. 파생 borrow가 nested region
   안에서 쓰이면 liveness가 그 사용을 owner의 사용으로 세므로, owner의 final release는
@@ -800,9 +806,11 @@ disables them for conformance comparisons.
 **Pipeline position:** Typed ownership/RTTI planning은 [계획 지점](#계획-지점)에서,
 즉 representation/ABI 경계 출구 뒤와 `scf_to_cf`, target dialect lowering 앞에서
 실행한다. Temporary borrow lifetime dependency는 같은
-plan의 owner liveness를 연장한다. Explicit materialization 뒤 paired elimination을
-실행한다. 그 뒤 `scf_to_cf`와 target dialect lowering, unrealized cast
-변환·reconciliation, RC lowering을 실행한다.
+plan의 owner liveness를 연장한다. Explicit materialization 뒤 `scf_to_cf`와 target
+dialect lowering을 실행하고, 그 뒤 paired elimination을 실행한다. Paired elimination은
+`clif.load`와 `clif.store`의 주소 operand를 unit이 벗어나지 않는 사용으로 판정하므로
+target dialect lowering 뒤에 온다. 마지막으로 unrealized cast 변환·reconciliation과
+RC lowering을 실행한다.
 
 #### Proper-tail ownership transfer
 

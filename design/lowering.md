@@ -224,6 +224,7 @@ cf_to_clif
 adt_to_clif
 arith_to_clif + mem_to_clif
 runtime/constant/intrinsic lowering
+paired retain/release elimination
 cast legalization + ReconcileUnrealizedCasts + RC lowering
 backend-ready verification
 ```
