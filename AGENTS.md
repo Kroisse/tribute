@@ -72,8 +72,8 @@ cargo run -- --log=tribute_front::typeck=trace compile file.trb
 
 An agent may merge a PR itself when all of these hold:
 
-- The CI jobs `Lint`, `Test` (which runs on macOS), and
-  `Canonical native example` pass.
+- The CI jobs `Lint`, `Canonical native example`, and `Coverage` (which runs
+  the whole workspace's tests) pass.
 - Codex has reviewed the PR and none of its findings is unresolved.
 - The whole PR fits at least one of these kinds:
   - It changes only tests, generators, CI, or tooling.
