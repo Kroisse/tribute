@@ -68,6 +68,30 @@ cargo run -- --log=tribute_front::typeck=trace compile file.trb
 - When the user asks for a specific small change, make it first, then share
   any concerns about its value.
 
+## Merging PRs
+
+An agent may merge a PR itself when all of these hold:
+
+- The `Lint`, `Test` (macOS), and `Canonical native example` CI jobs pass.
+- Codex has reviewed the PR and none of its findings is unresolved.
+- The whole PR fits at least one of these kinds:
+  - It changes only tests, generators, CI, or tooling.
+  - It fixes a wrong value, a trap, or a panic, and adds a regression test
+    for it.
+  - It changes only comments or documentation outside `design/`.
+  - It is a refactoring of at most 300 changed lines that does not change
+    behavior.
+
+The maintainer must approve every other PR before it is merged. These always
+need that approval, even when they also fit a kind above:
+
+- A change to syntax, typing rules, or effect semantics.
+- An addition or change to the standard library's public API.
+- A change to a `design/` document, the removal of a feature, or a change to
+  an existing example's result.
+- A change to this section or to the checks that merging requires.
+- A PR that an agent is unsure about.
+
 ## Review guidelines
 
 - Flag code that contradicts `design/`, and rule changes that do not update
