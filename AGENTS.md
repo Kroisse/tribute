@@ -74,8 +74,9 @@ An agent may merge a PR itself when all of these hold:
 
 - The CI jobs `Lint`, `Canonical native example`, and `Coverage` (which runs
   the whole workspace's tests) pass.
-- The macOS CI job `Test` has not failed. A job that is waiting for a runner,
-  or was cancelled because it got none, has not failed.
+- The macOS CI job `Test` has not failed. If it is running, wait for it to
+  finish. A job that is waiting for a runner, or was cancelled because it got
+  none, has not failed.
 - Codex has reviewed the PR and none of its findings is unresolved.
 - The whole PR fits at least one of these kinds:
   - It changes only tests, generators, CI, or tooling.
