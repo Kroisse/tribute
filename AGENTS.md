@@ -90,6 +90,8 @@ need that approval, even when they also fit a kind above:
 - An addition or change to the standard library's public API.
 - A change to a `design/` document, the removal of a feature, or a change to
   the result of any existing example.
+- A change to a contract stated in the doc comment on a `#[dialect]`
+  declaration.
 - A change to this section or to the checks that merging requires.
 - A PR that an agent is unsure about.
 
