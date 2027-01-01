@@ -72,7 +72,8 @@ cargo run -- --log=tribute_front::typeck=trace compile file.trb
 
 An agent may merge a PR itself when all of these hold:
 
-- The `Lint`, `Test` (macOS), and `Canonical native example` CI jobs pass.
+- The CI jobs `Lint`, `Test` (which runs on macOS), and
+  `Canonical native example` pass.
 - Codex has reviewed the PR and none of its findings is unresolved.
 - The whole PR fits at least one of these kinds:
   - It changes only tests, generators, CI, or tooling.
@@ -88,7 +89,7 @@ need that approval, even when they also fit a kind above:
 - A change to syntax, typing rules, or effect semantics.
 - An addition or change to the standard library's public API.
 - A change to a `design/` document, the removal of a feature, or a change to
-  an existing example's result.
+  the result of any existing example.
 - A change to this section or to the checks that merging requires.
 - A PR that an agent is unsure about.
 
